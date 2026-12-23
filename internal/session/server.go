@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
+	"github.com/icex/termdesk/internal/clientenv"
 	"github.com/icex/termdesk/internal/fileutil"
 )
 
@@ -92,8 +94,9 @@ func newServer(name string, cols, rows int, opts ServerOptions) (*Server, error)
 	sockPath := SocketPath(name)
 	pidPath := PidPath(name)
 
-	// Clean up stale socket if present
+	// Clean up stale files if present
 	os.Remove(sockPath)
+	os.Remove(ClientEnvPath(name))
 
 	// Create PTY pair
 	ptmx, tty, err := pty.Open()
@@ -116,7 +119,11 @@ func newServer(name string, cols, rows int, opts ServerOptions) (*Server, error)
 	cmd.Stdin = tty
 	cmd.Stdout = tty
 	cmd.Stderr = tty
-	cmd.Env = opts.AppEnv
+	appEnv := opts.AppEnv
+	if appEnv == nil {
+		appEnv = os.Environ() // what exec.Cmd does for a nil Env
+	}
+	cmd.Env = append(slices.Clone(appEnv), clientenv.PathVar+"="+ClientEnvPath(name))
 	if opts.AppDir != "" {
 		cmd.Dir = opts.AppDir
 	}
@@ -395,6 +402,7 @@ func (s *Server) cleanup() {
 	s.ptmx.Close()
 	os.Remove(s.sockPath)
 	os.Remove(s.pidPath)
+	os.Remove(ClientEnvPath(s.name))
 }
 
 // BuildAppEnv creates a sanitized environment for the child app process.
@@ -474,6 +482,7 @@ func BuildAppEnv() []string {
 		"TERMDESK": true, "TERMDESK_GRAPHICS": true,
 		"TERMDESK_ITERM2": true, "TERMDESK_SIXEL": true,
 		"TERMDESK_HOST_TERM_PROGRAM": true,
+		clientenv.PathVar:            true, // set per session by newServer
 	}
 	var env []string
 	for _, e := range os.Environ() {

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/term"
+	"github.com/icex/termdesk/internal/clientenv"
+	"github.com/icex/termdesk/internal/logging"
 	"github.com/icex/termdesk/internal/ttyprobe"
 )
 
@@ -25,6 +27,12 @@ func Attach(name string) error {
 	conn, err := net.Dial("unix", sockPath)
 	if err != nil {
 		return fmt.Errorf("cannot connect to session %q: %w", name, err)
+	}
+
+	// New panes should use this client's display, not the one (if any) the
+	// session was created with. Attaching still works without it.
+	if err := clientenv.Save(ClientEnvPath(name), os.Environ()); err != nil {
+		logging.Error("record client display for session %q: %v", name, err)
 	}
 
 	// Put terminal in raw mode

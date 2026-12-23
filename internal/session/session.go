@@ -61,6 +61,12 @@ func PidPath(name string) string {
 	return filepath.Join(SocketDir(), sanitizeSessionName(name)+".pid")
 }
 
+// ClientEnvPath returns the path to the display environment recorded by the
+// most recently attached client of a named session.
+func ClientEnvPath(name string) string {
+	return filepath.Join(SocketDir(), sanitizeSessionName(name)+".env")
+}
+
 // EnsureSocketDir creates the socket directory with 0700 permissions.
 func EnsureSocketDir() error {
 	dir := SocketDir()

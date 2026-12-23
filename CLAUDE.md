@@ -111,6 +111,11 @@ apps/
     using the sync markers as frame boundaries, 30ms min interval (~33fps cap).
 - Server injects a DECRQM reply after child start so BT enables sync wrapping
   even when `SSH_TTY` is set.
+- `Attach()` records the client's `WAYLAND_DISPLAY`/`DISPLAY`/`XAUTHORITY` in
+  `<session>.env` next to the socket, and `buildChildEnv()` applies it to new
+  panes. Without it a session created over SSH has no display, so Ctrl+V in Claude
+  Code / Codex (they read the clipboard themselves) fails from a local terminal.
+  Processes already running keep their old environment.
 - Reattach repaints via SIGWINCH → `WindowSizeMsg` → renderer erase. Needs
   bubbletea ≥ v2.0.9: older renderers skipped the flush when the view and size
   were unchanged, leaving a blank screen until the next keypress.

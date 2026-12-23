@@ -8,6 +8,7 @@ import (
 	"syscall"
 
 	"github.com/creack/pty"
+	"github.com/icex/termdesk/internal/clientenv"
 )
 
 // PtySession wraps a pseudo-terminal.
@@ -137,7 +138,7 @@ func buildChildEnv(overrides ...string) []string {
 			overrideKeys[kv[:j]] = true
 		}
 	}
-	parent := os.Environ()
+	parent := clientenv.Apply(os.Environ())
 	result := make([]string, 0, len(parent)+len(deduped))
 	for _, kv := range parent {
 		if j := strings.IndexByte(kv, '='); j >= 0 {

@@ -30,6 +30,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// menu that was just dismissed still shows as active, permanently hiding
 	// images because hasActiveOverlay() returns true on the old state.
 	ret := retModel.(Model)
+	// Arm expiry only when a tooltip is shown or changed. Motion within the
+	// same dock item must not enqueue a timer for every pointer event.
+	if ret.tooltipText != "" && (ret.tooltipText != m.tooltipText ||
+		ret.tooltipX != m.tooltipX || ret.tooltipY != m.tooltipY ||
+		ret.tooltipGeneration != m.tooltipGeneration) {
+		ret.tooltipGeneration++
+		generation := ret.tooltipGeneration
+		retCmd = appendCmd(retCmd, tea.Tick(tooltipLifetime, func(time.Time) tea.Msg {
+			return tooltipExpiredMsg(generation)
+		}))
+	}
 
 	// --- Unified image suppression (Kitty + sixel/iTerm2) ---
 	//
@@ -160,8 +171,27 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Calling this in View() mutated shared state (dock is a pointer) on every
 	// render frame, causing dock slice corruption during rapid animations.
 	m.updateDockRunning()
+	// Touch terminals may send clicks without a preceding motion/leave event.
+	// Clear transient hover state before handlers that can return early; dock
+	// keyboard navigation can then show the newly selected item's tooltip.
+	switch msg.(type) {
+	case tea.KeyPressMsg, tea.MouseClickMsg, tea.MouseReleaseMsg, tea.MouseWheelMsg, tea.PasteMsg,
+		tea.FocusMsg, tea.BlurMsg, tea.WindowSizeMsg:
+		m.dismissTooltip()
+	}
 
 	switch msg := msg.(type) {
+	case tooltipExpiredMsg:
+		if uint64(msg) != m.tooltipGeneration || m.tooltipText == "" {
+			dirty = false
+			return m, nil
+		}
+		m.dismissTooltip()
+		return m, nil
+
+	case tea.BlurMsg:
+		return m, nil
+
 	case tea.WindowSizeMsg:
 		dbg("WindowSizeMsg: %dx%d", msg.Width, msg.Height)
 		m.width = msg.Width

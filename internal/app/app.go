@@ -129,6 +129,7 @@ type Model struct {
 	tooltipText             string                          // hover tooltip text (empty = hidden)
 	tooltipX                int                             // tooltip screen X
 	tooltipY                int                             // tooltip screen Y
+	tooltipGeneration       uint64                          // rejects expiry timers for older tooltips
 	hoverX                  int                             // last mouse X for hover tracking
 	hoverY                  int                             // last mouse Y for hover tracking
 	hoverTime               time.Time                       // when mouse stopped moving

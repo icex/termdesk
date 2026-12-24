@@ -55,37 +55,6 @@ func makeNewWorkspaceDialog(dirPath string) *NewWorkspaceDialog {
 	}
 }
 
-// Actions that keep the user in Terminal mode after prefix.
-var terminalStayActions = map[string]bool{
-	"snap_left": true, "snap_right": true,
-	"maximize": true, "restore": true,
-	"tile_all": true, "new_terminal": true,
-	"next_window": true, "prev_window": true,
-	"snap_top": true, "snap_bottom": true, "center": true,
-	"tile_columns": true, "tile_rows": true, "cascade": true, "tile_maximized": true, "show_desktop": true,
-	"move_left": true, "move_right": true, "move_up": true, "move_down": true,
-	"grow_width": true, "shrink_width": true, "grow_height": true, "shrink_height": true,
-	"clipboard_history":   true,
-	"notification_center": true,
-	"settings":            true,
-	"show_keys":           true,
-	"toggle_tiling":       true,
-	"tile_spawn_cycle":    true,
-	"swap_left":           true,
-	"swap_right":          true,
-	"swap_up":             true,
-	"swap_down":           true,
-	"split_horizontal":    true,
-	"split_vertical":      true,
-	"close_pane":          true,
-	"next_pane":           true,
-	"prev_pane":           true,
-	"pane_left":           true,
-	"pane_right":          true,
-	"pane_up":             true,
-	"pane_down":           true,
-}
-
 func (m *Model) persistTilingSettings() {
 	if err := config.UpdateUserConfig(func(cfg *config.UserConfig) {
 		cfg.TilingMode = m.tilingMode

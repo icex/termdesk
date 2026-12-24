@@ -202,7 +202,6 @@ func levelColor(level string, light bool) string {
 var (
 	levelRed    = color.RGBA{R: 224, G: 108, B: 117, A: 255} // #E06C75
 	levelYellow = color.RGBA{R: 229, G: 192, B: 123, A: 255} // #E5C07B
-	defaultViewFg color.Color = color.RGBA{R: 192, G: 192, B: 192, A: 255} // #C0C0C0
 )
 
 // Pre-parsed level colors for light themes (darker for contrast).

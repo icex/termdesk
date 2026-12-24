@@ -22,10 +22,6 @@ import (
 // detachOSC is the OSC sequence the app writes to trigger detach.
 var detachOSC = []byte("\x1b]666;detach\x07")
 
-// decrqmSync is the DECRQM query for mode 2026 (synchronized output).
-// BT sends this at startup to detect terminal support.
-var decrqmSync = []byte("\x1b[?2026$p")
-
 // decrqmSyncReply tells BT that mode 2026 is supported (reset/known).
 // This enables BT's synchronized output wrapping around frames.
 var decrqmSyncReply = []byte("\x1b[?2026;2$y")

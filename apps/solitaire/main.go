@@ -1315,7 +1315,6 @@ var (
 	bgColor      = lipgloss.Color("#11111B")
 	frameBg      = lipgloss.Color("#1E1E2E")
 	cardFaceBg   = lipgloss.Color("#CDD6F4")
-	cardFaceFg   = lipgloss.Color("#1E1E2E") // black text on white card
 	cardBackBg   = lipgloss.Color("#1E3A5F")
 	cardBackFg   = lipgloss.Color("#4A7DB5")
 	redFg        = lipgloss.Color("#D20F39")

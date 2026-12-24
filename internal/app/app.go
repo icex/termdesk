@@ -137,9 +137,6 @@ type Model struct {
 	tooltipX                int                             // tooltip screen X
 	tooltipY                int                             // tooltip screen Y
 	tooltipGeneration       uint64                          // rejects expiry timers for older tooltips
-	hoverX                  int                             // last mouse X for hover tracking
-	hoverY                  int                             // last mouse Y for hover tracking
-	hoverTime               time.Time                       // when mouse stopped moving
 	hoverButtonZone         window.HitZone                  // which title bar button the mouse is over
 	hoverButtonWindowID     string                          // which window the hovered button belongs to
 	hoverMenuLabel          int                             // which menu bar label is hovered (-1=none)

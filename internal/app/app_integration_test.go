@@ -8,15 +8,6 @@ import (
 	"github.com/icex/termdesk/internal/workspace"
 )
 
-func dockClickXForIndex(m Model, idx int) int {
-	for x := 0; x < m.width; x++ {
-		if m.dock.ItemAtX(x) == idx {
-			return x
-		}
-	}
-	return -1
-}
-
 func TestIntegration_RestoreAndAutosaveNotTinyAfterTransientSize(t *testing.T) {
 	tmpHome := t.TempDir()
 	t.Setenv("TERMDESK_HOME", tmpHome)

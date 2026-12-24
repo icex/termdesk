@@ -1,7 +1,6 @@
 package app
 
 import (
-	"image/color"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -39,21 +38,6 @@ func (m *Model) buildWallpaperConfig() *WallpaperConfig {
 
 // wallpaperTermID is the sentinel ID for the wallpaper program terminal.
 const wallpaperTermID = "__wallpaper__"
-
-// wallpaperDesktopBg returns the background color to use for the desktop.
-// For "color" mode, returns the user-chosen color; otherwise returns the theme default.
-func (m *Model) wallpaperDesktopBg() color.Color {
-	if m.wallpaperMode == "color" && m.wallpaperColor != "" {
-		if c := hexToColor(m.wallpaperColor); c != nil {
-			return c
-		}
-	}
-	bg := m.theme.C().DesktopBg
-	if bg == nil {
-		bg = color.RGBA{A: 255}
-	}
-	return bg
-}
 
 // launchWallpaperTerminal starts a headless terminal running the wallpaper program.
 func (m *Model) launchWallpaperTerminal() {

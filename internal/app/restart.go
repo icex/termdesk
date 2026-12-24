@@ -145,6 +145,7 @@ func terminalIDs(w *window.Window) []string {
 func NewResumed(s handover.App, open func(s handover.Terminal, cellPixelW, cellPixelH int) (*terminal.Terminal, error)) Model {
 	m := New()
 	m.workspaceRestorePending, m.autoStartTriggered = false, true
+	m.perf.resumed = true
 	m.setScreenSize(s.Width, s.Height)
 	m.syncPanes = s.SyncPanes
 	m.menuBar.SetSyncPanesLabel(m.syncPanes)

@@ -228,6 +228,11 @@ directQuery:
 }
 
 func (m Model) Init() tea.Cmd {
+	// Not in New: the check before a restart makes a model as well, and has to leave
+	// the log to the app that runs.
+	if m.perf != nil && m.perf.enabled {
+		m.perf.openLog()
+	}
 	// After a restart in place there are terminals already.
 	for id, term := range m.terminals {
 		m.spawnPTYReader(id, term)

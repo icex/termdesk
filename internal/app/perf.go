@@ -8,11 +8,15 @@ import (
 	"time"
 )
 
+// perfLogInterval is the time between two lines of the log.
+var perfLogInterval = 2 * time.Second
+
 // perfTracker collects rendering and UI performance statistics.
 // Enabled via TERMDESK_PERF=1 environment variable.
 // Stats are shown as an overlay and logged to ~/.local/share/termdesk/perf.log.
 type perfTracker struct {
 	enabled bool
+	resumed bool // after a restart in place the log goes on
 
 	// Per-frame timing (set during each View/Update cycle)
 	lastViewTime    time.Duration // last View() duration
@@ -44,16 +48,11 @@ type perfTracker struct {
 
 func newPerfTracker() *perfTracker {
 	v := os.Getenv("TERMDESK_PERF")
-	enabled := v == "1" || v == "true"
-	pt := &perfTracker{
-		enabled:     enabled,
+	return &perfTracker{
+		enabled:     v == "1" || v == "true",
 		fpsLastTick: time.Now(),
 		logTick:     time.Now(),
 	}
-	if enabled {
-		pt.openLog()
-	}
-	return pt
 }
 
 func (pt *perfTracker) openLog() {
@@ -63,8 +62,12 @@ func (pt *perfTracker) openLog() {
 	}
 	dir := filepath.Join(home, ".local", "share", "termdesk")
 	os.MkdirAll(dir, 0o755)
-	f, err := os.OpenFile(filepath.Join(dir, "perf.log"),
-		os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	// The end of the file moves when another session begins a new log.
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if !pt.resumed {
+		flags |= os.O_TRUNC
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "perf.log"), flags, 0o644)
 	if err != nil {
 		return
 	}
@@ -89,8 +92,8 @@ func (pt *perfTracker) recordView(d time.Duration) {
 		pt.fpsLastTick = time.Now()
 	}
 
-	// Periodic log write (every 2 seconds)
-	if pt.logFile != nil && time.Since(pt.logTick) >= 2*time.Second {
+	// Periodic log write
+	if pt.logFile != nil && time.Since(pt.logTick) >= perfLogInterval {
 		pt.logTick = time.Now()
 		pt.writeLog()
 	}

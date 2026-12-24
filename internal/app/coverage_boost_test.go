@@ -3993,7 +3993,9 @@ func TestViewWindowHintsShown(t *testing.T) {
 
 func TestNewPerfTrackerDisabled(t *testing.T) {
 	t.Setenv("TERMDESK_PERF", "")
-	pt := newPerfTracker()
+	m := New()
+	m.Init()
+	pt := m.perf
 	if pt == nil {
 		t.Fatal("newPerfTracker should always return non-nil")
 	}
@@ -4010,7 +4012,9 @@ func TestNewPerfTrackerEnabled(t *testing.T) {
 	t.Setenv("TERMDESK_PERF", "1")
 	t.Setenv("HOME", tmpDir)
 
-	pt := newPerfTracker()
+	m := New()
+	m.Init()
+	pt := m.perf
 	defer pt.close()
 	if pt == nil {
 		t.Fatal("newPerfTracker should return non-nil")

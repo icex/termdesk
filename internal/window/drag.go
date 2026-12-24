@@ -35,9 +35,7 @@ type DragState struct {
 	Mode       DragMode
 	StartMouse geometry.Point
 	StartRect  geometry.Rect
-	// Separator drag fields (only valid when Mode == DragSeparator)
-	SepNode *SplitNode // the internal node owning this separator
-	SepDir  SplitDir   // direction of the separator being dragged
+	SepNode    *SplitNode // the node owning the dragged separator (DragSeparator only)
 }
 
 // HitZone describes what part of a window was clicked.

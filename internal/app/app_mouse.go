@@ -464,7 +464,6 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 						StartMouse: p,
 						StartRect:  w.Rect,
 						SepNode:    sep.Node,
-						SepDir:     sep.Dir,
 					}
 					return m, nil
 				}
@@ -729,41 +728,9 @@ func (m Model) handleMouseMotion(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 	}
 
 	// Separator drag: adjust split ratio
-	if m.drag.Mode == window.DragSeparator && m.drag.SepNode != nil && w.IsSplit() {
-		cr := w.SplitContentRect()
-		node := m.drag.SepNode
-		if m.drag.SepDir == window.SplitHorizontal {
-			// Horizontal split: adjust ratio based on X position
-			relX := p.X - cr.X
-			totalW := cr.Width - 1 // subtract 1 for separator
-			if totalW > 0 {
-				newRatio := float64(relX) / float64(cr.Width)
-				minR := float64(window.MinPaneSize) / float64(cr.Width)
-				maxR := 1.0 - minR
-				if newRatio < minR {
-					newRatio = minR
-				}
-				if newRatio > maxR {
-					newRatio = maxR
-				}
-				node.Ratio = newRatio
-			}
-		} else {
-			// Vertical split: adjust ratio based on Y position
-			relY := p.Y - cr.Y
-			totalH := cr.Height - 1
-			if totalH > 0 {
-				newRatio := float64(relY) / float64(cr.Height)
-				minR := float64(window.MinPaneSize) / float64(cr.Height)
-				maxR := 1.0 - minR
-				if newRatio < minR {
-					newRatio = minR
-				}
-				if newRatio > maxR {
-					newRatio = maxR
-				}
-				node.Ratio = newRatio
-			}
+	if m.drag.Mode == window.DragSeparator {
+		if w.IsSplit() {
+			w.SplitRoot.MoveSeparator(m.drag.SepNode, p, w.SplitContentRect())
 		}
 		// Don't resize terminals during drag — each resize sends SIGWINCH
 		// which makes shells redraw their prompt, flooding the terminal.

@@ -38,8 +38,9 @@ type PaneRect struct {
 // Separator describes a 1-cell divider line between two panes.
 type Separator struct {
 	Rect geometry.Rect
-	Dir  SplitDir   // direction of the split that created this separator
-	Node *SplitNode // the internal node owning this separator
+	Dir  SplitDir      // direction of the split that created this separator
+	Node *SplitNode    // the internal node owning this separator
+	Area geometry.Rect // the area this node divides
 }
 
 // IsLeaf returns true if this node is a leaf (has a terminal, no children).
@@ -97,8 +98,53 @@ func (n *SplitNode) FindParent(termID string) *SplitNode {
 	return nil
 }
 
+// minExtent returns the cells the tree needs along dir to give every pane MinPaneSize.
+func (n *SplitNode) minExtent(dir SplitDir) int {
+	if n.IsLeaf() {
+		return MinPaneSize
+	}
+	first, second := n.Children[0].minExtent(dir), n.Children[1].minExtent(dir)
+	if n.Dir == dir {
+		return first + 1 + second
+	}
+	return max(first, second)
+}
+
+// firstLimits returns the smallest and largest size of the first child that
+// keep every pane at MinPaneSize when the node divides size cells. There is
+// none (lo > hi) when the panes do not fit.
+func (n *SplitNode) firstLimits(size int) (lo, hi int) {
+	return n.Children[0].minExtent(n.Dir), size - 1 - n.Children[1].minExtent(n.Dir)
+}
+
+// divide splits area into the first child, the 1-cell separator and the second child.
+func (n *SplitNode) divide(area geometry.Rect) (first, sep, second geometry.Rect) {
+	size := area.Width
+	if n.Dir == SplitVertical {
+		size = area.Height
+	}
+	lo, hi := n.firstLimits(size)
+	if lo > hi {
+		lo, hi = 1, size-2 // too small for that: only keep a cell for each side
+	}
+	pos := min(max(int(float64(size-1)*n.Ratio), lo), hi)
+
+	first, sep, second = area, area, area
+	if n.Dir == SplitHorizontal {
+		// left | separator(1) | right
+		first.Width = pos
+		sep.X, sep.Width = area.X+pos, 1
+		second.X, second.Width = area.X+pos+1, size-pos-1
+	} else {
+		// top / separator(1) / bottom
+		first.Height = pos
+		sep.Y, sep.Height = area.Y+pos, 1
+		second.Y, second.Height = area.Y+pos+1, size-pos-1
+	}
+	return first, sep, second
+}
+
 // Layout computes the screen rectangle for each leaf pane within the given area.
-// Separators consume 1 cell between children.
 func (n *SplitNode) Layout(area geometry.Rect) []PaneRect {
 	if area.Width <= 0 || area.Height <= 0 {
 		return nil
@@ -106,39 +152,8 @@ func (n *SplitNode) Layout(area geometry.Rect) []PaneRect {
 	if n.IsLeaf() {
 		return []PaneRect{{TermID: n.TermID, Rect: area}}
 	}
-
-	var first, second geometry.Rect
-	if n.Dir == SplitHorizontal {
-		// left | separator(1) | right
-		leftW := int(float64(area.Width-1) * n.Ratio)
-		if leftW < 1 {
-			leftW = 1
-		}
-		rightW := area.Width - leftW - 1
-		if rightW < 1 {
-			rightW = 1
-			leftW = area.Width - 1 - rightW
-		}
-		first = geometry.Rect{X: area.X, Y: area.Y, Width: leftW, Height: area.Height}
-		second = geometry.Rect{X: area.X + leftW + 1, Y: area.Y, Width: rightW, Height: area.Height}
-	} else {
-		// top / separator(1) / bottom
-		topH := int(float64(area.Height-1) * n.Ratio)
-		if topH < 1 {
-			topH = 1
-		}
-		botH := area.Height - topH - 1
-		if botH < 1 {
-			botH = 1
-			topH = area.Height - 1 - botH
-		}
-		first = geometry.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: topH}
-		second = geometry.Rect{X: area.X, Y: area.Y + topH + 1, Width: area.Width, Height: botH}
-	}
-
-	result := n.Children[0].Layout(first)
-	result = append(result, n.Children[1].Layout(second)...)
-	return result
+	first, _, second := n.divide(area)
+	return append(n.Children[0].Layout(first), n.Children[1].Layout(second)...)
 }
 
 // Separators computes the screen positions of all separator lines within the given area.
@@ -146,51 +161,30 @@ func (n *SplitNode) Separators(area geometry.Rect) []Separator {
 	if area.Width <= 0 || area.Height <= 0 || n.IsLeaf() {
 		return nil
 	}
+	first, sep, second := n.divide(area)
+	seps := []Separator{{Rect: sep, Dir: n.Dir, Node: n, Area: area}}
+	seps = append(seps, n.Children[0].Separators(first)...)
+	return append(seps, n.Children[1].Separators(second)...)
+}
 
-	var seps []Separator
-	var firstArea, secondArea geometry.Rect
-
-	if n.Dir == SplitHorizontal {
-		leftW := int(float64(area.Width-1) * n.Ratio)
-		if leftW < 1 {
-			leftW = 1
+// MoveSeparator moves the separator owned by node under p, as far as the
+// minimum pane sizes allow. n is the root of the tree laid out in area.
+func (n *SplitNode) MoveSeparator(node *SplitNode, p geometry.Point, area geometry.Rect) {
+	for _, sep := range n.Separators(area) {
+		if sep.Node != node {
+			continue
 		}
-		rightW := area.Width - leftW - 1
-		if rightW < 1 {
-			rightW = 1
-			leftW = area.Width - 1 - rightW
+		pos, size := p.X-sep.Area.X, sep.Area.Width
+		if node.Dir == SplitVertical {
+			pos, size = p.Y-sep.Area.Y, sep.Area.Height
 		}
-		sepX := area.X + leftW
-		seps = append(seps, Separator{
-			Rect: geometry.Rect{X: sepX, Y: area.Y, Width: 1, Height: area.Height},
-			Dir:  SplitHorizontal,
-			Node: n,
-		})
-		firstArea = geometry.Rect{X: area.X, Y: area.Y, Width: leftW, Height: area.Height}
-		secondArea = geometry.Rect{X: sepX + 1, Y: area.Y, Width: rightW, Height: area.Height}
-	} else {
-		topH := int(float64(area.Height-1) * n.Ratio)
-		if topH < 1 {
-			topH = 1
+		lo, hi := node.firstLimits(size)
+		if lo > hi {
+			return
 		}
-		botH := area.Height - topH - 1
-		if botH < 1 {
-			botH = 1
-			topH = area.Height - 1 - botH
-		}
-		sepY := area.Y + topH
-		seps = append(seps, Separator{
-			Rect: geometry.Rect{X: area.X, Y: sepY, Width: area.Width, Height: 1},
-			Dir:  SplitVertical,
-			Node: n,
-		})
-		firstArea = geometry.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: topH}
-		secondArea = geometry.Rect{X: area.X, Y: sepY + 1, Width: area.Width, Height: botH}
+		// The half cell makes divide round to exactly this position.
+		node.Ratio = (float64(min(max(pos, lo), hi)) + 0.5) / float64(size-1)
 	}
-
-	seps = append(seps, n.Children[0].Separators(firstArea)...)
-	seps = append(seps, n.Children[1].Separators(secondArea)...)
-	return seps
 }
 
 // RemoveLeaf removes the leaf with the given terminal ID from the tree.

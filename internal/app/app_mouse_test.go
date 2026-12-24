@@ -172,6 +172,123 @@ func TestDragUnmaximizes(t *testing.T) {
 	}
 }
 
+// The divider of a nested split must stay under the mouse instead of moving as
+// if it divided the whole window, and the terminals take the new sizes on release.
+func TestDragNestedDividerFollowsMouse(t *testing.T) {
+	h, v := window.SplitHorizontal, window.SplitVertical
+	for _, tc := range []struct {
+		name         string
+		outer, inner window.SplitDir
+		side         int // child of the outer split that holds the inner one
+	}{
+		{"left of left|right", h, h, 0},
+		{"right of left|right", h, h, 1},
+		{"top/bottom in the left half", h, v, 0},
+		{"top/bottom in the right half", h, v, 1},
+		{"left|right in the top half", v, h, 0},
+		{"left|right in the bottom half", v, h, 1},
+		{"top of top/bottom", v, v, 0},
+		{"bottom of top/bottom", v, v, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := setupReadyModel()
+			m.openDemoWindow()
+			w := m.wm.FocusedWindow()
+			w.Rect = geometry.Rect{X: 5, Y: 2, Width: 104, Height: 35}
+			inner := &window.SplitNode{Dir: tc.inner, Ratio: 0.5, Children: [2]*window.SplitNode{{TermID: "b"}, {TermID: "c"}}}
+			root := &window.SplitNode{Dir: tc.outer, Ratio: 0.5}
+			root.Children[tc.side] = inner
+			root.Children[1-tc.side] = &window.SplitNode{TermID: "a"}
+			w.SplitRoot, w.FocusedPane = root, "a"
+			for _, id := range root.AllTermIDs() {
+				term, err := terminal.New("/bin/cat", nil, 20, 10, 0, 0, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer term.Close()
+				m.terminals[id] = term
+			}
+			divider := func(n *window.SplitNode) geometry.Rect {
+				for _, sep := range w.SplitRoot.Separators(w.SplitContentRect()) {
+					if sep.Node == n {
+						return sep.Rect
+					}
+				}
+				t.Fatal("divider is gone")
+				return geometry.Rect{}
+			}
+			send := func(msg tea.Msg) {
+				ret, _ := m.Update(msg)
+				m = ret.(Model)
+			}
+
+			outer := divider(root)
+			for _, delta := range []int{0, 1, 2, -3, -2} {
+				at := divider(inner)
+				p := geometry.Point{X: at.X + at.Width/2, Y: at.Y + at.Height/2}
+				send(tea.MouseClickMsg(tea.Mouse{X: p.X, Y: p.Y, Button: tea.MouseLeft}))
+				if tc.inner == h {
+					p.X += delta
+				} else {
+					p.Y += delta
+				}
+				send(tea.MouseMotionMsg(tea.Mouse{X: p.X, Y: p.Y, Button: tea.MouseLeft}))
+				if got := divider(inner); !got.Contains(p) {
+					t.Errorf("mouse at %v, divider at %v", p, got)
+				}
+				send(tea.MouseReleaseMsg(tea.Mouse{X: p.X, Y: p.Y, Button: tea.MouseLeft}))
+			}
+			if got := divider(root); got != outer {
+				t.Errorf("outer divider moved from %v to %v", outer, got)
+			}
+			for _, pane := range root.Layout(w.SplitContentRect()) {
+				term := m.terminals[pane.TermID]
+				if term.Width() != pane.Rect.Width || term.Height() != pane.Rect.Height {
+					t.Errorf("terminal %s is %dx%d in a pane of %v", pane.TermID, term.Width(), term.Height(), pane.Rect)
+				}
+			}
+		})
+	}
+}
+
+// Dragging a divider past its limit leaves every pane at least MinPaneSize wide
+// and high, also the panes of a split nested on the side that shrinks.
+func TestDragDividerKeepsMinimumPanes(t *testing.T) {
+	leaf := func(id string) *window.SplitNode { return &window.SplitNode{TermID: id} }
+	split := func(dir window.SplitDir, ratio float64, a, b *window.SplitNode) *window.SplitNode {
+		return &window.SplitNode{Dir: dir, Ratio: ratio, Children: [2]*window.SplitNode{a, b}}
+	}
+	for _, dir := range []window.SplitDir{window.SplitHorizontal, window.SplitVertical} {
+		for _, ratio := range []float64{0.2, 0.5, 0.8} {
+			for _, target := range []geometry.Point{{X: 0, Y: 1}, {X: 119, Y: 38}} {
+				m := setupReadyModel()
+				m.openDemoWindow()
+				w := m.wm.FocusedWindow()
+				w.Rect = geometry.Rect{X: 5, Y: 2, Width: 104, Height: 35}
+				w.SplitRoot = split(dir, 0.5,
+					split(dir, ratio, leaf("a"), leaf("b")),
+					split(dir, ratio, leaf("c"), leaf("d")))
+				w.FocusedPane = "a"
+
+				at := w.SplitRoot.Separators(w.SplitContentRect())[0].Rect
+				for _, msg := range []tea.Msg{
+					tea.MouseClickMsg(tea.Mouse{X: at.X, Y: at.Y, Button: tea.MouseLeft}),
+					tea.MouseMotionMsg(tea.Mouse{X: target.X, Y: target.Y, Button: tea.MouseLeft}),
+					tea.MouseReleaseMsg(tea.Mouse{X: target.X, Y: target.Y, Button: tea.MouseLeft}),
+				} {
+					ret, _ := m.Update(msg)
+					m = ret.(Model)
+				}
+				for _, pane := range w.SplitRoot.Layout(w.SplitContentRect()) {
+					if pane.Rect.Width < window.MinPaneSize || pane.Rect.Height < window.MinPaneSize {
+						t.Errorf("dir %v, inner ratio %v, dragged to %v: pane %s is %v", dir, ratio, target, pane.TermID, pane.Rect)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestDragDeadWindowClears(t *testing.T) {
 	m := setupReadyModel()
 	m.openDemoWindow()

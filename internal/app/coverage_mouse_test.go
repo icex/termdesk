@@ -1183,7 +1183,6 @@ func TestCovHandleMouseMotionSeparatorDrag(t *testing.T) {
 		StartMouse: geometry.Point{X: w.Rect.X + w.Rect.Width/2, Y: w.Rect.Y + 3},
 		StartRect:  w.Rect,
 		SepNode:    w.SplitRoot,
-		SepDir:     window.SplitHorizontal,
 	}
 
 	// Move mouse to change the ratio.

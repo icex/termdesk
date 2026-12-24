@@ -429,3 +429,83 @@ func TestPaneRectForTerm(t *testing.T) {
 		t.Fatal("expected empty rect for missing term")
 	}
 }
+
+// splitTrees returns every tree with n panes and every mix of split directions.
+func splitTrees(n int) []*SplitNode {
+	if n == 1 {
+		return []*SplitNode{{TermID: "pane"}}
+	}
+	var trees []*SplitNode
+	for left := 1; left < n; left++ {
+		for _, a := range splitTrees(left) {
+			for _, b := range splitTrees(n - left) {
+				for _, dir := range []SplitDir{SplitHorizontal, SplitVertical} {
+					trees = append(trees, &SplitNode{Dir: dir, Ratio: 0.5, Children: [2]*SplitNode{a, b}})
+				}
+			}
+		}
+	}
+	return trees
+}
+
+// Wherever a separator is dragged in any nesting, it ends up under the pointer
+// or stops at a pane of minimum size, and the separators around it stay put.
+func TestMoveSeparator(t *testing.T) {
+	area := geometry.Rect{X: 3, Y: 2, Width: 56, Height: 40}
+	for panes := 2; panes <= 4; panes++ {
+		for _, tree := range splitTrees(panes) {
+			for i := 0; i < panes-1; i++ {
+				for at := -1; at < area.Right()+3; at++ {
+					root := tree.Clone()
+					before := root.Separators(area)
+					node := before[i].Node
+					p := geometry.Point{X: at, Y: at}
+					root.MoveSeparator(node, p, area)
+
+					after := root.Separators(area)
+					got, smallest := after[i].Rect.X, area.Width
+					if node.Dir == SplitVertical {
+						got, smallest = after[i].Rect.Y, area.Height
+					}
+					cells := 0
+					for _, sep := range after {
+						cells += sep.Rect.Width * sep.Rect.Height
+					}
+					for _, pane := range root.Layout(area) {
+						cells += pane.Rect.Width * pane.Rect.Height
+						if min(pane.Rect.Width, pane.Rect.Height) < MinPaneSize {
+							t.Fatalf("%s: separator %d dragged to %d leaves a pane of %v", EncodeSplitTree(tree), i, at, pane.Rect)
+						}
+						if node.Dir == SplitVertical {
+							smallest = min(smallest, pane.Rect.Height)
+						} else {
+							smallest = min(smallest, pane.Rect.Width)
+						}
+					}
+					if got != at && smallest != MinPaneSize {
+						t.Fatalf("%s: separator %d dragged to %d is at %d", EncodeSplitTree(tree), i, at, got)
+					}
+					if cells != area.Width*area.Height {
+						t.Fatalf("%s: panes and separators cover %d cells of %v", EncodeSplitTree(tree), cells, area)
+					}
+					for j := range after {
+						if inside := j >= i && j < i+node.PaneCount()-1; !inside && after[j].Rect != before[j].Rect {
+							t.Fatalf("%s: dragging separator %d moved separator %d", EncodeSplitTree(tree), i, j)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// Dragging in a space too small for two minimum panes changes nothing.
+func TestMoveSeparatorTooSmall(t *testing.T) {
+	for size := 0; size < 2*MinPaneSize+1; size++ {
+		root := splitTrees(2)[0]
+		root.MoveSeparator(root, geometry.Point{X: 1}, geometry.Rect{Width: size, Height: 10})
+		if root.Ratio != 0.5 {
+			t.Fatalf("width %d: ratio changed to %v", size, root.Ratio)
+		}
+	}
+}

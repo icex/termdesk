@@ -1123,7 +1123,6 @@ func newMinimalTerminal() *Terminal {
 		done:      make(chan struct{}),
 		inputDone: make(chan struct{}),
 		scrollCap: defaultScrollbackCap,
-		scrollRing: make([][]ScreenCell, defaultScrollbackCap),
 	}
 }
 

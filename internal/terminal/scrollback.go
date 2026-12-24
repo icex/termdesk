@@ -39,24 +39,13 @@ func (e *scrollEmulator) Resize(w, h int) {
 	e.SafeEmulator.Resize(w, h)
 }
 func (t *Terminal) appendScrolledLine(line uv.Line, width int) {
-	cells := make([]ScreenCell, width)
-	for i := range cells {
-		cells[i] = ScreenCell{Content: " ", Width: 1}
-		if i < len(line) {
-			c := line[i]
-			cells[i] = ScreenCell{Content: c.Content, Width: int8(c.Width), Fg: c.Style.Fg, Bg: c.Style.Bg, Attrs: c.Style.Attrs}
-		}
-	}
+	l := compactLine(line, width)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
 		return
 	}
-	t.scrollRing[t.scrollHead] = cells
-	t.scrollHead = (t.scrollHead + 1) % t.scrollCap
-	if t.scrollLen < t.scrollCap {
-		t.scrollLen++
-	}
+	t.addHistory(l)
 	t.scrollWidth = width
 }
 

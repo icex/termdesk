@@ -61,11 +61,11 @@ type Terminal struct {
 
 	// Scrollback ring buffer — lines that scrolled off the top of the screen.
 	// Uses circular indexing for O(1) append without copying.
-	scrollRing  [][]ScreenCell // fixed-capacity ring buffer
-	scrollHead  int            // index of next write slot
-	scrollLen   int            // number of stored lines (≤ scrollCap)
-	scrollCap   int            // max scrollback lines
-	scrollWidth int            // width at which scrollback was captured
+	scrollRing  []historyLine // grows up to scrollCap lines
+	scrollHead  int           // index of next write slot
+	scrollLen   int           // number of stored lines (≤ scrollCap)
+	scrollCap   int           // max scrollback lines
+	scrollWidth int           // width at which scrollback was captured
 
 	mouseMode  int         // active mouse mode number (0 = none)
 	mouseOwner int         // foreground process group that enabled mouseMode (0 = unknown)
@@ -217,7 +217,6 @@ func newTerminal(pty Pty, emu Emulator, cols, rows int) *Terminal {
 		inputDone:    make(chan struct{}),
 		emuWriteDone: make(chan struct{}),
 		scrollCap:    defaultScrollbackCap,
-		scrollRing:   make([][]ScreenCell, defaultScrollbackCap),
 		scrollWidth:  cols,
 	}
 
@@ -1370,11 +1369,11 @@ func (t *Terminal) writeLineAndCapture(data []byte) {
 		if t.scrollWidth == 0 {
 			t.scrollWidth = emuW
 		}
-		t.scrollRing[t.scrollHead] = row0Before
-		t.scrollHead = (t.scrollHead + 1) % t.scrollCap
-		if t.scrollLen < t.scrollCap {
-			t.scrollLen++
+		line := make(uv.Line, len(row0Before))
+		for i, c := range row0Before {
+			line[i] = uv.Cell{Content: c.Content, Width: int(c.Width), Style: uv.Style{Fg: c.Fg, Bg: c.Bg, Attrs: c.Attrs}}
 		}
+		t.addHistory(compactLine(line, len(line)))
 		t.mu.Unlock()
 	}
 }
@@ -1502,21 +1501,15 @@ func (t *Terminal) ScrollbackLen() int {
 // offset 0 = most recent scrollback line (just above visible screen).
 func (t *Terminal) ScrollbackLine(offset int) []ScreenCell {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if offset < 0 || offset >= t.scrollLen {
+		t.mu.Unlock()
 		return nil
 	}
 	// Ring buffer: head points to next write slot, so most recent is at head-1.
 	// offset 0 = head-1, offset 1 = head-2, etc.
-	idx := (t.scrollHead - 1 - offset + t.scrollCap) % t.scrollCap
-	src := t.scrollRing[idx]
-	if src == nil {
-		return nil
-	}
-	// Return a copy to avoid races.
-	line := make([]ScreenCell, len(src))
-	copy(line, src)
-	return line
+	line := t.scrollRing[(t.scrollHead-1-offset+t.scrollCap)%t.scrollCap]
+	t.mu.Unlock()
+	return line.cells()
 }
 
 // QueueResponse enqueues a protocol reply before subsequent emulator responses.
@@ -1729,10 +1722,8 @@ func (t *Terminal) Close() error {
 		t.syncFireTimer.Stop()
 		t.syncFireTimer = nil
 	}
-	// Release scrollback memory eagerly — don't wait for GC.
-	// A 200-col × 10k-line scrollback can hold ~100MB+ of ScreenCell data
-	// (strings, color.Color interfaces). Nil the ring so it's GC-eligible
-	// immediately, not whenever the Terminal struct itself becomes unreachable.
+	// Release scrollback memory now, not whenever the Terminal struct itself
+	// becomes unreachable.
 	t.scrollRing = nil
 	t.scrollLen = 0
 	t.scrollHead = 0
@@ -1879,8 +1870,7 @@ func (t *Terminal) CaptureFullBuffer(maxLines int) string {
 		return ""
 	}
 	scrollLen := min(t.scrollLen, max(0, maxLines-height))
-	// Rows are immutable after publication; retaining references is sufficient.
-	scrollCopy := make([][]ScreenCell, scrollLen)
+	scrollCopy := make([]historyLine, scrollLen)
 	for i := range scrollCopy {
 		idx := (t.scrollHead - scrollLen + i + t.scrollCap) % t.scrollCap
 		scrollCopy[i] = t.scrollRing[idx]
@@ -1902,32 +1892,9 @@ func (t *Terminal) CaptureFullBuffer(maxLines int) string {
 	}
 
 	lines := make([]string, 0, totalLines)
-	var lb strings.Builder
-	lb.Grow(width)
-
 	// Scrollback lines (oldest first, trimmed to budget).
-	offset := scrollLen - scrollBudget
-	for i := offset; i < scrollLen; i++ {
-		lb.Reset()
-		row := scrollCopy[i]
-		last := len(row)
-		for last > 0 && (row[last-1].Content == "" || row[last-1].Content == " ") {
-			last--
-		}
-		lb.Grow(last)
-		if row != nil {
-			for _, cell := range row[:last] {
-				if cell.Width == 0 {
-					continue // second column of a wide character
-				}
-				if cell.Content == "" {
-					lb.WriteByte(' ')
-				} else {
-					lb.WriteString(cell.Content)
-				}
-			}
-		}
-		lines = append(lines, strings.TrimRight(lb.String(), " "))
+	for _, line := range scrollCopy[scrollLen-scrollBudget:] {
+		lines = append(lines, line.String())
 	}
 
 	// Use the native adapter's stable text snapshot when available.

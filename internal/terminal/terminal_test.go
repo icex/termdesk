@@ -2873,13 +2873,12 @@ func TestInterceptCSIWindowOpsInvalidParam(t *testing.T) {
 func TestSnapshotScreenZeroDimensions(t *testing.T) {
 	emu := &mockEmulator{w: 0, h: 0}
 	term := &Terminal{
-		emu:        emu,
-		writeCh:    make(chan []byte, 1),
-		emuCh:      make(chan []byte, 1),
-		done:       make(chan struct{}),
-		inputDone:  make(chan struct{}),
-		scrollCap:  defaultScrollbackCap,
-		scrollRing: make([][]ScreenCell, defaultScrollbackCap),
+		emu:       emu,
+		writeCh:   make(chan []byte, 1),
+		emuCh:     make(chan []byte, 1),
+		done:      make(chan struct{}),
+		inputDone: make(chan struct{}),
+		scrollCap: defaultScrollbackCap,
 	}
 
 	cells, w, h := term.SnapshotScreen()

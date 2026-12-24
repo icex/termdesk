@@ -101,7 +101,7 @@ func RenderNotificationCenter(buf *Buffer, notifs *notification.Manager, theme c
 
 	items := notifs.HistoryItems()
 	hPad := 2
-	innerW := min(45, buf.Width-4)
+	innerW := max(min(45, buf.Width-4), 2*hPad)
 
 	fgColor := lipgloss.Color(theme.MenuBarFg)
 	bgColor := lipgloss.Color(theme.ActiveBorderBg)

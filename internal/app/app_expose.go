@@ -221,8 +221,8 @@ func exposeTargetRect(w *window.Window, wa geometry.Rect, focused bool) geometry
 		// Scale to 50% of actual size for a compact expose view
 		focW := r.Width / 2
 		focH := r.Height / 2
-		maxW := wa.Width - 4
-		maxH := wa.Height - 8 // leave room for bottom strip
+		maxW := max(wa.Width-4, 16)
+		maxH := max(wa.Height-8, 8) // leave room for bottom strip
 		if focW > maxW {
 			focH = focH * maxW / focW
 			focW = maxW

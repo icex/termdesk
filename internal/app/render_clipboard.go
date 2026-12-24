@@ -18,7 +18,7 @@ func RenderClipboardHistory(buf *Buffer, clip *clipboard.Clipboard, theme config
 
 	// Dimensions
 	hPad := 3
-	innerW := min(50, buf.Width-6)
+	innerW := max(min(50, buf.Width-6), 2*hPad)
 
 	// Theme colors
 	fgColor := lipgloss.Color(theme.MenuBarFg)

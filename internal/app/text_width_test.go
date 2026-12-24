@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/icex/termdesk/internal/clipboard"
 	"github.com/icex/termdesk/internal/config"
@@ -184,5 +185,50 @@ func TestToastWithOneLongWord(t *testing.T) {
 	rows := boxText(t, buf)
 	if len(rows) != 3 || !strings.HasPrefix(rows[1], "  /home/xxx") || !strings.HasPrefix(rows[2], "  xxx") {
 		t.Errorf("got %q", rows)
+	}
+}
+
+// A panic while drawing ends the session with everything that runs in it.
+func TestTinyScreens(t *testing.T) {
+	views := map[string]func(m *Model){
+		"none":  func(m *Model) {},
+		"toast": func(m *Model) { m.notifications.Push("Title", "some text", notification.Info) },
+		"show keys": func(m *Model) {
+			m.showKeys = true
+			m.showKeysEvents = []showKeyEvent{{Key: "ctrl+a", Action: "Prefix"}}
+		},
+		"menu":   func(m *Model) { m.menuBar.OpenMenu(0) },
+		"expose": func(m *Model) { m.exposeMode = true },
+		"copy search": func(m *Model) {
+			m.enterCopyModeForFocusedWindow()
+			m.copySearchActive = true
+			m.copySearchQuery = "text"
+		},
+		"quake": func(m *Model) { m.toggleQuakeTerminal() },
+	}
+	for name, open := range overlays {
+		views[name] = open
+	}
+	for name, open := range views {
+		t.Run(name, func(t *testing.T) {
+			m := quakeModel(t)
+			open(&m)
+			for width := 1; width <= 40; width++ {
+				for _, height := range []int{1, 2, 3, 4, 6, 9, 14, 24} {
+					m = send(m, tea.WindowSizeMsg{Width: width, Height: height})
+					func() {
+						defer func() {
+							if err := recover(); err != nil {
+								t.Errorf("%dx%d: %v", width, height, err)
+							}
+						}()
+						rows := strings.Split(ansi.Strip(m.View().Content), "\n")
+						if len(rows) != height || ansi.StringWidth(rows[0]) != width {
+							t.Errorf("%dx%d: drew %dx%d", width, height, ansi.StringWidth(rows[0]), len(rows))
+						}
+					}()
+				}
+			}
+		})
 	}
 }

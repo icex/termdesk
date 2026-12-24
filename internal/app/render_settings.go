@@ -15,7 +15,7 @@ func RenderSettingsPanel(buf *Buffer, panel *settings.Panel, theme config.Theme)
 		return
 	}
 
-	innerW := panel.InnerWidth(buf.Width)
+	innerW := max(panel.InnerWidth(buf.Width), 4)
 
 	fgColor := lipgloss.Color(theme.MenuBarFg)
 	bgColor := lipgloss.Color(theme.ActiveBorderBg)

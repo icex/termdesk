@@ -140,19 +140,15 @@ func RenderExpose(wm *window.Manager, theme config.Theme, filter string) *Buffer
 			visible = filtered
 		}
 	}
-	n := len(visible)
 
 	// Build window number map (1-based display number for each visible window)
-	winNumMap := make(map[string]int, n)
+	winNumMap := make(map[string]int, len(visible))
 	for i, w := range visible {
 		winNumMap[w.ID] = i + 1 // 1-based
 	}
 
-	// Calculate background thumbnail positions (grid along the bottom/sides)
-	bgCount := n - 1
 	if focusedWin == nil {
 		focusedWin = visible[0]
-		bgCount = n - 1
 	}
 	// If focused is not in filtered set, use first
 	inSet := false
@@ -164,65 +160,19 @@ func RenderExpose(wm *window.Manager, theme config.Theme, filter string) *Buffer
 	}
 	if !inSet {
 		focusedWin = visible[0]
-		bgCount = n - 1
 	}
 
 	// -- Draw unfocused windows as small thumbnails along the bottom strip --
-	if bgCount > 0 {
-		thumbW := 16
-		thumbH := 6
-		// Scale down if too many windows
-		totalThumbW := bgCount * (thumbW + 1)
-		if totalThumbW > wa.Width-2 {
-			thumbW = (wa.Width - 2 - bgCount) / bgCount
-			if thumbW < 8 {
-				thumbW = 8
-			}
-		}
-
-		startX := wa.X + (wa.Width-bgCount*(thumbW+1)+1)/2
-		thumbY := wa.Y + wa.Height - thumbH - 1
-
-		idx := 0
-		for _, w := range visible {
-			if w.ID == focusedWin.ID {
-				continue
-			}
-			x := startX + idx*(thumbW+1)
-			renderExposeMiniWindow(buf, theme, w, x, thumbY, thumbW, thumbH, false, winNumMap[w.ID])
-			idx++
+	thumbs := exposeBgTargets(visible, focusedWin.ID, wa)
+	for _, w := range visible {
+		if r, ok := thumbs[w.ID]; ok {
+			renderExposeMiniWindow(buf, theme, w, r.X, r.Y, r.Width, r.Height, false, winNumMap[w.ID])
 		}
 	}
 
 	// -- Draw focused window centered at 50% of its actual size --
-	// Use pre-maximize rect if available so maximized windows keep their real size
-	focRect := focusedWin.Rect
-	if focusedWin.PreMaxRect != nil {
-		focRect = *focusedWin.PreMaxRect
-	}
-	// Scale to 50% for a compact expose view
-	focW := focRect.Width / 2
-	focH := focRect.Height / 2
-	maxW := wa.Width - 4
-	maxH := wa.Height - 8 // leave room for bottom strip
-	if focW > maxW {
-		focH = focH * maxW / focW
-		focW = maxW
-	}
-	if focH > maxH {
-		focW = focW * maxH / focH
-		focH = maxH
-	}
-	if focW < 16 {
-		focW = 16
-	}
-	if focH < 8 {
-		focH = 8
-	}
-
-	focX := wa.X + (wa.Width-focW)/2
-	focY := wa.Y + (wa.Height-focH)/3 // slightly above center
-	renderExposeMiniWindow(buf, theme, focusedWin, focX, focY, focW, focH, true, winNumMap[focusedWin.ID])
+	r := exposeTargetRect(focusedWin, wa, true)
+	renderExposeMiniWindow(buf, theme, focusedWin, r.X, r.Y, r.Width, r.Height, true, winNumMap[focusedWin.ID])
 
 	// -- Draw search bar when filter is active --
 	if filter != "" {

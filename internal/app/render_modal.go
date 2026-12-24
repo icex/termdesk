@@ -52,7 +52,7 @@ func RenderModal(buf *Buffer, modal *ModalOverlay, theme config.Theme) {
 		}
 	}
 	hPad := 3 // horizontal padding each side
-	innerW := min(maxLineW+2*hPad, buf.Width-6)
+	innerW := max(min(maxLineW+2*hPad, buf.Width-6), 2*hPad)
 
 	maxTabLines := len(lines)
 	if hasTabBar {

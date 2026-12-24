@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"github.com/icex/termdesk/internal/terminal"
 	"github.com/icex/termdesk/internal/trust"
 	"github.com/icex/termdesk/internal/ttyprobe"
+	"github.com/icex/termdesk/internal/widget"
 )
 
 func main() {
@@ -176,7 +178,17 @@ func runApp() {
 	}
 	p := tea.NewProgram(m, opts...)
 	m.SetProgram(p)
-	if _, err := p.Run(); err != nil {
+	// "termdesk kill" closes the PTY, and the hangup ends the app before Run returns.
+	hangup := make(chan os.Signal, 1)
+	signal.Notify(hangup, syscall.SIGHUP)
+	go func() {
+		<-hangup
+		widget.StopCommands()
+		os.Exit(1)
+	}()
+	_, err := p.Run()
+	widget.StopCommands()
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "termdesk: %v\n", err)
 		os.Exit(1)
 	}

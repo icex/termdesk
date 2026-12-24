@@ -1,8 +1,6 @@
 package widget
 
 import (
-	"context"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -63,11 +61,7 @@ func (w *ShellWidget) MarkRun() {
 // RunCommand executes the shell command and returns the result.
 // Safe to call from any goroutine.
 func RunCommand(command string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), shellWidgetTimeout)
-	defer cancel()
-
-	cmd := exec.CommandContext(ctx, "sh", "-c", command)
-	out, err := cmd.Output()
+	out, err := commandOutput(shellWidgetTimeout, "sh", "-c", command)
 	if err != nil {
 		return "", err
 	}

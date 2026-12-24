@@ -47,8 +47,8 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// Quake terminal absorbs clicks in its area
-	if m.quakeVisible && m.quakeTerminal != nil && !m.quakeAnimating() {
+	// Quake terminal absorbs clicks in its area, except on overlays in front of it
+	if m.quakeVisible && m.quakeTerminal != nil && !m.quakeAnimating() && !m.hasActiveOverlay() {
 		h := int(m.quakeAnimH)
 		borderY := h - 1
 		// Click on the bottom border starts drag resize
@@ -227,6 +227,11 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.launcher.Hide()
+		return m, nil
+	}
+
+	// The other overlays have no mouse support: do not click what quake covers.
+	if m.quakeVisible && m.hasActiveOverlay() {
 		return m, nil
 	}
 

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/icex/termdesk/internal/settings"
 	"github.com/icex/termdesk/internal/terminal"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
@@ -145,5 +146,51 @@ func TestPasteFromContextMenu(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("the text did not reach the terminal")
 		}
+	}
+}
+
+func TestOverlaysTakeInputBeforeQuake(t *testing.T) {
+	m := clipboardModel(t)
+	quake, err := terminal.New("/bin/cat", nil, m.width, 20, 0, 0, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { quake.Close() })
+	go quake.ReadPtyLoop()
+	m.quakeTerminal, m.quakeVisible = quake, true
+	m.quakeAnimH, m.quakeTargetH = 21, 21
+	press := func(key tea.Key) {
+		t.Helper()
+		updated, _ := m.Update(tea.KeyPressMsg(key))
+		m = updated.(Model)
+	}
+
+	m.clipboard.Copy("older entry")
+	m.clipboard.Copy("newer entry")
+	m.clipboard.ShowHistory()
+	press(tea.Key{Code: tea.KeyDown})
+	if m.clipboard.SelectedIdx != 1 {
+		t.Errorf("Down did not reach the clipboard history: selected %d", m.clipboard.SelectedIdx)
+	}
+	press(tea.Key{Code: tea.KeyEnter})
+	if m.clipboard.Visible {
+		t.Error("Enter did not reach the clipboard history")
+	}
+	for deadline := time.Now().Add(3 * time.Second); !strings.Contains(quake.Render(), "older entry"); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the entry was not pasted into the quake terminal: %q", quake.Render())
+		}
+	}
+
+	m.settings.Show()
+	bounds := m.settings.Bounds(m.width, m.height)
+	item := tea.MouseClickMsg{X: bounds.X + 3, Y: bounds.Y + 1 + settings.ItemStartRow + 2, Button: tea.MouseLeft}
+	if item.Y >= 20 {
+		t.Fatalf("the setting is not in front of the quake terminal")
+	}
+	updated, _ := m.Update(item)
+	m = updated.(Model)
+	if m.settings.ActiveItem != 2 {
+		t.Error("the click did not reach the settings panel")
 	}
 }

@@ -45,21 +45,6 @@ func (m Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		(key == m.keybindings.Paste || key == "ctrl+shift+v" || key == "shift+insert") {
 		return m, m.requestClipboardPaste()
 	}
-	// When quake is visible in Terminal mode, forward keys to quake terminal
-	// (like handleTerminalModeKey but using quakeTerminal instead of focused window)
-	if m.quakeVisible && m.quakeTerminal != nil && !m.quakeAnimating() && m.inputMode == ModeTerminal {
-		// Prefix key → enter prefix pending state
-		if key == m.keybindings.Prefix {
-			m.prefixPending = true
-			return m, nil
-		}
-		if !m.prefixPending {
-			k := tea.Key(msg)
-			m.quakeTerminal.SendKey(k.Code, k.Mod, k.Text)
-			return m, nil
-		}
-		// Fall through to normal prefix handling below
-	}
 	actionHint := ""
 	if m.inputMode != ModeTerminal || m.prefixPending || key == m.keybindings.Prefix {
 		actionHint = m.actionMap[key]
@@ -529,6 +514,22 @@ func (m Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	if m.menuBar.IsOpen() {
 		return m.handleMenuKey(key)
+	}
+
+	// When quake is visible in Terminal mode, forward keys to quake terminal
+	// (like handleTerminalModeKey but using quakeTerminal instead of focused window)
+	if m.quakeVisible && m.quakeTerminal != nil && !m.quakeAnimating() && m.inputMode == ModeTerminal {
+		// Prefix key → enter prefix pending state
+		if key == m.keybindings.Prefix {
+			m.prefixPending = true
+			return m, nil
+		}
+		if !m.prefixPending {
+			k := tea.Key(msg)
+			m.quakeTerminal.SendKey(k.Code, k.Mod, k.Text)
+			return m, nil
+		}
+		// Fall through to normal prefix handling below
 	}
 
 	// ── Layer 2: Prefix pending state (any mode) ──

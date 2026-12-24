@@ -1031,7 +1031,7 @@ func (m Model) handleClipboardKey(key string) (tea.Model, tea.Cmd) {
 	case "enter", "space":
 		text := m.clipboard.PasteSelected()
 		if text != "" {
-			if _, term := m.focusedTerminal(); term != nil {
+			if term := m.pasteTarget(); term != nil {
 				term.Paste(text)
 			}
 		}

@@ -1917,6 +1917,9 @@ func (t *Terminal) CaptureFullBuffer(maxLines int) string {
 		lb.Grow(last)
 		if row != nil {
 			for _, cell := range row[:last] {
+				if cell.Width == 0 {
+					continue // second column of a wide character
+				}
 				if cell.Content == "" {
 					lb.WriteByte(' ')
 				} else {
@@ -2039,10 +2042,8 @@ func (t *Terminal) GetCWD() string {
 	return cwd
 }
 
-// RestoreBuffer restores saved content to the terminal, populating both the
-// scrollback ring buffer and the visible screen. Lines beyond the emulator
-// height go into scrollback (oldest first). Only the last `height` lines
-// are written to the emulator for display.
+// RestoreBuffer replaces the screen with saved content. Lines that do not fit
+// on it go into the scrollback.
 func (t *Terminal) RestoreBuffer(content string) {
 	t.mu.Lock()
 	if t.closed || content == "" {
@@ -2052,41 +2053,14 @@ func (t *Terminal) RestoreBuffer(content string) {
 	t.dirty = true
 	t.mu.Unlock()
 
-	// Access emulator dimensions WITHOUT holding t.mu to prevent ABBA deadlock.
-	lines := strings.Split(content, "\n")
-	height := t.emu.Height()
-	width := t.emu.Width()
-
-	if len(lines) > height {
-		// Excess lines go into scrollback ring buffer directly.
-		scrollLines := lines[:len(lines)-height]
-		t.mu.Lock()
-		for _, line := range scrollLines {
-			row := make([]ScreenCell, width)
-			runes := []rune(line)
-			for i := 0; i < width; i++ {
-				if i < len(runes) {
-					row[i] = ScreenCell{Content: string(runes[i]), Width: 1}
-				} else {
-					row[i] = ScreenCell{Content: " ", Width: 1}
-				}
-			}
-			t.scrollRing[t.scrollHead] = row
-			t.scrollHead = (t.scrollHead + 1) % t.scrollCap
-			if t.scrollLen < t.scrollCap {
-				t.scrollLen++
-			}
-		}
-		t.mu.Unlock()
-
-		// Write visible portion to emulator WITHOUT holding t.mu.
-		visible := strings.Join(lines[len(lines)-height:], "\r\n")
-		t.restoreVisible([]byte(visible))
-	} else {
-		// Fits on screen — write all to emulator WITHOUT holding t.mu.
-		visible := strings.ReplaceAll(content, "\n", "\r\n")
-		t.restoreVisible([]byte(visible))
+	// Access the emulator WITHOUT holding t.mu to prevent ABBA deadlock.
+	data := []byte(strings.ReplaceAll(content, "\n", "\r\n"))
+	if e, ok := t.emu.(*scrollEmulator); ok {
+		e.Restore(data)
+		return
 	}
+	t.emu.Write([]byte("\x1b[2J\x1b[H"))
+	t.emu.Write(data)
 }
 
 // Paste respects the application's bracketed-paste mode so pasted newlines do
@@ -2101,13 +2075,4 @@ func (t *Terminal) Paste(text string) {
 		text = "\x1b[200~" + strings.ReplaceAll(text, "\x1b", "") + "\x1b[201~"
 	}
 	t.WriteInput([]byte(text))
-}
-
-func (t *Terminal) restoreVisible(data []byte) {
-	if e, ok := t.emu.(*scrollEmulator); ok {
-		e.RestoreVisible(data)
-		return
-	}
-	t.emu.Write([]byte("\x1b[2J\x1b[H"))
-	t.emu.Write(data)
 }

@@ -9,7 +9,7 @@ import (
 )
 
 // scrollEmulator hands lines that scroll off the screen to our history ring.
-// The extra mutex lets RestoreVisible mute that for one whole operation.
+// The extra mutex lets Restore mute that while it clears the screen.
 type scrollEmulator struct {
 	*cvt.SafeEmulator
 	writeMu sync.Mutex
@@ -60,13 +60,14 @@ func (t *Terminal) appendScrolledLine(line uv.Line, width int) {
 	t.scrollWidth = width
 }
 
-// RestoreVisible replaces the visible snapshot without creating scroll events.
-func (e *scrollEmulator) RestoreVisible(data []byte) {
+// Restore replaces the screen with data. Only what data scrolls off the screen
+// goes into the history, not what was on it before.
+func (e *scrollEmulator) Restore(data []byte) {
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
 	e.muted = true
-	defer func() { e.muted = false }()
 	e.SafeEmulator.Write([]byte("\x1b[2J\x1b[H"))
+	e.muted = false
 	e.SafeEmulator.Write(data)
 }
 

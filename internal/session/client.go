@@ -92,8 +92,7 @@ func Attach(name string) error {
 	// Give the read goroutine a moment to drain and exit
 	time.Sleep(20 * time.Millisecond)
 
-	// Reset terminal state: the BT app enables alt screen, mouse mode,
-	// bracketed paste, and custom colors — we must undo all of that.
+	// Reset terminal state: undo everything the BT app has enabled.
 	resetTerminal(os.Stdout)
 
 	// Restore terminal (raw → cooked mode)
@@ -112,19 +111,31 @@ func Attach(name string) error {
 }
 
 // resetTerminal writes ANSI escape sequences to undo the modes enabled by
-// the Bubble Tea app: alt screen, mouse tracking, bracketed paste, custom
-// colors, and cursor visibility.
+// the Bubble Tea app: alt screen, keyboard protocols, mouse tracking, focus
+// reports, bracketed paste, custom colors, and the cursor.
 func resetTerminal(f *os.File) {
 	var seq []byte
+	// A replaced client may have been cut off inside a frame or an image.
+	seq = append(seq, "\x1b\\\x1b[?2026l"...)
+	seq = append(seq, "\x1b[>4m"...) // reset modifyOtherKeys
+	// The alt screen has its own stack of Kitty keyboard flags, so clear them
+	// before leaving it. Sessions older than Bubble Tea 2.0.9 set the flags
+	// in place instead of pushing them.
+	seq = append(seq, "\x1b[<1u\x1b[=0;1u"...)
 	seq = append(seq, "\x1b[?1049l"...)  // exit alt screen
 	seq = append(seq, "\x1b[?1002l"...)  // disable mouse cell motion
 	seq = append(seq, "\x1b[?1003l"...)  // disable mouse all motion
 	seq = append(seq, "\x1b[?1006l"...)  // disable SGR mouse encoding
+	seq = append(seq, "\x1b[?1004l"...)  // disable focus reports
 	seq = append(seq, "\x1b[?2004l"...)  // disable bracketed paste
+	seq = append(seq, "\x1b[?2027l"...)  // disable grapheme cluster widths
+	seq = append(seq, "\x1b[?7h"...)     // enable auto-wrap, off while a corner is drawn
 	seq = append(seq, "\x1b[?25h"...)    // show cursor
+	seq = append(seq, "\x1b[0 q"...)     // reset cursor style
 	seq = append(seq, "\x1b[0m"...)      // reset all SGR attributes
 	seq = append(seq, "\x1b]110\x07"...) // reset default foreground (OSC 110)
 	seq = append(seq, "\x1b]111\x07"...) // reset default background (OSC 111)
+	seq = append(seq, "\x1b]112\x07"...) // reset cursor color (OSC 112)
 	seq = append(seq, "\x1b[2J"...)      // clear screen
 	seq = append(seq, "\x1b[H"...)       // move cursor to home
 	f.Write(seq)

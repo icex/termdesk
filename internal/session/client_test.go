@@ -59,17 +59,49 @@ func TestResetTerminalAllSequences(t *testing.T) {
 		{"\x1b[?1002l", "disable mouse cell motion"},
 		{"\x1b[?1003l", "disable mouse all motion"},
 		{"\x1b[?1006l", "disable SGR mouse encoding"},
+		{"\x1b[?1004l", "disable focus reports"},
 		{"\x1b[?2004l", "disable bracketed paste"},
+		{"\x1b[?2027l", "disable grapheme cluster widths"},
+		{"\x1b[>4m", "reset modifyOtherKeys"},
+		{"\x1b[?7h", "enable auto-wrap"},
 		{"\x1b[?25h", "show cursor"},
+		{"\x1b[0 q", "reset cursor style"},
 		{"\x1b[0m", "reset SGR attributes"},
 		{"\x1b]110\x07", "reset default foreground"},
 		{"\x1b]111\x07", "reset default background"},
+		{"\x1b]112\x07", "reset cursor color"},
 		{"\x1b[2J", "clear screen"},
 		{"\x1b[H", "move cursor to home"},
 	}
 	for _, e := range expected {
 		if !strings.Contains(out, e.seq) {
 			t.Errorf("missing %s sequence", e.desc)
+		}
+	}
+}
+
+// The alternate screen has its own stack of Kitty keyboard flags, which can no
+// longer be reached once the client has left that screen.
+func TestResetTerminalClearsKeyboardFlagsBeforeLeavingAltScreen(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	resetTerminal(w)
+	w.Close()
+
+	data, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	alt, _, _ := strings.Cut(string(data), "\x1b[?1049l")
+
+	for _, start := range []struct{ name, seq, undo string }{
+		{"pushed", "\x1b[>1u", "\x1b[<1u"},
+		{"set in place by sessions from before Bubble Tea 2.0.9", "\x1b[=1;1u", "\x1b[=0;1u"},
+	} {
+		if !strings.Contains(alt, start.undo) {
+			t.Errorf("flags %s with %q are still on when leaving the alt screen", start.name, start.seq)
 		}
 	}
 }

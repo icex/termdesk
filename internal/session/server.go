@@ -400,7 +400,7 @@ func (s *Server) handleClient(conn net.Conn) {
 func (s *Server) endPaste() {
 	s.ptyMu.Lock()
 	defer s.ptyMu.Unlock()
-	if s.input.pasting {
+	if s.input.inPaste() {
 		s.ptmx.WriteString(ansi.BracketedPasteEnd)
 		s.input.track([]byte(ansi.BracketedPasteEnd))
 	}

@@ -488,7 +488,7 @@ func (s *testSession) input() string {
 	var got []byte
 	var stream inputStream
 	for _, match := range regexp.MustCompile(`(?m)^(?:key (.+)|(app .+))$`).FindAllStringSubmatch(notes(), -1) {
-		if match[2] != "" && (stream.pasting || stream.torn()) {
+		if match[2] != "" && (stream.inPaste() || stream.torn()) {
 			s.t.Errorf("%s has replaced the app after %q", match[2], got)
 		}
 		for _, key := range match[1] {
@@ -537,7 +537,8 @@ func TestTypingGoesOnDuringRestart(t *testing.T) {
 func TestRestartWaitsForEndOfPaste(t *testing.T) {
 	s := startSession(t)
 	conn, _ := s.connect()
-	WriteMsg(conn, MsgInput, []byte("\x1b[200~one\r"))
+	// The decoder takes the mark for the end of the title.
+	WriteMsg(conn, MsgInput, []byte("\x1b]0;t\x1b[200~one\r"))
 	s.waitNote("key \r")
 	restarted := make(chan error)
 	go func() { restarted <- Restart("work", s.build("second")) }()
@@ -551,7 +552,7 @@ func TestRestartWaitsForEndOfPaste(t *testing.T) {
 	if err := <-restarted; err != nil {
 		t.Error(err)
 	}
-	s.waitInput("\x1b[200~one\rtwo\x1b[201~k")
+	s.waitInput("\x1b]0;t\x1b[200~one\rtwo\x1b[201~k")
 	s.quit()
 }
 
@@ -583,6 +584,30 @@ func TestPasteEndsWithItsClient(t *testing.T) {
 		leave(conn)
 		s.waitNote("key ~\nkey k(?:\nkey .){5}\nkey ~")
 	}
+	s.quit()
+}
+
+// The app is replaced before the server, and gets the input that comes meanwhile.
+func TestPasteGoesOnInNextServer(t *testing.T) {
+	s := startSession(t)
+	conn, _ := s.connect()
+	restarted := make(chan error, 1)
+	go func() { restarted <- Restart("work", s.build("second")) }()
+	for typ := byte(0); typ != MsgRestart; {
+		var err error
+		if typ, _, err = ReadMsg(conn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	WriteMsg(conn, MsgInput, []byte("\x1b]0;t\x1b[200~one"))
+	WriteMsg(conn, MsgRestart, nil)
+	if err := <-restarted; err != nil {
+		t.Fatal(err)
+	}
+	conn, _ = s.connect()
+	WriteMsg(conn, MsgInput, []byte("two"))
+	conn.Close()
+	s.waitInput("\x1b]0;t\x1b[200~onetwo\x1b[201~")
 	s.quit()
 }
 

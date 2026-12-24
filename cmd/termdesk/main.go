@@ -175,6 +175,21 @@ func main() {
 	createOrAttach(sess, session.DefaultSession)
 }
 
+// inputOptions make a program read its input from a terminal. Bubble Tea decodes no text
+// of a paste, see session.Input.
+func inputOptions(tty *os.File, r *restarts) []tea.ProgramOption {
+	in := session.NewInput(tty)
+	return []tea.ProgramOption{
+		tea.WithInput(in),
+		tea.WithFilter(func(m tea.Model, msg tea.Msg) tea.Msg {
+			if paste, ok := msg.(tea.PasteMsg); ok {
+				return tea.PasteMsg{Content: in.Text(paste.Content)}
+			}
+			return r.filter(m, msg)
+		}),
+	}
+}
+
 // runApp runs the Bubble Tea app directly (used by the server on a slave PTY).
 // It goes on with the state in the resume file, if there is one.
 func runApp(resume string) {
@@ -195,15 +210,11 @@ func runApp(resume string) {
 	// behind a PTY proxy — it skips those features. Synchronized output
 	// (mode 2026) is enabled separately: the server injects a fake DECRQM
 	// response into the PTY so BT's input handler enables sync output.
-	// Ultraviolet parses bracketed paste even behind SSH/PTY proxies,
-	// including markers and payloads fragmented across reads.
 	// Color profile is auto-detected from COLORTERM env var set by the
 	// session server (preserves the connecting client's capabilities).
 	var restarts restarts
-	opts := []tea.ProgramOption{
-		tea.WithEnvironment(append(os.Environ(), "SSH_TTY=/dev/pts/proxy")),
-		tea.WithFilter(restarts.filter),
-	}
+	opts := append(inputOptions(os.Stdin, &restarts),
+		tea.WithEnvironment(append(os.Environ(), "SSH_TTY=/dev/pts/proxy")))
 	// Force TrueColor only when COLORTERM confirms support; otherwise let
 	// Bubble Tea auto-detect from TERM/COLORTERM (supports 256-color etc).
 	ct := os.Getenv("COLORTERM")

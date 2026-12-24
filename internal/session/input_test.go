@@ -2,13 +2,21 @@ package session
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"maps"
 	"math/rand/v2"
+	"net"
+	"os"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestInputStream(t *testing.T) {
@@ -31,17 +39,21 @@ func TestInputStream(t *testing.T) {
 		{"color report that stops inside of its end", "\x1b]11;rgb:1/2/3\x1b", false, true},
 		{"paste", "\x1b[200~text\r\x1b[201~", false, false},
 		{"half a paste", "\x1b[200~text\r", true, false},
-		{"paste that stops inside of a character", "\x1b[200~\xe6", true, true},
+		{"paste that stops inside of a character", "\x1b[200~\xe6", true, false},
 		{"paste that stops inside of its end", "\x1b[200~text\x1b[201", true, true},
 		{"typed after a paste", "\x1b[200~text\x1b[201~k", false, false},
 		{"second paste", "\x1b[200~1\x1b[201~\x1b[200~2", true, false},
+		{"half a paste with an unfinished title", "\x1b[200~\x1b]0;t", true, false},
+		{"typed after such a paste", "\x1b[200~\x1b]0;t\x1b[201~k", false, false},
+		{"half a paste with a mark that only the decoder knows", "\x1b[200;1~text", true, false},
+		{"typed after such a paste", "\x1b[200;1~text\x1b[201;1~k", false, false},
 	} {
 		for split := range len(tt.input) + 1 {
 			var in inputStream
 			in.track([]byte(tt.input[:split]))
 			in.track([]byte(tt.input[split:]))
-			if in.pasting != tt.pasting || in.torn() != tt.torn {
-				t.Errorf("%s, split at %d: pasting %v, torn %v", tt.name, split, in.pasting, in.torn())
+			if in.inPaste() != tt.pasting || in.torn() != tt.torn {
+				t.Errorf("%s, split at %d: pasting %v, torn %v", tt.name, split, in.inPaste(), in.torn())
 			}
 		}
 	}
@@ -68,6 +80,15 @@ func TestInputStreamDoesNotWaitForever(t *testing.T) {
 			t.Errorf("%q: the app does not notice the end of the input: %#v", start, got)
 		}
 	}
+	var in inputStream
+	in.track([]byte("\x1b[200~text\x1b[20"))
+	time.Sleep(keyTimeout + 10*time.Millisecond)
+	if in.torn() {
+		t.Error("still waiting for the end of a paste")
+	}
+	if in.track([]byte("1~")); in.inPaste() {
+		t.Error("the end of a paste is missed if it comes slowly")
+	}
 }
 
 // The end of the server is the end of all programs, so no input may cause that. The
@@ -77,28 +98,277 @@ func TestInputStreamSurvivesGarbage(t *testing.T) {
 		var in inputStream
 		in.track([]byte(strings.Repeat("k", n) + "\x9bM\n] "))
 		in.track([]byte("\x1b[200~"))
-		if !in.pasting {
+		if !in.inPaste() {
 			t.Errorf("after %d keys: the paste is not noticed", n)
 		}
 	}
 }
 
-// appEvents returns what the app gets for its whole input.
-func appEvents(t *testing.T, input string) (events []uv.Event) {
+// pause is a piece of input that never comes: the app stops waiting for it.
+const pause = "a pause"
+
+// pieces is the input of the app when each read gets only one piece of it.
+type pieces struct {
+	*Input
+	keyboard *os.File
+	next     []string
+}
+
+func (p *pieces) Read(buf []byte) (int, error) {
+	if len(p.next) > 0 && p.next[0] == pause {
+		time.Sleep(keyTimeout + 10*time.Millisecond)
+		p.next = p.next[1:]
+	}
+	if len(p.next) == 0 {
+		p.keyboard.Close()
+	} else {
+		p.keyboard.WriteString(p.next[0])
+		p.next = p.next[1:]
+	}
+	return p.Input.Read(buf)
+}
+
+// appEvents returns what the app gets for its whole input, which comes in pieces.
+func appEvents(t *testing.T, input ...string) (events []uv.Event) {
+	t.Helper()
+	input = slices.DeleteFunc(slices.Clone(input), func(piece string) bool { return piece == "" })
+	for range 100 {
+		r, keyboard, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		in, start := NewInput(r), time.Now()
+		events = readEvents(t, in, &pieces{in, keyboard, input})
+		r.Close()
+		if slices.Contains(input, pause) || time.Since(start) < uv.DefaultEscTimeout {
+			return events
+		}
+	}
+	t.Fatal("the machine is too slow to type a key in time")
+	return nil
+}
+
+// readEvents returns what the app gets from r, which reads from in, until that ends.
+func readEvents(t *testing.T, in *Input, r io.Reader) (events []uv.Event) {
 	t.Helper()
 	ch := make(chan uv.Event)
 	ended := make(chan error, 1)
 	go func() {
-		ended <- uv.NewTerminalReader(strings.NewReader(input), "xterm-256color").StreamEvents(context.Background(), ch)
-		close(ch)
+		defer close(ch)
+		ended <- uv.NewTerminalReader(r, "xterm-256color").StreamEvents(context.Background(), ch)
 	}()
 	for event := range ch {
+		switch e := event.(type) {
+		case uv.PasteStartEvent, uv.PasteEndEvent:
+			continue // the app does not use them
+		case uv.PasteEvent:
+			event = uv.PasteEvent{Content: in.Text(e.Content)}
+		}
 		events = append(events, event)
 	}
 	if err := <-ended; err != nil {
 		t.Fatal(err)
 	}
 	return events
+}
+
+// describe returns events in a form that can be read and compared.
+func describe(events []uv.Event) string {
+	var all []string
+	for _, event := range events {
+		switch event := event.(type) {
+		case uv.KeyPressEvent:
+			all = append(all, event.String())
+		case uv.PasteEvent:
+			all = append(all, fmt.Sprintf("paste%q", event.Content))
+		default:
+			all = append(all, fmt.Sprintf("%#v", event))
+		}
+	}
+	return strings.Join(all, " ")
+}
+
+// Text that is copied from a terminal or from a file with colors can contain anything.
+// Nothing of it may get lost, and what is typed after it does not belong to it.
+func TestPastesArriveWhole(t *testing.T) {
+	for _, tt := range []struct{ input, want string }{
+		{"a\x1b[200~one\r\ntwo\ttab é漢\x1b[201~b", `a paste"one\r\ntwo\ttab é漢" b`},
+		{"\x1b[200~\x1b]0;title\x1b[201~k", `paste"\x1b]0;title" k`},
+		{"\x1b[200~\x1bP1$r\x1b[201~k\x1b[A", `paste"\x1bP1$r" k up`},
+		{"\x1b[200~\x1b_G \x1b^ \x1bX \x1b]\x1b[201~k", `paste"\x1b_G \x1b^ \x1bX \x1b]" k`},
+		{"\x1b[200~\x1b[31mred\x1b[m\x1b[A\x1bOP\x1bx\x1b[201~k", `paste"\x1b[31mred\x1b[m\x1b[A\x1bOP\x1bx" k`},
+		{"\x1b[200~\x90not \x9d0;UTF-8\xe6\x9b\x1b[201~k", `paste"not 0;UTF-8" k`},
+		{"\x1b[200~\x1b[200~\x1b[20\x1b[201 \x1b\x1b[201~k", `paste"\x1b[200~\x1b[20\x1b[201 \x1b" k`},
+		{"\x1b[200~\x1b[201~\x1b[200~1\x1b[201~\x1b[200~2\x1b[201~k", `paste"" paste"1" paste"2" k`},
+		{"\x1b[200~0\x1b[201~0\x1b[200~1\x1b[201~1", `paste"0" 0 paste"1" 1`},
+		// The app takes the start mark for the end of this title, and types the rest.
+		{"\x1b]0;t\x1b[200~x\x1b[201~k", `[ 2 0 0 ~ paste"x" k`},
+		// Only the decoder knows this start mark.
+		{"\x1b[200;1~a\x1b[200~\x1b[A\x1b[201~k", `paste"a\x1b[A" k`},
+	} {
+		for split := range len(tt.input) + 1 {
+			if got := describe(appEvents(t, tt.input[:split], tt.input[split:])); got != tt.want {
+				t.Errorf("%q, split at %d:\n got %s\nwant %s", tt.input, split, got, tt.want)
+				break
+			}
+		}
+	}
+}
+
+func TestRandomPastesArriveWhole(t *testing.T) {
+	keys := map[string]string{"a": "a", "7": "7", "é": "é", "\r": "enter", "\x1b[A": "up", "\x1b[1;5C": "ctrl+right", "": ""}
+	typed := slices.Sorted(maps.Keys(keys))
+	parts := []string{
+		"text", "é漢", "\r\n", "\t", "\x00", "\a", "\x18", "0", "1~", // text and controls
+		"\x1b]", "\x1b]0;t", "\x1bP", "\x1bP1$r", "\x1b_G", "\x1b^", "\x1bX", "\x1bO", // unfinished sequences
+		"\x90", "\x98", "\x9b", "\x9bM!!!", "\x9c", "\x9d", "\x9e", "\x9f", "\xe6\xbc", "\xc3", "\xf0\x9f", // not UTF-8
+		"\x1b[200~", "\x1b", "\x1b[", "\x1b[2", "\x1b[20", "\x1b[201", "\x1b[201;1~", // almost marks
+		"\x1b[31m", "\x1b[A", "\x1b[<0;1;1M", "\x1b]0;t\a", "\x1b\\", "\x1b[65;30;97;1;0;1_", "\x1b[0;0;65;1;0;1_", // complete sequences
+	}
+	random := rand.New(rand.NewPCG(3, 4))
+	for range 5000 {
+		var input string
+		var want []string
+		for range 1 + random.IntN(4) {
+			key := typed[random.IntN(len(typed))]
+			var text string
+			for range random.IntN(12) {
+				text += parts[random.IntN(len(parts))]
+			}
+			for strings.Contains(text, ansi.BracketedPasteEnd) {
+				text = strings.ReplaceAll(text, ansi.BracketedPasteEnd, "")
+			}
+			input += key + ansi.BracketedPasteStart + text + ansi.BracketedPasteEnd
+			want = append(want, keys[key], fmt.Sprintf("paste%q", strings.ToValidUTF8(text, "")))
+		}
+		input += "k"
+		want = slices.DeleteFunc(append(want, "k"), func(event string) bool { return event == "" })
+
+		var cut []string
+		for rest := input; rest != ""; {
+			n := 1 + random.IntN(min(40, len(rest)))
+			cut, rest = append(cut, rest[:n]), rest[n:]
+		}
+		if got, want := describe(appEvents(t, cut...)), strings.Join(want, " "); got != want {
+			t.Fatalf("%q:\n got %s\nwant %s", cut, got, want)
+		}
+	}
+}
+
+// Each of them gets longer on its way to the decoder, and has to find its own text.
+func TestManyPastesAtOnce(t *testing.T) {
+	var input string
+	var want []uv.Event
+	for i := range 3000 {
+		text := strings.Repeat(fmt.Sprint(i), i%3)
+		input += ansi.BracketedPasteStart + text + ansi.BracketedPasteEnd
+		want = append(want, uv.PasteEvent{Content: text})
+	}
+	if got := appEvents(t, input); !reflect.DeepEqual(got, want) {
+		for i := range want {
+			if i >= len(got) || got[i] != want[i] {
+				t.Fatalf("%d of %d events, and number %d is wrong: %.200s", len(got), len(want), i, describe(got[min(i, len(got)):]))
+			}
+		}
+	}
+}
+
+// Nobody reads again before there is more input, so what is typed must not wait for it.
+func TestInputIsPassedOnAtOnce(t *testing.T) {
+	r, keyboard, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer keyboard.Close()
+	in, buf := NewInput(r), make([]byte, 4096)
+	for _, typed := range []string{"\x1b", "\x1b", "[", "20", "0", "k", "\xc3", "\xa9", "\x1b[200", "\x1b[201~", "\x1b"} {
+		keyboard.WriteString(typed)
+		if n, err := in.Read(buf); err != nil || string(buf[:n]) != typed {
+			t.Errorf("%q is read as %q, %v", typed, buf[:n], err)
+		}
+	}
+}
+
+// Escape is a key of its own when nothing follows, whatever is typed next.
+func TestTypedMarkBeginsNoPaste(t *testing.T) {
+	for _, tt := range []struct {
+		first, second, want string
+	}{
+		{"\x1b", "[200~k", "esc [ 2 0 0 ~ k"},
+		{"\x1b[", "200~k", "alt+[ 2 0 0 ~ k"},
+	} {
+		if got := describe(appEvents(t, tt.first, pause, tt.second)); got != tt.want {
+			t.Errorf("%q and later %q: got %s, want %s", tt.first, tt.second, got, tt.want)
+		}
+	}
+}
+
+// A paste can be as long as the user likes, and nothing of it stays in the reader.
+func TestHugePastes(t *testing.T) {
+	r, keyboard, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	text := strings.Repeat("\x1b[31ma red line\x1b[m\r", 5<<20/20)
+	const pastes = 10
+	go func() {
+		for range pastes {
+			io.WriteString(keyboard, "a"+ansi.BracketedPasteStart+text+ansi.BracketedPasteEnd)
+		}
+		keyboard.Close()
+	}()
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	in, start := NewInput(r), time.Now()
+	events := readEvents(t, in, in)
+	if took := time.Since(start); took > 30*time.Second {
+		t.Errorf("%d MB took %v", pastes*len(text)>>20, took)
+	}
+	if len(events) != 2*pastes {
+		t.Fatalf("got %d events", len(events))
+	}
+	for i := range pastes {
+		if key, paste := describe(events[2*i:2*i+1]), events[2*i+1]; key != "a" || paste != (uv.PasteEvent{Content: text}) {
+			t.Fatalf("paste %d is not whole", i)
+		}
+	}
+	events = nil
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	if left := int64(after.HeapAlloc) - int64(before.HeapAlloc); left > 1<<20 {
+		t.Errorf("%d KB are left of %d", left>>10, pastes*len(text)>>10)
+	}
+	runtime.KeepAlive(in)
+}
+
+// The rest of a paste never comes when the client is gone. Whatever it has sent, the
+// keys of the next one are keys.
+func TestPasteOfLostClientEnds(t *testing.T) {
+	const input = "a\x1b[200~one\x1b]0;two\x1b[201 \x90\x1b[201~b"
+	for cut := range len(input) + 1 {
+		tty, ptmx, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := &Server{ptmx: ptmx}
+		for _, typed := range []string{input[:cut], "\rk"} {
+			client, conn := net.Pipe()
+			go func() {
+				WriteMsg(client, MsgInput, []byte(typed))
+				client.Close()
+			}()
+			s.handleClient(conn)
+		}
+		ptmx.Close()
+		in := NewInput(tty)
+		if got := describe(readEvents(t, in, in)); !strings.HasSuffix(got, "enter k") {
+			t.Errorf("after %q the next client types enter and k, the app gets %s", input[:cut], got)
+		}
+		tty.Close()
+	}
 }
 
 // If the input is interrupted where it may be, and what follows goes to another
@@ -116,12 +386,13 @@ func TestInterruptedInputKeepsItsMeaning(t *testing.T) {
 		"a\x1b[200~one\rtwo\ttab é漢\x1b[201~b",
 		"\x1b[200~\x1b[201~\x1b[200~second\x1b[201~",
 		"\x1b[200~x\x1b\x1b[31mred\x1b[A\x1b[200~\x03\x1b\x1b[201~k",
+		"a\x1b[200~\x1b]0;t\x1b[201~\x1b[200~\x90\xc3\x1b[201~b",
 	} {
 		want, interrupted := appEvents(t, input), 0
 		for split := range len(input) + 1 {
 			var in inputStream
 			in.track([]byte(input[:split]))
-			if in.pasting || in.torn() {
+			if in.inPaste() || in.torn() {
 				continue
 			}
 			interrupted++
@@ -140,8 +411,21 @@ func TestInterruptedInputKeepsItsMeaning(t *testing.T) {
 	}
 }
 
-// Some terminals leave sequences in a paste, and the app has its own idea of where
-// that ends. It would take the mark for the end of the input as a part of the paste.
+// openPaste tells from the marks alone whether an input stops within a paste.
+func openPaste(input string) bool {
+	mark, other := ansi.BracketedPasteStart, ansi.BracketedPasteEnd
+	for {
+		_, rest, found := strings.Cut(input, mark)
+		if !found {
+			return mark == ansi.BracketedPasteEnd
+		}
+		input, mark, other = rest, other, mark
+	}
+}
+
+// Some terminals leave sequences in a paste. It ends at its mark all the same, for the
+// app and for the server: the app would take the mark for the end of the input as a part
+// of the paste.
 func TestStrangePastesEndLikeInTheApp(t *testing.T) {
 	parts := []string{
 		"\x1b[200~", "\x1b[200~", "\x1b[201~", "\x1b[201~", "\x1b", "[", "201~", "\x1b[A", "\x1bO", "A", "\x1b]", "\x1b]0;t",
@@ -151,20 +435,22 @@ func TestStrangePastesEndLikeInTheApp(t *testing.T) {
 	random := rand.New(rand.NewPCG(1, 2))
 	pasting := map[bool]int{}
 	for range 20000 {
-		var input string
+		var input []string
 		var in inputStream
 		for range 1 + random.IntN(8) {
-			part := parts[random.IntN(len(parts))]
-			input += part
-			in.track([]byte(part))
+			input = append(input, parts[random.IntN(len(parts))])
+			in.track([]byte(input[len(input)-1]))
 		}
 		if in.torn() {
 			continue
 		}
-		pasting[in.pasting]++
-		got := appEvents(t, input+inputEnd)
-		if noticed := len(got) > 0 && reflect.DeepEqual(got[len(got)-1], mark); noticed == in.pasting {
-			t.Errorf("%q: pasting %v, the app gets %#v", input, in.pasting, got)
+		pasting[in.inPaste()]++
+		if want := openPaste(strings.Join(input, "")); in.inPaste() != want {
+			t.Errorf("%q: pasting %v, want %v", input, in.inPaste(), want)
+		}
+		got := appEvents(t, append(input, inputEnd)...)
+		if noticed := len(got) > 0 && reflect.DeepEqual(got[len(got)-1], mark); noticed == in.inPaste() {
+			t.Errorf("%q: pasting %v, the app gets %#v", input, in.inPaste(), got)
 		}
 	}
 	if pasting[true] < 1000 || pasting[false] < 1000 {

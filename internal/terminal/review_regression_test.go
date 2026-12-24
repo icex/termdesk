@@ -161,3 +161,12 @@ func TestBracketedPasteCannotBeTerminatedByNestedSequence(t *testing.T) {
 		t.Fatalf("paste terminated early: %q", got)
 	}
 }
+
+// A program without bracketed paste takes ESC for a key, or for the start of one.
+func TestPasteTypesNoEscape(t *testing.T) {
+	term := &Terminal{writeCh: make(chan []byte, 1)}
+	term.Paste("\x1b[31mred\x1b[m\x1bx\ttext\n")
+	if got, want := string(<-term.writeCh), "[31mred[mx\ttext\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

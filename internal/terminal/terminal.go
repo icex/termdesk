@@ -2009,7 +2009,8 @@ func (t *Terminal) RestoreBuffer(content string) {
 }
 
 // Paste respects the application's bracketed-paste mode so pasted newlines do
-// not become Enter keystrokes. Strip embedded terminators from protected paste.
+// not become Enter keystrokes. Without that mode ESC would be a key, and with it
+// the text could end the paste.
 func (t *Terminal) Paste(text string) {
 	if t.emu != nil {
 		// Keys typed before it are on their way through inputForwardLoop. It has
@@ -2019,10 +2020,11 @@ func (t *Terminal) Paste(text string) {
 	t.mu.Lock()
 	protected := t.bracketedPaste
 	t.mu.Unlock()
+	// Strip every ESC rather than just the terminator: a single
+	// ReplaceAll can be defeated by nesting ("\x1b[20\x1b[201~1~").
+	text = strings.ReplaceAll(text, "\x1b", "")
 	if protected {
-		// Strip every ESC rather than just the terminator: a single
-		// ReplaceAll can be defeated by nesting ("\x1b[20\x1b[201~1~").
-		text = "\x1b[200~" + strings.ReplaceAll(text, "\x1b", "") + "\x1b[201~"
+		text = "\x1b[200~" + text + "\x1b[201~"
 	}
 	t.WriteInput([]byte(text))
 }

@@ -136,7 +136,7 @@ func (s *Server) holdInput() (release func(), err error) {
 		if !s.ptyMu.TryLock() {
 			continue
 		}
-		if !s.input.torn() && !s.input.pasting {
+		if !s.input.torn() && !s.input.inPaste() {
 			return s.ptyMu.Unlock, nil
 		}
 		s.ptyMu.Unlock()
@@ -209,7 +209,7 @@ func (s *Server) save(requester *net.UnixConn) (path string, fds []int, err erro
 	state.Output = s.received()
 	s.clientMu.Unlock()
 	if s.ptyMu.TryLock() { // otherwise the app takes no input
-		state.Pasting = s.input.pasting
+		state.Pasting = s.input.inPaste()
 		s.ptyMu.Unlock()
 	}
 	path, err = handover.Save(SocketDir(), handover.State{Server: &state})
@@ -236,7 +236,7 @@ func ResumeServer(name, stateFile string) (*Server, error) {
 		done:     make(chan struct{}),
 	}
 	s.receive(old.Output)
-	s.input.pasting = old.Pasting
+	s.input.pastes.pasting = old.Pasting
 	if s.listener, err = inheritedListener(old.Listener); err != nil {
 		return nil, err
 	}

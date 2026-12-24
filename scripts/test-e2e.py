@@ -626,6 +626,26 @@ with open('log.input', 'ab', 0) as log:
 """
 
 
+def check_strange_paste(root, binary):
+    """A paste ends at its mark, whatever it contains, and what is typed next is typed."""
+    root.mkdir()
+    s = Session(binary, root, 'paste', root)
+    try:
+        s.open_shell()
+        (root / 'log.py').write_text(INPUT_LOG)
+        s.command('exec python3 log.py')
+        wait_for((root / 'log.started').exists, 'the program does not start')
+        log = root / 'log.input'
+        for part in b'a\x1b[200~\x1b[31mone\x1b]0;', b'two\r\x90three\x1b[201~b':
+            s.keys(part)
+            s.drain(0.1)
+        wait_for(lambda: log.read_bytes().endswith(b'b'), 'what is typed after a paste does not arrive')
+        got = log.read_bytes()  # termdesk leaves out ESC, which could end the paste
+        assert got == b'a\x1b[200~[31mone]0;two\rthree\x1b[201~b', f'the program gets {got}'
+    finally:
+        s.close()
+
+
 def check_input_during_restart(root, first, second):
     """What the user types and pastes meanwhile arrives once, in order, and pasted
     text does not become keys."""
@@ -797,6 +817,9 @@ def main():
         check_typing_at_start(root / 'answers', binary, answered=True)
         check_typing_at_start(root / 'silent', binary, answered=False)
         results.append('what is typed while a client starts arrives in the session')
+
+        check_strange_paste(root / 'paste', binary)
+        results.append('paste with an unfinished sequence arrives whole, and ends')
 
         # An inspected project config may autostart; an unapproved one may not.
         project = root / 'project'; project.mkdir()

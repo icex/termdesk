@@ -280,7 +280,7 @@ func TestRestartComesAfterEarlierInput(t *testing.T) {
 	defer keyboard.Close()
 	var r restarts
 	var got []string
-	p := tea.NewProgram(history{&got}, tea.WithInput(in), tea.WithOutput(io.Discard), tea.WithFilter(r.filter))
+	p := tea.NewProgram(history{&got}, append(inputOptions(in, &r), tea.WithOutput(io.Discard))...)
 	ended := make(chan error, 1)
 	go func() {
 		_, err := p.Run()
@@ -300,6 +300,35 @@ func TestRestartComesAfterEarlierInput(t *testing.T) {
 	}
 	if want := append(slices.Repeat([]string{"k"}, 100), "text", "esc", "restart", "q"); !slices.Equal(got, want) {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestPastesInProgram(t *testing.T) {
+	in, keyboard, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	defer keyboard.Close()
+	huge := strings.Repeat("\x1b[31mred\x1b[m\r", 100000)
+	go func() {
+		for _, typed := range []string{
+			"a\x1b[200~\x1b]0;title", "\x1b[201~b", "\x1b[200~\x1b[201~0\x1b[200~\x90\x1b[20", "1~1",
+			"\x1b\x1b[200~" + huge + "\x1b[201~q",
+		} {
+			io.WriteString(keyboard, typed)
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	var got []string
+	p := tea.NewProgram(history{&got}, append(inputOptions(in, new(restarts)), tea.WithOutput(io.Discard))...)
+	timeout := time.AfterFunc(20*time.Second, p.Kill)
+	defer timeout.Stop()
+	if _, err := p.Run(); err != nil {
+		t.Error(err)
+	}
+	if want := []string{"a", "\x1b]0;title", "b", "", "0", "", "1", "esc", huge, "q"}; !slices.Equal(got, want) {
+		t.Errorf("got %.300q", got)
 	}
 }
 

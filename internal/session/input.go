@@ -2,7 +2,11 @@ package session
 
 import (
 	"bytes"
+	"os"
+	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
@@ -17,30 +21,130 @@ var inputEnd = ansi.ReportMode(InputEnd, ansi.ModeNotRecognized)
 // keyTimeout is longer than the app waits for the rest of a key.
 const keyTimeout = 2 * uv.DefaultEscTimeout
 
+// Input is the input of the app. The decoder of Bubble Tea gets a single character in
+// place of the text of a paste. It is a file, because Bubble Tea sets the mode of the
+// terminal, and waits for it before each read.
+type Input struct {
+	*os.File
+	pastes pasteFilter
+	texts  sync.Map
+}
+
+// NewInput returns the input of an app that reads from this terminal.
+func NewInput(tty *os.File) *Input {
+	in := &Input{File: tty}
+	in.pastes.texts = &in.texts
+	return in
+}
+
+// Read reads from the terminal once, because more may not be there.
+func (in *Input) Read(p []byte) (int, error) {
+	input := make([]byte, len(p)/2-8) // an empty paste gets nearly twice as long
+	n, err := in.File.Read(input)
+	return copy(p, in.pastes.filter(input[:n])), err
+}
+
+// Text returns the text of a paste from what the decoder has made of it. That is more
+// than a character if the paste has begun with a mark that only the decoder knows.
+func (in *Input) Text(content string) string {
+	for i, char := range content {
+		if text, ok := in.texts.LoadAndDelete(char); ok {
+			return content[:i] + text.(string) + content[i+utf8.RuneLen(char):]
+		}
+	}
+	return content
+}
+
+// pasteFilter takes the text of pastes out of the input. The decoder would take it for
+// typed input: it drops escape sequences, and one that does not end takes the end mark
+// along, so that everything typed later belongs to the paste.
+type pasteFilter struct {
+	pasting bool
+	matched int             // how much of the next mark has come
+	last    time.Time       // when the last input came
+	text    strings.Builder // of the paste that has begun
+	texts   *sync.Map       // of the others by their character; nil if nobody needs them
+	count   rune
+}
+
+// filter returns the next piece of input as the decoder gets it.
+func (f *pasteFilter) filter(input []byte) []byte {
+	if !f.pasting && time.Since(f.last) > keyTimeout {
+		f.matched = 0 // the app has taken that for keys
+	}
+	f.last = time.Now()
+	out := make([]byte, 0, len(input)+16)
+	for _, b := range input {
+		mark := ansi.BracketedPasteStart
+		if !f.pasting {
+			out = append(out, b)
+		} else {
+			mark = ansi.BracketedPasteEnd
+			if f.texts != nil {
+				f.text.WriteByte(b)
+			}
+		}
+		if b != mark[f.matched] {
+			f.matched = 0 // only its first byte is ESC
+		}
+		if b == mark[f.matched] {
+			f.matched++
+		}
+		if f.matched == len(mark) {
+			f.matched = 0
+			f.pasting = !f.pasting
+			if !f.pasting {
+				out = append(out, f.replaced()...)
+			}
+		}
+	}
+	return out
+}
+
+// replaced keeps the text of a paste that is complete, and returns a paste of the
+// character that stands for it. The start mark comes once more, because the decoder has
+// missed the first one if that came too slowly or ended something else.
+func (f *pasteFilter) replaced() string {
+	f.count = (f.count + 1) % 1000 // the app does not read that many pastes ahead
+	char := '\U00100000' + f.count // from an area for private use
+	if f.texts != nil {
+		text := strings.TrimSuffix(f.text.String(), ansi.BracketedPasteEnd)
+		f.text.Reset()
+		f.texts.Store(char, strings.ToValidUTF8(text, ""))
+	}
+	return ansi.BracketedPasteStart + string(char) + ansi.BracketedPasteEnd
+}
+
 // inputStream follows the input of the app, to tell where another app can go on with
 // it: not within a paste, which is taken as a whole, and not within a key or a
 // character. The zero value is ready to use.
 type inputStream struct {
-	decoder uv.EventDecoder // the app reads its input with the same one
+	pastes  pasteFilter     // the app reads its input through the same one
+	decoder uv.EventDecoder // and with the same one
 	rest    []byte          // the start of a key, a character or a report
-	last    time.Time       // when it came
-	pasting bool
+	pasting bool            // for the decoder, which knows other forms of the marks
 }
 
 // track updates the state from the next piece of input.
 func (in *inputStream) track(input []byte) {
 	in.torn() // if so, the app still waits for the rest
-	in.rest = append(in.rest, input...)
-	in.last = time.Now()
+	in.rest = append(in.rest, in.pastes.filter(input)...)
 	in.scan(false)
 }
 
-// torn tells whether the input has just stopped within a key or a character.
+// inPaste tells whether the app takes the next input for a part of a paste.
+func (in *inputStream) inPaste() bool {
+	return in.pastes.pasting || in.pasting
+}
+
+// torn tells whether the input has just stopped within a key, a character or the end
+// mark of a paste.
 func (in *inputStream) torn() bool {
-	if time.Since(in.last) > keyTimeout {
+	late := time.Since(in.pastes.last) > keyTimeout
+	if late {
 		in.scan(true)
 	}
-	return len(in.rest) > 0
+	return len(in.rest) > 0 || in.pastes.pasting && in.pastes.matched > 0 && !late
 }
 
 // scan takes in what is complete, or everything if the rest of it has not come in

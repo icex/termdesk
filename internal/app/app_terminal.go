@@ -1158,6 +1158,23 @@ func (m Model) closeExitedWindow(windowID string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// closeWindow removes a window and closes all terminals in it.
+func (m *Model) closeWindow(w *window.Window) {
+	if w.IsSplit() {
+		for _, paneID := range w.SplitRoot.AllTermIDs() {
+			m.closeTerminal(paneID)
+		}
+	}
+	m.closeTerminal(w.ID)
+	m.wm.RemoveWindow(w.ID)
+	m.updateDockReserved()
+	// After removing a window, the WM auto-focuses the next one.
+	m.syncFocusInputMode()
+	if m.tilingMode {
+		m.applyTilingLayout()
+	}
+}
+
 // closeTerminal closes and removes a terminal by window ID.
 func (m *Model) closeTerminal(windowID string) {
 	if term, ok := m.terminals[windowID]; ok {

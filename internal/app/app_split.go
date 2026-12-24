@@ -150,9 +150,7 @@ func (m *Model) closePane(w *window.Window, termID string) {
 
 	if newRoot == nil {
 		// All panes gone — close the window
-		m.wm.RemoveWindow(w.ID)
-		m.closeTerminal(w.ID)
-		m.inputMode = ModeNormal
+		m.closeWindow(w)
 		return
 	}
 

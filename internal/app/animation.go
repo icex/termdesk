@@ -255,14 +255,7 @@ func (m *Model) finalizeAnimation(a *Animation) {
 	}
 	switch a.Type {
 	case AnimClose:
-		m.closeTerminal(a.WindowID)
-		m.wm.RemoveWindow(a.WindowID)
-		m.updateDockReserved()
-		// After removing a window, the WM auto-focuses the next one.
-		m.syncFocusInputMode()
-		if m.tilingMode {
-			m.applyTilingLayout()
-		}
+		m.closeWindow(w)
 	case AnimMinimize:
 		// w.Minimized is set immediately in minimizeWindow() for instant dock update.
 		w.Rect = a.StartRect // restore to pre-minimize rect for later unminimize

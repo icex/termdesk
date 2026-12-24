@@ -11,6 +11,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/icex/termdesk/internal/terminal"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/internal/workspace"
 )
@@ -184,6 +185,33 @@ func (d *liveDesk) savedWindow() workspace.WindowState {
 		d.t.Fatalf("%d windows would be saved, want 1", len(windows))
 	}
 	return windows[0]
+}
+
+// closeWindow closes the focused window from the keyboard.
+func (d *liveDesk) closeWindow() {
+	d.t.Helper()
+	d.prefix(tea.Key{Code: 'w', Text: "w"})
+	if d.m.confirmClose == nil {
+		d.t.Fatal("no question whether to close the window")
+	}
+	d.press(tea.Key{Code: 'y', Text: "y"})
+}
+
+// checkForgotten checks that nothing is kept for the given terminals.
+func (d *liveDesk) checkForgotten(ids ...string) {
+	d.t.Helper()
+	for _, id := range ids {
+		_, terminal := d.m.terminals[id]
+		_, created := d.m.termCreatedAt[id]
+		_, output := d.m.termHasOutput[id]
+		_, buffer := d.m.windowBuffers[id]
+		_, redirect := d.m.paneRedirect[id]
+		_, geometry := kittyWindowGeom.Load(id)
+		if terminal || created || output || buffer || redirect || geometry {
+			d.t.Errorf("kept for %s: terminal %v, creation time %v, output flag %v, buffer %v, redirect %v, geometry %v",
+				id, terminal, created, output, buffer, redirect, geometry)
+		}
+	}
 }
 
 func TestPaneExitLeavesOtherWindowsAlone(t *testing.T) {
@@ -365,5 +393,36 @@ func TestPanesOfOlderWorkspaceFilesAreRestored(t *testing.T) {
 			t.Fatalf("pane %q has no terminal", id)
 		}
 		d.waitAnswer(id)
+	}
+}
+
+func TestClosingSplitWindowClosesAllPanes(t *testing.T) {
+	for _, tiling := range []bool{false, true} {
+		t.Run(fmt.Sprintf("tiling %v", tiling), func(t *testing.T) {
+			d := newLiveDesk(t)
+			d.m.tilingMode = tiling
+			other := d.openWindow("/bin/sh")
+			w := d.openWindow("/bin/sh")
+			d.split()
+			d.split()
+			ids := w.SplitRoot.AllTermIDs()
+			var terms []*terminal.Terminal
+			for _, id := range ids {
+				terms = append(terms, d.m.terminals[id])
+			}
+
+			d.closeWindow()
+			d.m = completeAnimations(d.m)
+			if d.m.wm.WindowByID(w.ID) != nil {
+				t.Fatal("the window is still there")
+			}
+			for i, term := range terms {
+				if !term.IsClosed() {
+					t.Errorf("pane %d still runs without a window", i+1)
+				}
+			}
+			d.checkForgotten(ids...)
+			d.waitAnswer(other.ID)
+		})
 	}
 }

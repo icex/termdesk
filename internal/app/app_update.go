@@ -884,15 +884,13 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		// Window already animating close or gone — clean up
-		removed := m.wm.WindowByID(msg.WindowID) != nil
-		m.closeTerminal(msg.WindowID)
-		if removed {
-			m.wm.RemoveWindow(msg.WindowID)
-			m.updateDockReserved()
-			m.syncFocusInputMode()
+		w := m.wm.WindowByID(msg.WindowID)
+		if w == nil {
+			m.closeTerminal(msg.WindowID)
+			return m, nil
 		}
-		if removed && m.tilingMode {
-			m.applyTilingLayout()
+		m.closeWindow(w)
+		if m.tilingMode {
 			return m, tickAnimation()
 		}
 		return m, nil

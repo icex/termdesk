@@ -23,6 +23,9 @@ type calcState struct {
 	Left    float64 `json:"l"`
 	HasLeft bool    `json:"h"`
 	NewNum  bool    `json:"n"`
+
+	// Unrounded value of a computed display. Older versions did not save it.
+	Value *float64 `json:"v,omitempty"`
 }
 
 // stateDumpMsg signals that SIGUSR1 was received and state should be dumped.
@@ -96,6 +99,9 @@ type model struct {
 	height  int
 	hoverR  int // hovered button row (-1 = none)
 	hoverC  int // hovered button col (-1 = none)
+
+	value    float64 // what display stands for, unrounded, if computed is set
+	computed bool    // display shows a result or percentage, not typed digits
 }
 
 func newModel() model {
@@ -116,6 +122,9 @@ func newModel() model {
 				m.left = cs.Left
 				m.hasLeft = cs.HasLeft
 				m.newNum = cs.NewNum
+				if cs.Value != nil {
+					m.value, m.computed = *cs.Value, true
+				}
 			}
 		}
 	}
@@ -137,6 +146,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			Left:    m.left,
 			HasLeft: m.hasLeft,
 			NewNum:  m.newNum,
+		}
+		if m.computed {
+			cs.Value = &m.value
 		}
 		if data, err := json.Marshal(cs); err == nil {
 			encoded := base64.StdEncoding.EncodeToString(data)
@@ -309,7 +321,9 @@ func (m model) View() tea.View {
 	// Display: pending operation line
 	opStr := ""
 	if m.op != 0 {
-		opStr = fmt.Sprintf("%.10g %s", m.left, opSymbol(m.op))
+		// Round left as the display did when it was entered.
+		left, _ := strconv.ParseFloat(formatNum(m.left), 64)
+		opStr = fmt.Sprintf("%.10g %s", left, opSymbol(m.op))
 	}
 	opLineStyle := lipgloss.NewStyle().
 		Foreground(dimFg).
@@ -439,6 +453,21 @@ func opSymbol(op byte) string {
 
 // --- Calculator logic ---
 
+// number returns the number on the display, unrounded if it was computed.
+func (m *model) number() (float64, error) {
+	if m.computed {
+		return m.value, nil
+	}
+	return strconv.ParseFloat(m.display, 64)
+}
+
+// show puts a computed number on the display.
+func (m *model) show(f float64) {
+	m.display = formatNum(f)
+	m.value = f
+	m.computed = m.display != "Error"
+}
+
 func (m *model) handleKey(b byte) {
 	m.err = ""
 	switch {
@@ -463,6 +492,7 @@ func (m *model) appendDigit(b byte) {
 	if m.newNum {
 		m.display = string(b)
 		m.newNum = false
+		m.computed = false
 	} else {
 		if m.display == "0" {
 			m.display = string(b)
@@ -476,6 +506,7 @@ func (m *model) appendDot() {
 	if m.newNum {
 		m.display = "0."
 		m.newNum = false
+		m.computed = false
 	} else if !strings.Contains(m.display, ".") {
 		m.display += "."
 	}
@@ -485,7 +516,7 @@ func (m *model) applyOp(op byte) {
 	if m.hasLeft && !m.newNum {
 		m.evaluate()
 	}
-	val, err := strconv.ParseFloat(m.display, 64)
+	val, err := m.number()
 	if err != nil {
 		m.err = "Error"
 		return
@@ -500,7 +531,7 @@ func (m *model) evaluate() {
 	if !m.hasLeft || m.op == 0 {
 		return
 	}
-	right, err := strconv.ParseFloat(m.display, 64)
+	right, err := m.number()
 	if err != nil {
 		m.err = "Error"
 		return
@@ -522,7 +553,7 @@ func (m *model) evaluate() {
 		}
 		res = m.left / right
 	}
-	m.display = formatNum(res)
+	m.show(res)
 	m.result = m.display
 	m.hasLeft = false
 	m.op = 0
@@ -536,6 +567,7 @@ func (m *model) clear() {
 	m.left = 0
 	m.hasLeft = false
 	m.newNum = true
+	m.computed = false
 	m.err = ""
 }
 
@@ -552,17 +584,20 @@ func (m *model) backspace() {
 }
 
 func (m *model) percent() {
-	val, err := strconv.ParseFloat(m.display, 64)
+	val, err := m.number()
 	if err != nil {
 		return
 	}
-	m.display = formatNum(val / 100)
+	m.show(val / 100)
 	m.newNum = true
 }
 
 func formatNum(f float64) string {
 	if math.IsInf(f, 0) || math.IsNaN(f) {
 		return "Error"
+	}
+	if math.Abs(f) < 5e-11 {
+		return "0" // not "-0" for what rounds to zero
 	}
 	if f == math.Trunc(f) && math.Abs(f) < 1e15 {
 		return strconv.FormatFloat(f, 'f', 0, 64)

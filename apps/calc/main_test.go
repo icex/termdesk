@@ -3,11 +3,14 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"math"
 	"os"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestInterleave(t *testing.T) {
@@ -1161,6 +1164,109 @@ func TestCalculationAfterClear(t *testing.T) {
 	m.handleKey('=')
 	if m.display != "5" {
 		t.Fatalf("after clear 9-4: display=%q want %q", m.display, "5")
+	}
+}
+
+// press types keys, "<" being backspace, and returns what the display shows.
+func press(m *model, keys string) string {
+	for _, b := range []byte(strings.ReplaceAll(keys, "<", "\x7f")) {
+		m.handleKey(b)
+	}
+	if m.err != "" {
+		return m.err
+	}
+	return m.display
+}
+
+// reopen saves the calculator when termdesk asks for its state and starts a new
+// one from what was sent.
+func reopen(t *testing.T, m model) model {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	m.Update(stateDumpMsg{})
+	os.Stdout = stdout
+	w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := strings.TrimPrefix(string(out), "\x1b]667;state-response;")
+	t.Setenv("TERMDESK_APP_STATE", strings.TrimSuffix(state, "\x07"))
+	return newModel()
+}
+
+type keyTest struct{ keys, want string }
+
+// testKeys types the keys of each test in one go, and again with the state saved
+// and restored before every key.
+func testKeys(t *testing.T, tests []keyTest) {
+	for _, tt := range tests {
+		t.Run(tt.keys, func(t *testing.T) {
+			m, restored := newModel(), newModel()
+			if got := press(&m, tt.keys); got != tt.want {
+				t.Errorf("shows %s, want %s", got, tt.want)
+			}
+			for _, key := range tt.keys {
+				restored = reopen(t, restored)
+				press(&restored, string(key))
+			}
+			if restored.display != tt.want {
+				t.Errorf("shows %s if restored before every key, want %s", restored.display, tt.want)
+			}
+		})
+	}
+}
+
+// Results are shown rounded, but calculations go on with the exact number.
+func TestKeepsPrecision(t *testing.T) {
+	testKeys(t, []keyTest{
+		{"1/3*3=", "1"},
+		{"2/3*3=", "2"},
+		{"10/3*3=", "10"},
+		{"1/3=*3=", "1"},
+		{"1/3=+*3=", "1"}, // another operator, same number
+		{"1/3=+=", "0.6666666667"},
+		{"2/3=<*3=", "2"}, // a result cannot be edited
+		{"1/3=%*300=", "1"},
+		{"2-3=/3*3=", "-1"},
+		{"1/1000000/1000000*1000000=", "0.000001"},
+		{"0.1+0.2=", "0.3"},
+		{"0.3-0.1-0.2=", "0"},
+		{"5-10=*0=", "0"},
+	})
+}
+
+func TestPendingLineRoundsLikeDisplay(t *testing.T) {
+	for _, tt := range []struct{ keys, want string }{
+		{"0.3-0.1-0.2+", "0 +"}, // -2.8e-17 to the computer
+		{"1/3*", "0.3333333333 \u00d7"},
+		{"1.50+", "1.5 +"},
+	} {
+		m := newModel()
+		m.width, m.height = 80, 24
+		press(&m, tt.keys)
+		if view := ansi.Strip(m.View().Content); !strings.Contains(view, " "+tt.want+" ") {
+			t.Errorf("%s does not show %q as pending:\n%s", tt.keys, tt.want, view)
+		}
+	}
+}
+
+func TestRestoreOlderState(t *testing.T) {
+	// Saved before the exact number was.
+	for _, tt := range []struct{ state, keys, want string }{
+		{`{"d":"12.5","r":"","o":43,"l":7.5,"h":true,"n":false}`, "=", "20"},
+		{`{"d":"0.3333333333","r":"0.3333333333","o":0,"l":1,"h":false,"n":true}`, "+1=", "1.3333333333"},
+	} {
+		t.Setenv("TERMDESK_APP_STATE", base64.StdEncoding.EncodeToString([]byte(tt.state)))
+		m := newModel()
+		if got := press(&m, tt.keys); got != tt.want {
+			t.Errorf("%s then %s shows %s, want %s", tt.state, tt.keys, got, tt.want)
+		}
 	}
 }
 

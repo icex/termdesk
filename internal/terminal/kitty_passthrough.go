@@ -705,8 +705,7 @@ func (kp *KittyPassthrough) placeOne(p *KittyPlacement) {
 		p.HostImageID, p.HostX, p.HostY, p.Rows, p.DisplayRows, p.MaxShowable, p.ClipTop, p.PixelHeight)
 
 	var buf bytes.Buffer
-	// Position cursor at image location. No save/restore — BubbleTea does
-	// a full screen rewrite each render cycle which repositions the cursor.
+	// Position cursor at image location. The app restores it after the output.
 	fmt.Fprintf(&buf, "\x1b[%d;%dH", p.HostY+1, p.HostX+1)
 	buf.WriteString("\x1b_G")
 	fmt.Fprintf(&buf, "a=p,i=%d,p=%d", p.HostImageID, p.HostPlacementID)

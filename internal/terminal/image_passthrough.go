@@ -405,10 +405,8 @@ func (ip *ImagePassthrough) RefreshAllImages(hostTermHeight int, getWindows func
 				renderData = constrainIterm2Height(renderData, maxH)
 			}
 
-			// Render: position cursor, emit image. No save/restore —
-			// BubbleTea does a full screen rewrite each render cycle
-			// which repositions the cursor. Using DECSC/DECRC (\x1b7/\x1b8)
-			// conflicts with BT's internal cursor state.
+			// Render: position cursor, emit image. The app restores the
+			// cursor after the output.
 			pos := fmt.Sprintf("\x1b[%d;%dH", hostY+1, hostX+1)
 			ip.pendingOutput = append(ip.pendingOutput, pos...)
 			ip.pendingOutput = append(ip.pendingOutput, renderData...)

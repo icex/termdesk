@@ -233,8 +233,8 @@ Three protocols, all optional and detected at startup:
 
 Cursor advancement after an image must use newlines (`\n`), not CUD (`\x1b[NB`) —
 CUD stops at the bottom margin without scrolling, and we need text to move up
-to make room. Don't use DECSC/DECRC (`\x1b7`/`\x1b8`) inside `tea.Raw()` —
-they conflict with BT's cursor state.
+to make room. Images sent with `tea.Raw()` go through `keepCursor()`, see the
+gotcha about raw output.
 
 When placements are cleared (e.g. `clear`), send `ImageClearScreenMsg` so the
 Update loop triggers `tea.ClearScreen` — BT's diff renderer can't see stale
@@ -290,8 +290,9 @@ clients should negotiate direct transmission. Images and partial APCs are bounde
   `TERM_PROGRAM` / `LC_TERMINAL` / `ITERM_SESSION_ID` — build them in one
   place, `Model.graphicsEnv()` in `app_terminal.go`.
 - Sixel cursor advance uses `\n`, not CUD — see image passthrough section.
-- Don't emit DECSC/DECRC in `tea.Raw()` output; BT maintains its own cursor
-  state and they fight.
+- `tea.Raw()` output that moves the cursor must put it back in the same write
+  (DECSC/DECRC, `keepCursor()`). BT moves the cursor relative to where its last
+  frame left it, so the next text would land somewhere else.
 - `BufferToString` must write exactly as many columns as the buffer has: it skips the
   second cell of a wide character, and draws a blank if something covers that cell.
 - The emulator does not relay OSC 52 clipboard writes to the host by itself.

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/internal/launcher"
 	"github.com/icex/termdesk/internal/logging"
@@ -147,7 +148,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// → p.flush() → p.output, which is serialized with p.renderer.flush()
 	// in the same ticker goroutine. No interleaving, no cursor corruption.
 	if ret.kittyPending != nil && len(ret.kittyPending.data) > 0 {
-		raw := tea.Raw(string(ret.kittyPending.data))
+		raw := tea.Raw(keepCursor(ret.kittyPending.data))
 		ret.kittyPending.data = nil // release backing array (can be multi-MB for images)
 		if retCmd != nil {
 			retCmd = tea.Batch(retCmd, raw)
@@ -158,7 +159,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	// Flush pending sixel/iTerm2 image data through the same pipeline.
 	if ret.imagePending != nil && len(ret.imagePending.data) > 0 {
-		raw := tea.Raw(string(ret.imagePending.data))
+		raw := tea.Raw(keepCursor(ret.imagePending.data))
 		ret.imagePending.data = nil // release backing array (can be multi-MB for images)
 		if retCmd != nil {
 			retCmd = tea.Batch(retCmd, raw)
@@ -170,6 +171,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		ret.perf.recordUpdate(time.Since(updateStart))
 	}
 	return ret, retCmd
+}
+
+// keepCursor returns raw output that leaves the cursor where it is: Bubble Tea
+// moves it relative to the place where its last frame ended.
+func keepCursor(output []byte) string {
+	return ansi.SaveCursor + string(output) + ansi.RestoreCursor
 }
 
 func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {

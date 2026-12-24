@@ -1,0 +1,195 @@
+package app
+
+import (
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/cvt"
+	uv "github.com/charmbracelet/ultraviolet"
+
+	"github.com/icex/termdesk/internal/terminal"
+	"github.com/icex/termdesk/pkg/geometry"
+)
+
+// imageHost runs the app in an emulator, in place of the user's terminal.
+type imageHost struct {
+	t      *testing.T
+	p      *tea.Program
+	screen *cvt.SafeEmulator
+}
+
+// updateFunc is something the user does, run in the app's update loop.
+type updateFunc func(m *Model) tea.Cmd
+
+type hostedModel struct{ Model }
+
+func (h hostedModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
+	if f, ok := msg.(updateFunc); ok {
+		cmd = f(&h.Model)
+	}
+	next, nextCmd := h.Model.Update(msg)
+	h.Model = next.(Model)
+	return h, tea.Batch(cmd, nextCmd)
+}
+
+func newImageHost(t *testing.T, graphics string) *imageHost {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("TERMDESK_HOME", home)
+	t.Setenv("TERMDESK_CONFIG_PATH", filepath.Join(home, "config.toml"))
+	t.Setenv("TERMDESK_GRAPHICS", graphics)
+	t.Setenv("TERMDESK_CELL_PX", "10x20")
+	m := New()
+	m.tour.Skip()
+	m.animationsOn = false
+
+	h := &imageHost{t: t, screen: cvt.NewSafeEmulator(120, 40)}
+	h.screen.SetCellSize(10, 20)
+	go func() { // discard the replies to Bubble Tea's queries
+		buf := make([]byte, 1024)
+		for {
+			if _, err := h.screen.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	h.p = tea.NewProgram(hostedModel{m}, tea.WithInput(nil), tea.WithOutput(h.screen),
+		tea.WithWindowSize(120, 40), tea.WithoutSignals())
+	m.SetProgram(h.p)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.p.Run()
+	}()
+	t.Cleanup(func() {
+		h.do(func(m *Model) tea.Cmd { m.closeAllTerminals(); return tea.Quit })
+		<-done
+		h.screen.Close()
+	})
+	h.waitFor("the first frame", func() bool { return strings.TrimSpace(h.text(0, 0, 120, 40)) != "" })
+	return h
+}
+
+func (h *imageHost) waitFor(what string, ok func() bool) {
+	h.t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); !ok(); time.Sleep(2 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			h.t.Fatalf("waited in vain for %s, user sees:\n%s", what, h.text(0, 0, 120, 40))
+		}
+	}
+}
+
+// do runs f in the update loop and waits for it.
+func (h *imageHost) do(f updateFunc) {
+	h.t.Helper()
+	done := make(chan struct{})
+	go h.p.Send(updateFunc(func(m *Model) tea.Cmd { defer close(done); return f(m) }))
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		h.t.Fatal("the app does not react")
+	}
+}
+
+// text returns a part of the user's screen.
+func (h *imageHost) text(x, y, w, hgt int) string {
+	lines := make([]string, hgt)
+	for i := range lines {
+		lines[i] = strings.TrimRight(h.screen.Text(uv.Pos(x, y+i), uv.Pos(x+w-1, y+i)), " \n")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// images lists what the user sees: color, size and place of each image.
+func (h *imageHost) images() []string {
+	names := map[string]string{"ff0000": "red", "00ff00": "green", "0000ff": "blue"}
+	list := []string{}
+	for _, img := range h.screen.Images() {
+		r, g, b, _ := img.Image.At(img.Source.Min.X, img.Source.Min.Y).RGBA()
+		color := names[fmt.Sprintf("%02x%02x%02x", r>>8, g>>8, b>>8)]
+		list = append(list, fmt.Sprintf("%s %dx%d at %d,%d", color,
+			img.Bounds.Dx(), img.Bounds.Dy(), img.Bounds.Min.X, img.Bounds.Min.Y))
+	}
+	slices.Sort(list)
+	return list
+}
+
+// expect waits until the user sees these images and no others.
+func (h *imageHost) expect(what string, want ...string) {
+	h.t.Helper()
+	slices.Sort(want)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got := h.images()
+		if slices.Equal(got, want) {
+			// It must also stay that way.
+			time.Sleep(100 * time.Millisecond)
+			if got = h.images(); slices.Equal(got, want) {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			h.t.Errorf("%s: user sees %q, want %q", what, got, want)
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// hostedShell is a shell in a window of the app that runs commands for a test.
+type hostedShell struct {
+	h    *imageHost
+	id   string
+	term *terminal.Terminal
+}
+
+// open starts a shell in a window. The terminal starts at x+1, y+1.
+func (h *imageHost) open(x, y, w, hgt int) *hostedShell {
+	h.t.Helper()
+	s := &hostedShell{h: h}
+	h.do(func(m *Model) tea.Cmd {
+		cmd := m.openTerminalWindowWith("/bin/sh", []string{"-c",
+			`stty -echo; printf 'ready\r'; while read -r line; do eval "$line"; done`}, "", "")
+		win := m.wm.FocusedWindow()
+		win.Rect = geometry.Rect{X: x, Y: y, Width: w, Height: hgt}
+		m.resizeTerminalForWindow(win)
+		s.id, s.term = win.ID, m.terminals[win.ID]
+		return cmd
+	})
+	h.waitFor("the shell", func() bool { return strings.Contains(s.term.Render(), "ready") })
+	return s
+}
+
+func (s *hostedShell) run(command string) {
+	s.term.WriteInput([]byte(command + "\n"))
+}
+
+// show is a shell command that shows an image of one color.
+func show(color, params string) string {
+	pixel := map[string]string{"red": "/wAA", "green": "AP8A", "blue": "AAD/"}[color]
+	return fmt.Sprintf(`printf "\033_Ga=T,f=24,s=1,v=1,%s;%s\033\\\\"; `, params, pixel)
+}
+
+// Images are sent apart from the text. The text that comes next must still end
+// up in its place.
+func TestTextNextToImages(t *testing.T) {
+	for graphics, image := range map[string]string{
+		"kitty":  show("red", "c=4,r=2,C=1,i=$i"),
+		"sixel":  `printf '\033Pq#0;2;100;0;0#0!40~-!40~-!40~-!40~-!40~-!40~-!40~\033\\'; `,
+		"iterm2": `printf '\033]1337;File=inline=1;width=4;height=2:iVBORw0KGgo=\007'; `,
+	} {
+		t.Run(graphics, func(t *testing.T) {
+			h := newImageHost(t, graphics)
+			s := h.open(2, 2, 60, 20)
+			s.run(`for i in 1 2 3 4 5 6 7 8; do printf '\033[3;1H'; ` + image + `printf "\033[9;${i}H$i"; sleep 0.05; done`)
+			h.waitFor("the text", func() bool { return strings.Contains(s.term.Render(), "12345678") })
+			h.waitFor("the text next to the images", func() bool { return h.text(3, 11, 20, 1) == "12345678" })
+		})
+	}
+}

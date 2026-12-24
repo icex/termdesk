@@ -335,8 +335,11 @@ install_binary() {
         if [[ -x "${bin_file}" ]]; then
             local bin_name
             bin_name="$(basename "${bin_file}")"
-            cp "${bin_file}" "${install_dir}/${bin_name}"
-            chmod +x "${install_dir}/${bin_name}"
+            # Rename into place: a binary that is still running, in a detached
+            # session for example, cannot be written to ("Text file busy").
+            cp "${bin_file}" "${install_dir}/${bin_name}.tmp"
+            chmod +x "${install_dir}/${bin_name}.tmp"
+            mv -f "${install_dir}/${bin_name}.tmp" "${install_dir}/${bin_name}"
             ok "Installed ${bin_name} to ${install_dir}/"
         fi
     done

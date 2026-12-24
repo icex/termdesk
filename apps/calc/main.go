@@ -607,7 +607,10 @@ func formatNum(f float64) string {
 	if f == math.Trunc(f) && math.Abs(f) < 1e15 {
 		return strconv.FormatFloat(f, 'f', 0, 64)
 	}
-	s := strconv.FormatFloat(f, 'f', 10, 64)
+	// Ten decimals, but about 13 digits in all: the last ones of a float64 are
+	// rounding errors.
+	decimals := min(10, max(1, 12-int(math.Log10(math.Abs(f)))))
+	s := strconv.FormatFloat(f, 'f', decimals, 64)
 	s = strings.TrimRight(s, "0")
 	s = strings.TrimRight(s, ".")
 	return s

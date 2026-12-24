@@ -1278,6 +1278,19 @@ func TestKeepsPrecision(t *testing.T) {
 	})
 }
 
+// Large results must not show the rounding errors in the last digits of a float64.
+func TestHidesRoundingErrors(t *testing.T) {
+	testKeys(t, []keyTest{
+		{"1234567.89+1=", "1234568.89"},
+		{"99999.99*12=", "1199999.88"},
+		{"442317.77-402339.91+266276.65=", "306254.51"},
+		{"100000000000/3=", "33333333333.33"},
+		{"100000000000/3*3=", "100000000000"},
+		{"12345678901234.5*1=", "12345678901234.5"},
+		{"12345678*12345678=", "152415765279684"}, // whole numbers keep all digits
+	})
+}
+
 // A percentage is the right operand of a pending operation, and so is the zero
 // left when backspace deletes one.
 func TestNextOperatorKeepsOperands(t *testing.T) {

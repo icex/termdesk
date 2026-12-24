@@ -321,7 +321,7 @@ func TestClientWriteLoop(t *testing.T) {
 
 	writeDone := make(chan error, 1)
 	go func() {
-		writeDone <- clientWriteLoop(inR, clientConn, openPipe(t))
+		writeDone <- clientWriteLoop(inR, clientConn, openPipe(t), new(inputStream))
 	}()
 
 	// Write some data to the "stdin" pipe.
@@ -382,7 +382,7 @@ func testClientWriteLoopStops(t *testing.T, early bool) {
 		probeSync2026(in, null)
 	}
 	ended := make(chan error, 1)
-	go func() { ended <- clientWriteLoop(in, conns[0], stopped) }()
+	go func() { ended <- clientWriteLoop(in, conns[0], stopped, new(inputStream)) }()
 	arrives := func(input string) {
 		t.Helper()
 		conns[1].SetReadDeadline(time.Now().Add(20 * time.Second))
@@ -446,7 +446,7 @@ func TestClientWriteLoopMultipleWrites(t *testing.T) {
 
 	writeDone := make(chan error, 1)
 	go func() {
-		writeDone <- clientWriteLoop(inR, clientConn, openPipe(t))
+		writeDone <- clientWriteLoop(inR, clientConn, openPipe(t), new(inputStream))
 	}()
 
 	// Send multiple writes.

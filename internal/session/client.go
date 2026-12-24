@@ -107,6 +107,7 @@ func attach(name string, old *handover.Client) error {
 	// Read from server, write to stdout
 	shown := make(chan error, 1)
 	go func() {
+		defer close(shown)
 		shown <- clientReadLoop(conn, os.Stdout, state.Sync)
 	}()
 
@@ -120,9 +121,11 @@ func attach(name string, old *handover.Client) error {
 	}()
 
 	// Read from stdin, write to server
+	var sent inputStream
 	typed := make(chan error, 1)
 	go func() {
-		typed <- clientWriteLoop(os.Stdin, conn, stopped)
+		defer close(typed)
+		typed <- clientWriteLoop(os.Stdin, conn, stopped, &sent)
 	}()
 
 	select {
@@ -132,19 +135,18 @@ func attach(name string, old *handover.Client) error {
 		signal.Stop(sigStop) // a second signal ends a client that is stuck
 	}
 
+	// What has been read here must arrive. The next client reads the rest, or the shell.
+	stop.Close()
+	stuck := false
+	select {
+	case <-typed:
+	case <-time.After(time.Second): // the server does not wait longer
+		stuck = true
+	}
 	var next goOnAs
 	if errors.As(err, &next) {
-		// What has been read here must arrive, the next client reads the rest.
-		stop.Close()
-		select {
-		case <-typed:
-		case <-time.After(time.Second): // the server does not wait longer
-		}
 		WriteMsg(conn, MsgRestart, nil)
 	}
-
-	// Close connection first to stop both goroutines — prevents the read
-	// goroutine from writing more ANSI data to stdout after our reset.
 	signal.Stop(sigWinch)
 	close(sigWinch) // unblocks the for-range goroutine
 	conn.Close()
@@ -156,8 +158,10 @@ func attach(name string, old *handover.Client) error {
 			logging.Info("connection to session %q: %v", name, err)
 			err = nil
 		}
-		// Give the read goroutine a moment to drain and exit
-		time.Sleep(20 * time.Millisecond)
+		<-shown // nothing of the session may come after the reset
+		if !stuck {
+			dropPaste(os.Stdin, &sent)
+		}
 	}
 
 	// Reset terminal state: undo everything the BT app has enabled.
@@ -175,6 +179,25 @@ func attach(name string, old *handover.Client) error {
 		fmt.Fprintf(os.Stderr, "\r\n[session %q ended]\r\n", name)
 	}
 	return err
+}
+
+// dropPaste reads the rest of a paste whose beginning the session has got. The shell
+// would take its lines for commands.
+func dropPaste(in *os.File, sent *inputStream) {
+	char := make([]byte, 1) // not more, what follows is for the shell
+	for sent.inPaste() {
+		n, err := unix.Poll([]unix.PollFd{{Fd: int32(in.Fd()), Events: unix.POLLIN}}, 500)
+		if err == unix.EINTR {
+			continue
+		}
+		if n > 0 {
+			n, _ = in.Read(char)
+		}
+		if n <= 0 {
+			return // it does not end
+		}
+		sent.track(char)
+	}
 }
 
 // goOn makes another build go on as the client, in this process. It returns only if
@@ -396,10 +419,9 @@ func basicFlush(buf *bytes.Buffer, out *os.File, lastFlush *time.Time) {
 // clientWriteLoop reads from stdin and sends to the server. Once the other end of
 // stop is closed, it returns where another client can go on: the app does not wait
 // for the rest of a key until that is there.
-func clientWriteLoop(in *os.File, conn net.Conn, stop *os.File) error {
+func clientWriteLoop(in *os.File, conn net.Conn, stop *os.File, sent *inputStream) error {
 	defer stop.Close() // not earlier, by the garbage collector
 	buf := make([]byte, 4096)
-	var sent inputStream
 	send := func(input []byte) error {
 		for part := range slices.Chunk(ttyprobe.Typed(input), len(buf)) {
 			if err := WriteMsg(conn, MsgInput, part); err != nil {

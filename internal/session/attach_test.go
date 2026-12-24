@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/charmbracelet/x/term"
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 )
 
 // attachClient is a client process on a terminal of its own.
@@ -269,6 +271,103 @@ func TestAttachTellsDetachFromEnd(t *testing.T) {
 		conn.Close()
 		c.waitExit(t, `[session "work" ended]`)
 	})
+}
+
+// detach lets a client detach that still sends what it has read, and returns that.
+func (c *attachClient) detach(t *testing.T, conn net.Conn) <-chan string {
+	t.Helper()
+	sent := make(chan string, 1)
+	go func() {
+		var input []byte
+		for {
+			typ, payload, err := ReadMsg(conn)
+			if err != nil {
+				sent <- string(input)
+				return
+			}
+			if typ == MsgInput {
+				input = append(input, payload...)
+			}
+		}
+	}()
+	if err := conn.(*net.UnixConn).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	return sent
+}
+
+// unread returns what a client has left in its terminal for the shell.
+func (c *attachClient) unread(t *testing.T) string {
+	t.Helper()
+	<-c.exited
+	fd := c.tty.Fd()
+	if _, err := term.MakeRaw(fd); err != nil {
+		t.Fatal(err)
+	}
+	var input []byte
+	for buf := make([]byte, 4096); ; {
+		n, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 100)
+		if err == unix.EINTR {
+			continue
+		}
+		if n == 0 {
+			return string(input)
+		}
+		if n, err = c.tty.Read(buf); err != nil {
+			t.Fatal(err)
+		}
+		input = append(input, buf[:n]...)
+	}
+}
+
+func TestShellGetsWhatIsTypedAfterDetach(t *testing.T) {
+	ln := listenAs(t, "work")
+	c := startAttach(t, "work")
+	sent := c.detach(t, acceptTyping(t, ln, c))
+	var typed string
+	for i, exited := 0, false; !exited; i++ {
+		key := fmt.Sprint(i, " ")
+		c.ptmx.WriteString(key)
+		typed += key
+		select {
+		case <-c.exited:
+			exited = true
+		case <-time.After(time.Millisecond):
+		}
+	}
+	session, shell := <-sent, c.unread(t)
+	if session+shell != typed {
+		t.Errorf("typed %q, the session gets %q and the shell %q", typed, session, shell)
+	}
+}
+
+// The shell would take the lines of a paste for commands.
+func TestShellDoesNotGetTheRestOfPaste(t *testing.T) {
+	ln := listenAs(t, "work")
+	c := startAttach(t, "work")
+	conn := acceptTyping(t, ln, c)
+	c.ptmx.WriteString("\x1b[200~one\r")
+	readInput(t, conn, "one\r")
+	c.detach(t, conn)
+	for range 50 {
+		c.ptmx.WriteString("two\r")
+		time.Sleep(time.Millisecond)
+	}
+	c.ptmx.WriteString("three\x1b[201~ls")
+	if got := c.unread(t); got != "ls" {
+		t.Errorf("the shell gets %q", got)
+	}
+}
+
+// The end of a paste may never come.
+func TestDetachWithinPasteDoesNotWaitForever(t *testing.T) {
+	ln := listenAs(t, "work")
+	c := startAttach(t, "work")
+	conn := acceptTyping(t, ln, c)
+	c.ptmx.WriteString("\x1b[200~one\r")
+	readInput(t, conn, "one\r")
+	conn.Close()
+	c.waitExit(t, `[detached from session "work", which is still running]`)
 }
 
 // A client is told to stop at a logout or when its terminal is closed.

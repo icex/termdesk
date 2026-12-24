@@ -57,7 +57,7 @@ func attachTestServer(t *testing.T) (write func(string), attach func() (net.Conn
 		t.Fatalf("pty.Open: %v", err)
 	}
 	sockPath := filepath.Join(shortTempDir(t), "test.sock")
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
@@ -65,7 +65,7 @@ func attachTestServer(t *testing.T) (write func(string), attach func() (net.Conn
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("cmd.Start: %v", err)
 	}
-	s := &Server{ptmx: ptmx, listener: ln, cmd: cmd, done: make(chan struct{})}
+	s := &Server{ptmx: ptmx, listener: ln, proc: cmd.Process, done: make(chan struct{})}
 	go s.readPtyLoop()
 	go s.acceptLoop()
 	t.Cleanup(func() {

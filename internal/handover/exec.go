@@ -19,7 +19,8 @@ import (
 // State is what a process of termdesk leaves to the build that goes on in its
 // place.
 type State struct {
-	App *App
+	App    *App
+	Server *Server
 }
 
 // Save writes a state to a new private file in dir.

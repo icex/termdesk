@@ -10,6 +10,7 @@ import (
 
 	"github.com/creack/pty"
 	"github.com/icex/termdesk/internal/clientenv"
+	"github.com/icex/termdesk/internal/fileutil"
 	"golang.org/x/sys/unix"
 )
 
@@ -54,7 +55,7 @@ func NewPtySession(command string, args []string, rows, cols, cellPixelW, cellPi
 		return nil, err
 	}
 
-	return &PtySession{file: pollable(f), proc: cmd.Process, cellPixelW: cellPixelW, cellPixelH: cellPixelH}, nil
+	return &PtySession{file: fileutil.Pollable(f), proc: cmd.Process, cellPixelW: cellPixelW, cellPixelH: cellPixelH}, nil
 }
 
 // adoptPty takes over the terminal of a child process from the build that this
@@ -63,31 +64,11 @@ func adoptPty(fd, pid int, cellPixelW, cellPixelH uint16) (*PtySession, error) {
 	if _, err := unix.IoctlGetWinsize(fd, unix.TIOCGWINSZ); err != nil {
 		return nil, fmt.Errorf("descriptor %d is no terminal: %w", fd, err)
 	}
-	p := &PtySession{file: pollable(os.NewFile(uintptr(fd), "/dev/ptmx")), cellPixelW: cellPixelW, cellPixelH: cellPixelH}
+	p := &PtySession{file: fileutil.Inherited(fd, "/dev/ptmx"), cellPixelW: cellPixelW, cellPixelH: cellPixelH}
 	if pid > 0 {
 		p.proc, _ = os.FindProcess(pid)
 	}
 	return p, nil
-}
-
-// pollable reopens f in non-blocking mode, so that Close interrupts a pending
-// Read. The pty package leaves f in blocking mode, where Close has no effect
-// until every process has let go of the terminal. If the system cannot poll
-// the terminal, f is returned as it is.
-func pollable(f *os.File) *os.File {
-	fd, err := unix.FcntlInt(f.Fd(), unix.F_DUPFD_CLOEXEC, 0)
-	if err != nil {
-		return f
-	}
-	err = unix.SetNonblock(fd, true)
-	p := os.NewFile(uintptr(fd), f.Name())
-	if err != nil || p.SetDeadline(time.Time{}) != nil {
-		_ = unix.SetNonblock(fd, false) // both descriptors share the mode
-		_ = p.Close()
-		return f
-	}
-	_ = f.Close()
-	return p
 }
 
 // Read reads from the PTY output.

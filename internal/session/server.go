@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -38,16 +39,24 @@ type Server struct {
 	sockPath string
 	pidPath  string
 
-	ptmx  *os.File   // master side of the PTY
-	ptyMu sync.Mutex // protects ptmx.Write and pty.Setsize calls
-	cmd   *exec.Cmd  // the child termdesk --app process
+	ptmx  *os.File    // master side of the PTY
+	ptyMu sync.Mutex  // protects ptmx.Write and pty.Setsize calls
+	proc  *os.Process // the child termdesk --app process
 
-	listener net.Listener
+	listener *net.UnixListener
 
-	clientMu sync.Mutex
-	writeMu  sync.Mutex
-	client   net.Conn  // current connected client (nil if none)
-	modes    termModes // what the app's output has set so far; guarded by clientMu
+	clientMu      sync.Mutex
+	writeMu       sync.Mutex
+	client        net.Conn      // current connected client (nil if none)
+	clientGone    chan struct{} // closed when all its input has been handled
+	modes         termModes     // what the app's output has set so far; guarded by clientMu
+	detachPending []byte        // held back, may become detachOSC; guarded by clientMu
+
+	control    *net.UnixListener
+	app        chan *net.UnixConn // the app waits there for MsgRestart
+	restarting sync.Mutex
+
+	reading, accepting sync.WaitGroup // the loops between app and client
 
 	done     chan struct{}
 	doneOnce sync.Once
@@ -77,7 +86,7 @@ func NewServer(name string, cols, rows int, opts ServerOptions) (*Server, error)
 	})
 	return s, err
 }
-func newServer(name string, cols, rows int, opts ServerOptions) (*Server, error) {
+func newServer(name string, cols, rows int, opts ServerOptions) (_ *Server, err error) {
 	if err := EnsureSocketDir(); err != nil {
 		return nil, fmt.Errorf("cannot create socket dir: %w", err)
 	}
@@ -91,7 +100,19 @@ func newServer(name string, cols, rows int, opts ServerOptions) (*Server, error)
 
 	// Clean up stale files if present
 	os.Remove(sockPath)
+	os.Remove(ControlPath(name))
 	os.Remove(ClientEnvPath(name))
+
+	// The app connects to it when it starts.
+	control, err := net.ListenUnix("unix", &net.UnixAddr{Name: ControlPath(name), Net: "unix"})
+	if err != nil {
+		return nil, fmt.Errorf("listen: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			control.Close()
+		}
+	}()
 
 	// Create PTY pair
 	ptmx, tty, err := pty.Open()
@@ -134,6 +155,7 @@ func newServer(name string, cols, rows int, opts ServerOptions) (*Server, error)
 		return nil, fmt.Errorf("start app: %w", err)
 	}
 	tty.Close() // server only needs the master side
+	ptmx = fileutil.Pollable(ptmx)
 
 	// Build the Server struct early so we can use ptyMu for the DECRQM write.
 	s := &Server{
@@ -141,7 +163,9 @@ func newServer(name string, cols, rows int, opts ServerOptions) (*Server, error)
 		sockPath: sockPath,
 		pidPath:  pidPath,
 		ptmx:     ptmx,
-		cmd:      cmd,
+		proc:     cmd.Process,
+		control:  control,
+		app:      make(chan *net.UnixConn, 1),
 		done:     make(chan struct{}),
 	}
 
@@ -159,7 +183,7 @@ func newServer(name string, cols, rows int, opts ServerOptions) (*Server, error)
 	s.ptyMu.Unlock()
 
 	// Listen on Unix socket
-	listener, err := net.Listen("unix", sockPath)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
 	if err != nil {
 		cmd.Process.Kill()
 		ptmx.Close()
@@ -184,21 +208,19 @@ func (s *Server) Run() error {
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
 	defer signal.Stop(sigCh)
 
-	// Read PTY output → emulator + client
-	go s.readPtyLoop()
-
-	// Accept client connections
-	go s.acceptLoop()
+	s.start()
+	go s.controlLoop()
 
 	// Wait for child to exit
-	childDone := make(chan error, 1)
+	childDone := make(chan struct{})
 	go func() {
-		childDone <- s.cmd.Wait()
+		s.proc.Wait()
+		close(childDone)
 	}()
 
 	select {
 	case <-sigCh:
-		s.cmd.Process.Signal(syscall.SIGTERM)
+		s.proc.Signal(syscall.SIGTERM)
 	case <-childDone:
 		// App exited normally (user quit)
 	case <-s.done:
@@ -208,23 +230,40 @@ func (s *Server) Run() error {
 	return nil
 }
 
+// start runs the loops between app and client. A deadline ends them.
+func (s *Server) start() {
+	s.ptmx.SetReadDeadline(time.Time{})
+	s.listener.SetDeadline(time.Time{})
+	s.reading.Go(s.readPtyLoop)
+	s.accepting.Go(s.acceptLoop)
+}
+
+// receive takes in output of the app. It returns what is meant for the client's
+// terminal, and whether the app wants the client to be detached.
+func (s *Server) receive(output []byte) (visible []byte, detach bool) {
+	// PTY reads may split the detach OSC at any byte boundary.
+	visible, detach = extractDetach(output, &s.detachPending)
+	s.modes.track(visible)
+	return visible, detach
+}
+
+// received returns a short output that has the same effect on a new server as
+// all output so far.
+func (s *Server) received() []byte {
+	return slices.Concat(s.modes.replay(), s.modes.unfinished, s.detachPending)
+}
+
 // readPtyLoop reads from the master PTY and forwards to the client.
 func (s *Server) readPtyLoop() {
 	buf := make([]byte, 32768)
-	var detachPending []byte
 
 	for {
 		n, err := s.ptmx.Read(buf)
 		if n > 0 {
-			data := buf[:n]
-
-			// PTY reads may split the detach OSC at any byte boundary.
-			data, detach := extractDetach(data, &detachPending)
-
 			// Forward to connected client with a write deadline to prevent
 			// blocking the PTY read loop if the client is slow to consume.
 			s.clientMu.Lock()
-			s.modes.track(data)
+			data, detach := s.receive(buf[:n])
 			c := s.client
 			s.clientMu.Unlock()
 			if c != nil && len(data) > 0 {
@@ -242,6 +281,9 @@ func (s *Server) readPtyLoop() {
 				s.disconnectClient()
 			}
 		}
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return
+		}
 		if err != nil {
 			s.stop()
 			return
@@ -254,7 +296,7 @@ func (s *Server) acceptLoop() {
 	for {
 		conn, err := s.listener.Accept()
 		if err != nil {
-			return // listener closed
+			return // listener closed, or a restart
 		}
 
 		// Disconnect existing client (new one replaces it)
@@ -262,9 +304,10 @@ func (s *Server) acceptLoop() {
 
 		// The client's terminal starts fresh: send it the modes the app has
 		// set so far. Holding writeMu keeps the output after them behind them.
+		gone := make(chan struct{})
 		s.writeMu.Lock()
 		s.clientMu.Lock()
-		s.client = conn
+		s.client, s.clientGone = conn, gone
 		preamble := s.modes.replay()
 		s.clientMu.Unlock()
 		conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
@@ -279,9 +322,12 @@ func (s *Server) acceptLoop() {
 		// Force SIGWINCH to the child app so BT does a full redraw.
 		// pty.Setsize to the same dimensions doesn't generate SIGWINCH,
 		// so we send the signal explicitly.
-		s.cmd.Process.Signal(syscall.SIGWINCH)
+		s.proc.Signal(syscall.SIGWINCH)
 
-		go s.handleClient(conn)
+		go func() {
+			defer close(gone)
+			s.handleClient(conn)
+		}()
 	}
 }
 
@@ -314,7 +360,7 @@ func (s *Server) handleClient(conn net.Conn) {
 				s.ptyMu.Unlock()
 				// Explicitly signal the child — pty.Setsize doesn't always
 				// generate SIGWINCH reliably through the PTY proxy.
-				s.cmd.Process.Signal(syscall.SIGWINCH)
+				s.proc.Signal(syscall.SIGWINCH)
 			}
 
 		case MsgDetach:
@@ -363,6 +409,7 @@ func (s *Server) stop() {
 
 func (s *Server) cleanup() {
 	s.listener.Close()
+	s.control.Close()
 	s.disconnectClient()
 	s.ptmx.Close()
 	os.Remove(s.sockPath)

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -181,6 +182,7 @@ func runningServer(name string) int {
 		fileutil.WithLock(sockPath, func() error {
 			if stale() { // unless a new server has taken over meanwhile
 				os.Remove(sockPath)
+				os.Remove(ControlPath(name))
 				os.Remove(pidPath)
 			}
 			return nil
@@ -200,8 +202,9 @@ func serverPid(name string) int {
 }
 
 // mayServe reports whether a process with these arguments can be the server of
-// a session, which runs as "termdesk --server NAME". Only arguments that
-// certainly belong to something else rule it out.
+// a session, which runs as "termdesk --server NAME", after a restart in place
+// followed by "--resume FILE". Only arguments that certainly belong to something
+// else rule it out.
 func mayServe(args, name string) bool {
 	if args == "" {
 		return true // unreadable
@@ -210,10 +213,12 @@ func mayServe(args, name string) bool {
 	if !found {
 		return false
 	}
-	other = cmp.Or(strings.TrimSpace(other), DefaultSession)
+	other = cmp.Or(resumeArgs.ReplaceAllString(strings.TrimSpace(other), ""), DefaultSession)
 	clean := sanitizeSessionName(other)
 	return clean == sanitizeSessionName(name) || clean != other
 }
+
+var resumeArgs = regexp.MustCompile(` --resume .*/restart-\d+$`)
 
 // processArgs returns the command line of a process, or "" if it is unknown.
 func processArgs(pid int) string {

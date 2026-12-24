@@ -13,6 +13,10 @@ const (
 	MsgResize byte = 'R' // client → server: terminal resize (4 bytes)
 	MsgDetach byte = 'D' // client → server: clean disconnect
 	MsgRedraw byte = 'S' // server → client: full screen state on connect
+
+	MsgRestart byte = 'U' // to server, app and client: go on as another build (path)
+	MsgHello   byte = 'H' // app → server: ready for MsgRestart
+	MsgResult  byte = 'E' // answer to MsgRestart: why it failed, empty if it did not
 )
 
 // MaxPayload limits message size to 1MB.

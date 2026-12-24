@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"charm.land/cvt"
-	"golang.org/x/sys/unix"
 )
 
 // scriptedPty is a program that prints the given chunks and then exits, or
@@ -181,26 +179,6 @@ func TestCloseReleasesTerminalUsedInBackground(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Error("the reader is still blocked after Close")
-	}
-}
-
-func TestPollableKeepsFileThatCannotBePolled(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("epoll refuses regular files, kqueue does not")
-	}
-	f, err := os.Create(filepath.Join(t.TempDir(), "regular"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if got := pollable(f); got != f {
-		t.Fatal("got another file")
-	}
-	if flags, err := unix.FcntlInt(f.Fd(), unix.F_GETFL, 0); err != nil || flags&unix.O_NONBLOCK != 0 {
-		t.Errorf("file left in non-blocking mode (flags %#x, %v)", flags, err)
-	}
-	if _, err := f.WriteString("still usable"); err != nil {
-		t.Error(err)
 	}
 }
 

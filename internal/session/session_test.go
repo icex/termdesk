@@ -30,8 +30,16 @@ func shortTempDir(t *testing.T) string {
 // TestMain lets the test binary stand in for a session server, which is
 // recognized by its arguments, and for a client. The server ends with the test
 // that started it at the latest, when its standard input is closed.
+// The processes of a testSession are real ones.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
+		if arg := os.Args[1]; os.Getenv(logVar) != "" && !strings.HasPrefix(arg, "-test.") {
+			if err := standIn(os.Args); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		}
 		switch os.Args[1] {
 		case "--server":
 			io.Copy(io.Discard, os.Stdin)
@@ -531,7 +539,7 @@ func TestReusedPidIsNotTheSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cannot start the session again: %v", err)
 	}
-	srv.cmd.Process.Kill()
+	srv.proc.Kill()
 	srv.cleanup()
 }
 
@@ -564,6 +572,13 @@ func TestMayServe(t *testing.T) {
 		{"termdesk --server", "work", false},
 		{"termdesk --app", "work", false},
 		{"proxy --server-port 80", "work", false},
+
+		// After a restart in place.
+		{"termdesk --server work --resume /run/user/1000/termdesk/restart-123", "work", true},
+		{"termdesk --server work --resume /tmp/my dir/restart-123", "work", true},
+		{"termdesk --server my work --resume /tmp/restart-123", "mywork", true},
+		{"termdesk --server work --resume /run/user/1000/termdesk/restart-123", "other", false},
+		{"termdesk --server my --resume work", "my--resumework", true},
 		{"sleep 60", "work", false},
 	}
 	for _, tt := range tests {

@@ -5,15 +5,20 @@ import (
 	"slices"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/ansi/parser"
 )
 
 // termModes follows the terminal modes in the app's output. The app sets most
 // of them once, with its first frame, so a client that attaches later only
 // gets them if they are replayed. The zero value is ready to use.
 type termModes struct {
-	parser *ansi.Parser
-	set    []termMode // in the order the app set them
+	parser     *ansi.Parser
+	set        []termMode // in the order the app set them
+	unfinished []byte     // the sequence that the output has stopped in, or its start
 }
+
+// maxUnfinished is longer than any sequence that sets a mode. Images are longer.
+const maxUnfinished = 256
 
 type termMode struct {
 	name string
@@ -28,6 +33,11 @@ func (m *termModes) track(output []byte) {
 	}
 	for _, b := range output {
 		m.parser.Advance(b)
+		if m.parser.State() == parser.GroundState {
+			m.unfinished = m.unfinished[:0]
+		} else if len(m.unfinished) < maxUnfinished {
+			m.unfinished = append(m.unfinished, b)
+		}
 	}
 }
 

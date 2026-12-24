@@ -270,7 +270,7 @@ func TestCleanup(t *testing.T) {
 	pidPath := filepath.Join(sockDir, "test.pid")
 
 	// Create a listener and PID file.
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
@@ -317,7 +317,7 @@ func TestCleanupWithClient(t *testing.T) {
 	sockPath := filepath.Join(sockDir, "test.sock")
 	pidPath := filepath.Join(sockDir, "test.pid")
 
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
@@ -372,7 +372,7 @@ func TestHandleClientInput(t *testing.T) {
 
 	tmp := shortTempDir(t)
 	sockPath := filepath.Join(tmp, "test.sock")
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
@@ -448,7 +448,7 @@ func TestHandleClientDetach(t *testing.T) {
 
 	tmp := shortTempDir(t)
 	sockPath := filepath.Join(tmp, "test.sock")
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
@@ -509,7 +509,7 @@ func TestHandleClientResize(t *testing.T) {
 	// without error by using a cat process.
 	tmp := shortTempDir(t)
 	sockPath := filepath.Join(tmp, "test.sock")
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
@@ -525,7 +525,7 @@ func TestHandleClientResize(t *testing.T) {
 	s := &Server{
 		ptmx:     ptmx,
 		listener: ln,
-		cmd:      cmd,
+		proc:     cmd.Process,
 		done:     make(chan struct{}),
 	}
 
@@ -572,7 +572,7 @@ func TestHandleClientResizeInvalidPayload(t *testing.T) {
 
 	tmp := shortTempDir(t)
 	sockPath := filepath.Join(tmp, "test.sock")
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
@@ -639,7 +639,7 @@ func TestAcceptLoop(t *testing.T) {
 
 	tmp := shortTempDir(t)
 	sockPath := filepath.Join(tmp, "test.sock")
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
@@ -654,7 +654,7 @@ func TestAcceptLoop(t *testing.T) {
 	s := &Server{
 		ptmx:     ptmx,
 		listener: ln,
-		cmd:      cmd,
+		proc:     cmd.Process,
 		done:     make(chan struct{}),
 	}
 
@@ -700,7 +700,7 @@ func TestAcceptLoopReplacesClient(t *testing.T) {
 
 	tmp := shortTempDir(t)
 	sockPath := filepath.Join(tmp, "test.sock")
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
@@ -714,7 +714,7 @@ func TestAcceptLoopReplacesClient(t *testing.T) {
 	s := &Server{
 		ptmx:     ptmx,
 		listener: ln,
-		cmd:      cmd,
+		proc:     cmd.Process,
 		done:     make(chan struct{}),
 	}
 
@@ -766,7 +766,7 @@ func TestReadPtyLoopForwardsToClient(t *testing.T) {
 
 	tmp := shortTempDir(t)
 	sockPath := filepath.Join(tmp, "test.sock")
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
@@ -837,7 +837,7 @@ func TestReadPtyLoopDetachOSC(t *testing.T) {
 
 	tmp := shortTempDir(t)
 	sockPath := filepath.Join(tmp, "test.sock")
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
@@ -938,7 +938,7 @@ func TestReadPtyLoopWriteError(t *testing.T) {
 
 	tmp := shortTempDir(t)
 	sockPath := filepath.Join(tmp, "test.sock")
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
@@ -1006,7 +1006,7 @@ func TestHandleClientMultipleInputs(t *testing.T) {
 
 	tmp := shortTempDir(t)
 	sockPath := filepath.Join(tmp, "test.sock")
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
@@ -1204,8 +1204,8 @@ func TestNewServerCreatesAndCleanup(t *testing.T) {
 	}
 
 	// Clean up the server.
-	srv.cmd.Process.Kill()
-	srv.cmd.Wait()
+	srv.proc.Kill()
+	srv.proc.Wait()
 	srv.cleanup()
 
 	// Verify cleanup removed the files.
@@ -1249,7 +1249,7 @@ func TestNewServerAndRunChildExits(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not return after child exit")
 		// Force cleanup.
-		srv.cmd.Process.Kill()
+		srv.proc.Kill()
 		srv.cleanup()
 	}
 }
@@ -1285,7 +1285,7 @@ func TestRunDoneChannel(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not return after done channel closed")
-		srv.cmd.Process.Kill()
+		srv.proc.Kill()
 	}
 }
 
@@ -1299,7 +1299,7 @@ func TestAcceptLoopPreambleWriteFails(t *testing.T) {
 
 	tmp := shortTempDir(t)
 	sockPath := filepath.Join(tmp, "test.sock")
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
@@ -1313,7 +1313,7 @@ func TestAcceptLoopPreambleWriteFails(t *testing.T) {
 	s := &Server{
 		ptmx:     ptmx,
 		listener: ln,
-		cmd:      cmd,
+		proc:     cmd.Process,
 		done:     make(chan struct{}),
 	}
 
@@ -1409,8 +1409,8 @@ func TestNewServerWithAppDir(t *testing.T) {
 		t.Errorf("server name = %q, want %q", srv.name, "dir-test")
 	}
 
-	srv.cmd.Process.Kill()
-	srv.cmd.Wait()
+	srv.proc.Kill()
+	srv.proc.Wait()
 	srv.cleanup()
 }
 

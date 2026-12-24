@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/charmbracelet/x/term"
 	"github.com/icex/termdesk/internal/clientenv"
+	"github.com/icex/termdesk/internal/handover"
 	"github.com/icex/termdesk/internal/logging"
 	"github.com/icex/termdesk/internal/ttyprobe"
 )
@@ -111,8 +113,12 @@ func Attach(name string) error {
 	// Restore terminal (raw → cooked mode)
 	term.Restore(fd, oldState)
 
-	if err != nil {
+	var next goOnAs
+	if errors.As(err, &next) {
+		err = handover.Exec(string(next), []string{"attach", name}, nil)
+	} else if err != nil {
 		logging.Info("connection to session %q: %v", name, err)
+		err = nil
 	}
 
 	// A server that ends removes its socket before it disconnects the client.
@@ -123,8 +129,14 @@ func Attach(name string) error {
 	} else {
 		fmt.Fprintf(os.Stderr, "\r\n[session %q ended]\r\n", name)
 	}
-	return nil
+	return err
 }
+
+// goOnAs is how the read loop ends when the server wants another build to go on
+// as the client: the path of the build.
+type goOnAs string
+
+func (binary goOnAs) Error() string { return "go on as " + string(binary) }
 
 // resetTerminal writes ANSI escape sequences to undo the modes enabled by
 // the Bubble Tea app: alt screen, keyboard protocols, mouse tracking, focus
@@ -243,6 +255,8 @@ func clientReadLoopSync(conn net.Conn, out *os.File) error {
 				buf.WriteTo(out)
 			}
 			mu.Unlock()
+		case MsgRestart:
+			return goOnAs(payload)
 		}
 	}
 }
@@ -302,6 +316,8 @@ func clientReadLoopBasic(conn net.Conn, out *os.File) error {
 				// else: hold it — ticker will pick it up
 			}
 			mu.Unlock()
+		case MsgRestart:
+			return goOnAs(payload)
 		}
 	}
 }

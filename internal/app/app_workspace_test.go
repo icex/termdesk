@@ -260,8 +260,9 @@ func TestSaveWorkspaceNowGlobalWorkspace(t *testing.T) {
 
 	m.projectConfig = nil // global workspace
 
+	start := time.Now()
 	m.saveWorkspaceNow()
-	time.Sleep(100 * time.Millisecond) // wait for async goroutine
+	waitSaved(t, "", start)
 
 	wsPath := filepath.Join(tmpHome, ".config", "termdesk", "workspace.toml")
 	if _, err := os.Stat(wsPath); os.IsNotExist(err) {
@@ -277,8 +278,9 @@ func TestSaveWorkspaceNowProjectWorkspace(t *testing.T) {
 		ProjectDir: tmpDir,
 	}
 
+	start := time.Now()
 	m.saveWorkspaceNow()
-	time.Sleep(100 * time.Millisecond) // wait for async goroutine
+	waitSaved(t, tmpDir, start)
 
 	wsPath := filepath.Join(tmpDir, ".termdesk-workspace.toml")
 	if _, err := os.Stat(wsPath); os.IsNotExist(err) {
@@ -301,7 +303,7 @@ func TestSaveWorkspaceNowUpdatesTimestamp(t *testing.T) {
 
 	before := time.Now()
 	m.saveWorkspaceNow()
-	time.Sleep(100 * time.Millisecond) // wait for async goroutine to finish writing
+	waitSaved(t, tmpDir, before)
 
 	if m.lastWorkspaceSave.Before(before) {
 		t.Error("lastWorkspaceSave should be >= time before save")
@@ -1690,8 +1692,9 @@ func TestSaveWorkspaceNowWithWindows(t *testing.T) {
 		ProjectDir: tmpDir,
 	}
 
+	start := time.Now()
 	m.saveWorkspaceNow()
-	time.Sleep(100 * time.Millisecond) // wait for async goroutine
+	waitSaved(t, tmpDir, start)
 
 	wsPath := filepath.Join(tmpDir, ".termdesk-workspace.toml")
 	data, err := os.ReadFile(wsPath)

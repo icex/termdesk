@@ -278,7 +278,8 @@ func TestCUHandleUpdateWorkspaceAutoSaveMsg(t *testing.T) {
 	m.projectConfig = nil
 	t.Setenv("TERMDESK_HOME", tmpDir)
 
-	ret, cmd := m.Update(WorkspaceAutoSaveMsg{Time: time.Now()})
+	start := time.Now()
+	ret, cmd := m.Update(WorkspaceAutoSaveMsg{Time: start})
 	model := ret.(Model)
 	if cmd == nil {
 		t.Error("expected non-nil cmd from WorkspaceAutoSaveMsg (re-schedules tick)")
@@ -288,7 +289,7 @@ func TestCUHandleUpdateWorkspaceAutoSaveMsg(t *testing.T) {
 		t.Error("expected lastWorkspaceSave to be updated")
 	}
 	// Wait for async goroutine to finish writing before TempDir cleanup
-	time.Sleep(100 * time.Millisecond)
+	waitSaved(t, "", start)
 }
 
 func TestCUHandleUpdateWorkspaceAutoSaveMsgTooSoon(t *testing.T) {

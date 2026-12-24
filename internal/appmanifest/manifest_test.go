@@ -164,38 +164,6 @@ width = 60
 	}
 }
 
-func TestUnescapeIconNoEscape(t *testing.T) {
-	// No \u sequence — should return as-is
-	got := unescapeIcon("hello")
-	if got != "hello" {
-		t.Fatalf("expected 'hello', got %q", got)
-	}
-}
-
-func TestUnescapeIconInvalidHex(t *testing.T) {
-	// \u followed by invalid hex — should pass through literally
-	got := unescapeIcon(`\uZZZZ`)
-	if got != `\uZZZZ` {
-		t.Fatalf("expected literal pass-through, got %q", got)
-	}
-}
-
-func TestUnescapeIconTruncated(t *testing.T) {
-	// \u at end of string — not enough chars for 4-digit hex
-	got := unescapeIcon(`\u00`)
-	if got != `\u00` {
-		t.Fatalf("expected literal pass-through for truncated, got %q", got)
-	}
-}
-
-func TestUnescapeIconMixed(t *testing.T) {
-	// Valid escape followed by plain text
-	got := unescapeIcon(`\u0041BC`)
-	if got != "ABC" {
-		t.Fatalf("expected 'ABC', got %q", got)
-	}
-}
-
 func TestParseManifestResizableTrue(t *testing.T) {
 	m := &AppManifest{}
 	parseManifest(m, `[window]
@@ -278,5 +246,20 @@ name = "Valid"
 `)
 	if m.App.Name != "Valid" {
 		t.Fatalf("expected 'Valid', got %q", m.App.Name)
+	}
+}
+
+func TestParseManifestInlineComments(t *testing.T) {
+	m := &AppManifest{}
+	parseManifest(m, `
+[app] # what the dock shows
+name = "Say \"hi\"" # quoted
+icon = "\uf1ec"
+[window]
+width = 40 # columns
+maximized = true # yes
+`)
+	if m.App.Name != `Say "hi"` || m.App.Icon != "\uf1ec" || m.Window.Width != 40 || !m.Window.Maximized {
+		t.Errorf("got %+v", m)
 	}
 }

@@ -114,3 +114,20 @@ func TestSettingsKeepWidgetOrder(t *testing.T) {
 		t.Errorf("widgets = %v, want %v", got, want)
 	}
 }
+
+func TestDisablingEveryWidgetPersists(t *testing.T) {
+	m := settingsModel(t, "enabled_widgets = \"clock,cpu\"\n")
+	m = selectSetting(t, m, "widget_clock")
+	m = pressKeys(m, tea.Key{Code: tea.KeyEnter})
+	m = selectSetting(t, m, "widget_cpu")
+	m = pressKeys(m, tea.Key{Code: tea.KeyEnter}, tea.Key{Code: tea.KeyEscape})
+	if len(m.enabledWidgets) != 0 {
+		t.Fatalf("still enabled: %q", m.enabledWidgets)
+	}
+	m = setupReadyModel() // reads the saved file
+	if len(m.enabledWidgets) != 0 || len(m.menuBar.WidgetBar.Widgets) != 0 {
+		t.Errorf("after a restart: %q, %d widgets", m.enabledWidgets, len(m.menuBar.WidgetBar.Widgets))
+	}
+	m.View()
+	m.Update(tea.MouseClickMsg{X: 60, Y: 0, Button: tea.MouseLeft})
+}

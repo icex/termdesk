@@ -649,27 +649,6 @@ func extractQuotedValue(s string) string {
 	return s // no closing quote, return as-is
 }
 
-// extractArrayValue extracts the first bracketed array from a TOML value.
-func extractArrayValue(s string) string {
-	s = strings.TrimSpace(s)
-	if !strings.HasPrefix(s, "[") {
-		return s
-	}
-	depth := 0
-	for i := 0; i < len(s); i++ {
-		if s[i] == '[' {
-			depth++
-		}
-		if s[i] == ']' {
-			depth--
-			if depth == 0 {
-				return s[:i+1]
-			}
-		}
-	}
-	return s
-}
-
 // unescapeString reverses escapeString: \\->\ \"->\" \\n->\n
 func unescapeString(s string) string {
 	var sb strings.Builder
@@ -696,42 +675,18 @@ func unescapeString(s string) string {
 	return sb.String()
 }
 
+// parseStringArray returns the strings in an array that serializeWorkspace wrote.
 func parseStringArray(s string) []string {
-	s = extractArrayValue(s)
-	s = strings.TrimPrefix(s, "[")
-	s = strings.TrimSuffix(s, "]")
-	if s == "" {
-		return nil
-	}
 	var result []string
-	var current strings.Builder
-	inQuote := false
-	escaped := false
-	for _, ch := range s {
-		if escaped {
-			current.WriteRune(ch)
-			escaped = false
-			continue
+	for {
+		i := strings.IndexByte(s, '"')
+		if i < 0 || strings.Contains(s[:i], "]") {
+			return result
 		}
-		if ch == '\\' && inQuote {
-			escaped = true
-			continue
-		}
-		if ch == '"' {
-			inQuote = !inQuote
-			continue
-		}
-		if ch == ',' && !inQuote {
-			result = append(result, strings.TrimSpace(current.String()))
-			current.Reset()
-			continue
-		}
-		current.WriteRune(ch)
+		item := extractQuotedValue(s[i:])
+		result = append(result, unescapeString(item))
+		s = strings.TrimPrefix(s[i+1+len(item):], "\"")
 	}
-	if current.Len() > 0 || len(result) > 0 {
-		result = append(result, strings.TrimSpace(current.String()))
-	}
-	return result
 }
 
 func escapeString(s string) string {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/icex/termdesk/internal/fileutil"
+	"github.com/icex/termdesk/internal/tomlval"
 )
 
 // WorkspaceHistoryEntry tracks when a workspace was last accessed.
@@ -280,6 +281,9 @@ func parseConfig(cfg *UserConfig, data string) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
+		if strings.HasPrefix(line, "[") {
+			line = tomlval.Unquote(line) // drops a comment
+		}
 		// Section header
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
 			sectionName := strings.TrimSpace(line[1 : len(line)-1])
@@ -321,17 +325,12 @@ func parseConfig(cfg *UserConfig, data string) {
 			continue
 		}
 
-		parts := strings.SplitN(line, "=", 2)
-		if len(parts) != 2 {
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
 			continue
 		}
-		key := strings.TrimSpace(parts[0])
-		val := strings.TrimSpace(parts[1])
-		if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
-			val = val[1 : len(val)-1]
-		}
-		val = strings.ReplaceAll(val, "\\\"", "\"")
-		val = strings.ReplaceAll(val, "\\\\", "\\")
+		key = strings.TrimSpace(key)
+		val = tomlval.Unquote(val)
 
 		// Handle custom widget entry fields
 		if currentCustomWidget != nil {
@@ -421,7 +420,7 @@ func parseConfig(cfg *UserConfig, data string) {
 			case "favorites":
 				cfg.Favorites = splitList(val)
 			case "enabled_widgets":
-				cfg.EnabledWidgets = splitList(val)
+				cfg.EnabledWidgets = append([]string{}, splitList(val)...) // empty means none
 			case "log_level":
 				cfg.LogLevel = val
 			case "wallpaper_mode":
@@ -735,31 +734,29 @@ func saveUserConfig(cfg UserConfig) error {
 	if len(cfg.Favorites) > 0 {
 		sb.WriteString("favorites = \"" + strings.Join(cfg.Favorites, ",") + "\"\n")
 	}
-	if len(cfg.EnabledWidgets) > 0 {
+	if cfg.EnabledWidgets != nil {
 		sb.WriteString("enabled_widgets = \"" + strings.Join(cfg.EnabledWidgets, ",") + "\"\n")
 	}
 	if cfg.LogLevel != "" && cfg.LogLevel != "off" {
-		sb.WriteString(fmt.Sprintf("log_level = %q\n", cfg.LogLevel))
+		sb.WriteString("log_level = " + tomlval.Quote(cfg.LogLevel) + "\n")
 	}
 	if cfg.WallpaperMode != "" && cfg.WallpaperMode != "theme" {
-		sb.WriteString(fmt.Sprintf("wallpaper_mode = %q\n", cfg.WallpaperMode))
+		sb.WriteString("wallpaper_mode = " + tomlval.Quote(cfg.WallpaperMode) + "\n")
 	}
 	if cfg.WallpaperColor != "" {
-		sb.WriteString(fmt.Sprintf("wallpaper_color = %q\n", cfg.WallpaperColor))
+		sb.WriteString("wallpaper_color = " + tomlval.Quote(cfg.WallpaperColor) + "\n")
 	}
 	if cfg.WallpaperPattern != "" {
-		escaped := strings.ReplaceAll(cfg.WallpaperPattern, "\\", "\\\\")
-		escaped = strings.ReplaceAll(escaped, "\"", "\\\"")
-		sb.WriteString("wallpaper_pattern = \"" + escaped + "\"\n")
+		sb.WriteString("wallpaper_pattern = " + tomlval.Quote(cfg.WallpaperPattern) + "\n")
 	}
 	if cfg.WallpaperPatternFg != "" {
-		sb.WriteString(fmt.Sprintf("wallpaper_pattern_fg = %q\n", cfg.WallpaperPatternFg))
+		sb.WriteString("wallpaper_pattern_fg = " + tomlval.Quote(cfg.WallpaperPatternFg) + "\n")
 	}
 	if cfg.WallpaperPatternBg != "" {
-		sb.WriteString(fmt.Sprintf("wallpaper_pattern_bg = %q\n", cfg.WallpaperPatternBg))
+		sb.WriteString("wallpaper_pattern_bg = " + tomlval.Quote(cfg.WallpaperPatternBg) + "\n")
 	}
 	if cfg.WallpaperProgram != "" {
-		sb.WriteString(fmt.Sprintf("wallpaper_program = %q\n", cfg.WallpaperProgram))
+		sb.WriteString("wallpaper_program = " + tomlval.Quote(cfg.WallpaperProgram) + "\n")
 	}
 
 	// Write custom widgets
@@ -767,19 +764,19 @@ func saveUserConfig(cfg UserConfig) error {
 		sb.WriteString("\n")
 		for _, cw := range cfg.CustomWidgets {
 			sb.WriteString("[[custom_widgets]]\n")
-			sb.WriteString(fmt.Sprintf("name = %q\n", cw.Name))
+			sb.WriteString("name = " + tomlval.Quote(cw.Name) + "\n")
 			if cw.Label != "" {
-				sb.WriteString(fmt.Sprintf("label = %q\n", cw.Label))
+				sb.WriteString("label = " + tomlval.Quote(cw.Label) + "\n")
 			}
 			if cw.Icon != "" {
-				sb.WriteString("icon = \"" + cw.Icon + "\"\n")
+				sb.WriteString("icon = " + tomlval.Quote(cw.Icon) + "\n")
 			}
-			sb.WriteString(fmt.Sprintf("command = %q\n", cw.Command))
+			sb.WriteString("command = " + tomlval.Quote(cw.Command) + "\n")
 			if cw.Interval > 0 {
 				sb.WriteString(fmt.Sprintf("interval = %d\n", cw.Interval))
 			}
 			if cw.OnClick != "" {
-				sb.WriteString(fmt.Sprintf("onClick = %q\n", cw.OnClick))
+				sb.WriteString("onClick = " + tomlval.Quote(cw.OnClick) + "\n")
 			}
 		}
 	}
@@ -789,8 +786,8 @@ func saveUserConfig(cfg UserConfig) error {
 		sb.WriteString("\n")
 		for _, ws := range cfg.RecentWorkspaces {
 			sb.WriteString("[[recent_workspaces]]\n")
-			sb.WriteString(fmt.Sprintf("path = %q\n", ws.Path))
-			sb.WriteString(fmt.Sprintf("last_access = %q\n", ws.LastAccess.Format(time.RFC3339)))
+			sb.WriteString("path = " + tomlval.Quote(ws.Path) + "\n")
+			sb.WriteString("last_access = " + tomlval.Quote(ws.LastAccess.Format(time.RFC3339)) + "\n")
 		}
 	}
 

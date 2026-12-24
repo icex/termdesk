@@ -4,7 +4,7 @@
 # All settings are optional — defaults are used when omitted.
 
 # ─── Theme ───────────────────────────────────────────────────────────────
-# Available: modern, sleek, retro, tokyonight, catppuccin, redmond, platinum,
+# Available: modern, modernlight, sleek, retro, tokyonight, catppuccin, redmond, platinum,
 #            ubuntu, aqua, springboard, nord, dracula, solarized, sequoia
 theme = "modern"
 
@@ -30,13 +30,9 @@ show_resize_indicator = true
 workspace_auto_save = true
 workspace_auto_save_min = 1   # auto-save interval in minutes
 
-# ─── Keybindings ─────────────────────────────────────────────────────────
-[keybindings]
-prefix = "ctrl+a"             # prefix key for terminal mode WM actions
-
 # ─── Widget Bar ──────────────────────────────────────────────────────────
 # Controls which widgets appear in the menu bar (right side) and their order.
-# Omit this line to show all built-in widgets in default order.
+# Omit this line to show the default widgets; leave it empty to show none.
 #
 # Built-in widgets:
 #   cpu          - CPU usage with sparkline chart
@@ -56,6 +52,10 @@ prefix = "ctrl+a"             # prefix key for terminal mode WM actions
 #
 # Custom widgets (defined below) can also be listed here by name.
 enabled_widgets = "cpu,mem,battery,notification,workspace,clock,hostname,user"
+
+# ─── Keybindings ─────────────────────────────────────────────────────────
+[keybindings]
+prefix = "ctrl+a"             # prefix key for terminal mode WM actions
 
 # ─── Custom Widgets ─────────────────────────────────────────────────────
 # Define shell-based widgets that appear in the menu bar.

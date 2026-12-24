@@ -294,6 +294,8 @@ clients should negotiate direct transmission. Images and partial APCs are bounde
 
 - User config: `~/.config/termdesk/config.toml`.
 - Parser is hand-rolled (`[section]` support, no external TOML dep).
+  Read values with `tomlval.Unquote` / `Strings` (comments, quotes, escapes) and
+  write them with `tomlval.Quote`; `%q` garbles Nerd Font icons.
 - Adding a setting: touch `UserConfig` struct, `parseConfig()`, `SaveUserConfig()`,
   read it in `internal/app/app.go` `New()`, add a settings-panel entry if useful.
 - Themes: `ParseColors()` pre-parses hex → `color.Color`; access via `theme.C()`.

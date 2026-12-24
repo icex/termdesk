@@ -3,6 +3,7 @@ package workspace
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1412,28 +1413,6 @@ func TestSplitPaneRoundTrip(t *testing.T) {
 	}
 }
 
-func TestExtractArrayValue(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{"simple_array", `["a", "b"]`, `["a", "b"]`},
-		{"nested", `[[1, 2], [3]]`, `[[1, 2], [3]]`},
-		{"not_array", `hello`, `hello`},
-		{"empty_array", `[]`, `[]`},
-		{"unclosed", `[a, b`, `[a, b`},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got := extractArrayValue(tc.input)
-			if got != tc.want {
-				t.Errorf("extractArrayValue(%q) = %q, want %q", tc.input, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestResizableDefaultTrue(t *testing.T) {
 	// When parsing a window without an explicit resizable field, it should default to true.
 	content := `version = 1
@@ -1488,5 +1467,18 @@ func TestResizableFalseRoundTrip(t *testing.T) {
 	}
 	if parsed.Windows[0].Resizable {
 		t.Error("parsed window should have Resizable = false")
+	}
+}
+
+func TestListsKeepText(t *testing.T) {
+	want := []string{"two\nlines", "x]", "[", `C:\new "dir", \\n`, "", "caf\xe9"}
+	state := WorkspaceState{Clipboard: want, Windows: []WindowState{{ID: "w", Args: want}}}
+	var got WorkspaceState
+	parseWorkspace(&got, serializeWorkspace(state))
+	if !slices.Equal(got.Clipboard, want) {
+		t.Errorf("clipboard = %q, want %q", got.Clipboard, want)
+	}
+	if len(got.Windows) != 1 || !slices.Equal(got.Windows[0].Args, want) {
+		t.Errorf("windows = %+v", got.Windows)
 	}
 }

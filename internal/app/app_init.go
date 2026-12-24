@@ -64,7 +64,7 @@ func New() Model {
 		}
 	}
 	enabledWidgets := userCfg.EnabledWidgets
-	if len(enabledWidgets) == 0 {
+	if enabledWidgets == nil {
 		enabledWidgets = widget.DefaultEnabledWidgets()
 	}
 	wb := widget.NewBar(widgetReg, enabledWidgets, username, displayName, customWidgets)

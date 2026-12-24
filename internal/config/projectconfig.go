@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/icex/termdesk/internal/fileutil"
+	"github.com/icex/termdesk/internal/tomlval"
 	"github.com/icex/termdesk/internal/trust"
 )
 
@@ -113,6 +114,9 @@ func parseProjectConfig(config *ProjectConfig, content string) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
+		if strings.HasPrefix(line, "[") {
+			line = tomlval.Unquote(line) // drops a comment
+		}
 
 		if line == "[[autostart]]" {
 			flush()
@@ -144,13 +148,13 @@ func parseProjectConfig(config *ProjectConfig, content string) {
 			}
 			switch key {
 			case "command":
-				currentItem.Command = extractQuotedValue(val)
+				currentItem.Command = tomlval.Unquote(val)
 			case "args":
-				currentItem.Args = parseStringArray(extractArrayValue(val))
+				currentItem.Args = tomlval.Strings(val)
 			case "directory":
-				currentItem.Directory = extractQuotedValue(val)
+				currentItem.Directory = tomlval.Unquote(val)
 			case "title":
-				currentItem.Title = extractQuotedValue(val)
+				currentItem.Title = tomlval.Unquote(val)
 			}
 		case "dock":
 			if currentDock == nil {
@@ -158,99 +162,20 @@ func parseProjectConfig(config *ProjectConfig, content string) {
 			}
 			switch key {
 			case "name":
-				currentDock.Name = extractQuotedValue(val)
+				currentDock.Name = tomlval.Unquote(val)
 			case "icon":
-				currentDock.Icon = extractQuotedValue(val)
+				currentDock.Icon = tomlval.Unquote(val)
 			case "icon_color":
-				currentDock.IconColor = extractQuotedValue(val)
+				currentDock.IconColor = tomlval.Unquote(val)
 			case "command":
-				currentDock.Command = extractQuotedValue(val)
+				currentDock.Command = tomlval.Unquote(val)
 			case "args":
-				currentDock.Args = parseStringArray(extractArrayValue(val))
+				currentDock.Args = tomlval.Strings(val)
 			case "position":
-				currentDock.Position = parseIntSafe(extractQuotedValue(val))
+				currentDock.Position = parseIntSafe(tomlval.Unquote(val))
 			}
 		}
 	}
 
 	flush()
-}
-
-// extractQuotedValue extracts the first quoted string from a TOML value.
-// Handles escaped quotes within the string. If the value is not quoted,
-// returns it as-is (for numbers, bools, etc.).
-func extractQuotedValue(s string) string {
-	s = strings.TrimSpace(s)
-	if !strings.HasPrefix(s, "\"") {
-		return s
-	}
-	s = s[1:] // strip leading quote
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' {
-			i++ // skip escaped char
-			continue
-		}
-		if s[i] == '"' {
-			return s[:i]
-		}
-	}
-	return s // no closing quote, return as-is
-}
-
-// extractArrayValue extracts the first bracketed array from a TOML value.
-func extractArrayValue(s string) string {
-	s = strings.TrimSpace(s)
-	if !strings.HasPrefix(s, "[") {
-		return s
-	}
-	depth := 0
-	for i := 0; i < len(s); i++ {
-		if s[i] == '[' {
-			depth++
-		}
-		if s[i] == ']' {
-			depth--
-			if depth == 0 {
-				return s[:i+1]
-			}
-		}
-	}
-	return s
-}
-
-func parseStringArray(s string) []string {
-	s = strings.TrimPrefix(s, "[")
-	s = strings.TrimSuffix(s, "]")
-	if s == "" {
-		return nil
-	}
-	var result []string
-	var current strings.Builder
-	inQuote := false
-	escaped := false
-	for _, ch := range s {
-		if escaped {
-			current.WriteRune(ch)
-			escaped = false
-			continue
-		}
-		if ch == '\\' && inQuote {
-			escaped = true
-			continue
-		}
-		if ch == '"' {
-			inQuote = !inQuote
-			continue
-		}
-		if ch == ',' && !inQuote {
-			result = append(result, strings.TrimSpace(current.String()))
-			current.Reset()
-			continue
-		}
-		current.WriteRune(ch)
-	}
-	if current.Len() > 0 || len(result) > 0 {
-		result = append(result, strings.TrimSpace(current.String()))
-	}
-	return result
 }

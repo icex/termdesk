@@ -141,3 +141,10 @@ func TestThemeNamesIncludesCustom(t *testing.T) {
 		t.Errorf("ThemeNames() missing custom theme: %v", names)
 	}
 }
+
+func TestParseThemeCommentsAndQuotes(t *testing.T) {
+	th := parseThemeToml("close_button = \" # \" # hash\nmin_button = \"\\uf068\"\naccent_color = #282C34 # dark\n")
+	if th.CloseButton != " # " || th.MinButton != "\uf068" || th.AccentColor != "#282C34" {
+		t.Errorf("close %q, min %q, accent %q", th.CloseButton, th.MinButton, th.AccentColor)
+	}
+}

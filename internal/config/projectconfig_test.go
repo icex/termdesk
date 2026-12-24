@@ -233,53 +233,19 @@ func TestFindProjectConfigNotFound(t *testing.T) {
 	}
 }
 
-func TestParseStringArrayQuotedCommas(t *testing.T) {
-	// Values containing commas inside quotes should not be split
-	result := parseStringArray(`["hello, world", "foo", "a,b,c"]`)
-	if len(result) != 3 {
-		t.Fatalf("expected 3 items, got %d: %v", len(result), result)
+func TestParseProjectConfigCommentsAndQuotes(t *testing.T) {
+	config := &ProjectConfig{}
+	parseProjectConfig(config, `
+[[autostart]] # the server
+command = "sh"
+args = ["-c", "test \"$A\" = ']' && printf 'a\nb'"] # quoted
+title = "say \"hi\"" # greeting
+`)
+	if len(config.AutoStart) != 1 {
+		t.Fatalf("autostart = %+v", config.AutoStart)
 	}
-	if result[0] != "hello, world" {
-		t.Errorf("item[0]: got %q, want %q", result[0], "hello, world")
-	}
-	if result[1] != "foo" {
-		t.Errorf("item[1]: got %q, want %q", result[1], "foo")
-	}
-	if result[2] != "a,b,c" {
-		t.Errorf("item[2]: got %q, want %q", result[2], "a,b,c")
-	}
-}
-
-func TestParseStringArrayEscapedQuotes(t *testing.T) {
-	// Escaped quotes inside values should be handled
-	result := parseStringArray(`["say \"hi\"", "normal"]`)
-	if len(result) != 2 {
-		t.Fatalf("expected 2 items, got %d: %v", len(result), result)
-	}
-	if result[0] != `say "hi"` {
-		t.Errorf("item[0]: got %q, want %q", result[0], `say "hi"`)
-	}
-	if result[1] != "normal" {
-		t.Errorf("item[1]: got %q, want %q", result[1], "normal")
-	}
-}
-
-func TestParseStringArraySimple(t *testing.T) {
-	result := parseStringArray(`["run", "dev"]`)
-	if len(result) != 2 {
-		t.Fatalf("expected 2 items, got %d: %v", len(result), result)
-	}
-	if result[0] != "run" {
-		t.Errorf("item[0]: got %q, want %q", result[0], "run")
-	}
-	if result[1] != "dev" {
-		t.Errorf("item[1]: got %q, want %q", result[1], "dev")
-	}
-}
-
-func TestParseStringArrayEmpty(t *testing.T) {
-	result := parseStringArray("[]")
-	if result != nil {
-		t.Errorf("parseStringArray([]) should return nil, got %v", result)
+	got := config.AutoStart[0]
+	if got.Title != `say "hi"` || len(got.Args) != 2 || got.Args[1] != `test "$A" = ']' && printf 'a\nb'` {
+		t.Errorf("got %+q", got)
 	}
 }

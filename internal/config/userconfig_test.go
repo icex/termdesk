@@ -3,8 +3,10 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func setTestConfigPath(t *testing.T) string {
@@ -1261,5 +1263,67 @@ func TestDefaultTerminalModeDefaultsOnAndRoundTripsOff(t *testing.T) {
 	}
 	if LoadUserConfig().DefaultTerminalMode {
 		t.Error("explicitly disabled DefaultTerminalMode should survive save/load")
+	}
+}
+
+// The example must do what its comments say.
+func TestExampleConfig(t *testing.T) {
+	data, err := os.ReadFile("../../examples/config.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultUserConfig()
+	cfg.Keys.Prefix = ""
+	parseConfig(&cfg, string(data))
+	if cfg.AnimationSpeed != "normal" || cfg.AnimationStyle != "smooth" || cfg.Keys.Prefix != "ctrl+a" {
+		t.Errorf("speed %q, style %q, prefix %q", cfg.AnimationSpeed, cfg.AnimationStyle, cfg.Keys.Prefix)
+	}
+	if len(cfg.EnabledWidgets) != 8 {
+		t.Errorf("enabled widgets = %q", cfg.EnabledWidgets)
+	}
+}
+
+func TestConfigCommentsAndQuotes(t *testing.T) {
+	cfg := DefaultUserConfig()
+	parseConfig(&cfg, `
+theme = "nord"            # a "nice" theme
+terminal_theme = 'dracula'
+icons_only = true         # no labels
+quake_height_percent = 60 # percent
+wallpaper_color = #282C34
+wallpaper_program = "echo "a" b"
+[keybindings] # mine
+quit = "ctrl+q" # not q
+`)
+	if cfg.Theme != "nord" || cfg.TerminalTheme != "dracula" || !cfg.IconsOnly || cfg.QuakeHeightPercent != 60 ||
+		cfg.WallpaperColor != "#282C34" || cfg.WallpaperProgram != `echo "a" b` || cfg.Keys.Quit != "ctrl+q" {
+		t.Errorf("got %+v", cfg)
+	}
+}
+
+func TestSavedConfigKeepsText(t *testing.T) {
+	t.Setenv("TERMDESK_CONFIG_PATH", filepath.Join(t.TempDir(), "config.toml"))
+	want := DefaultUserConfig()
+	want.WallpaperProgram = `sh -c "printf '\\n\\\\'"`
+	want.CustomWidgets = []CustomWidgetDef{{
+		Name:    "git",
+		Label:   "\U000F02A2 Git",
+		Icon:    `\"`,
+		Command: `awk '{print "\U000F02A2", $1 "\n"}' # "x"`,
+		OnClick: "sh -c 'a\nb'",
+	}}
+	want.RecentWorkspaces = []WorkspaceHistoryEntry{{Path: "/tmp/\xff\u00a0 dir", LastAccess: time.Unix(0, 0).UTC()}}
+	want.EnabledWidgets = []string{}
+	for range 2 {
+		if err := SaveUserConfig(want); err != nil {
+			t.Fatal(err)
+		}
+		if got := LoadUserConfig(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("got  %+v\nwant %+v", got, want)
+		}
+	}
+	data, _ := os.ReadFile(ConfigPath())
+	if !strings.Contains(string(data), "label = \"\U000F02A2 Git\"") {
+		t.Errorf("icon is not readable in the file:\n%s", data)
 	}
 }

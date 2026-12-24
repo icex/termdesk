@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/icex/termdesk/internal/tomlval"
 )
 
 // customThemesDir returns the path to ~/.config/termdesk/themes (honoring
@@ -92,25 +94,9 @@ func parseThemeToml(data string) Theme {
 			continue
 		}
 		key := strings.TrimSpace(line[:eq])
-		val := strings.TrimSpace(line[eq+1:])
-		if c := strings.Index(val, " #"); c >= 0 {
-			val = strings.TrimSpace(val[:c])
-		}
-		val = unquoteTOML(val)
-		setThemeField(&t, key, val)
+		setThemeField(&t, key, tomlval.Unquote(line[eq+1:]))
 	}
 	return t
-}
-
-// unquoteTOML strips surrounding quotes and decodes the two escape sequences
-// our writer emits (`\"` and `\\`). Matches parseConfig()'s handling.
-func unquoteTOML(v string) string {
-	if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
-		v = v[1 : len(v)-1]
-	}
-	v = strings.ReplaceAll(v, "\\\"", "\"")
-	v = strings.ReplaceAll(v, "\\\\", "\\")
-	return v
 }
 
 // firstRune returns the first rune of s, or 0 if s is empty. Used for the

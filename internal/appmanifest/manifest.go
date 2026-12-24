@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/icex/termdesk/internal/tomlval"
 )
 
 // AppManifest describes an app's metadata and window preferences.
@@ -92,17 +94,19 @@ func parseManifest(m *AppManifest, data string) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
+		if strings.HasPrefix(line, "[") {
+			line = tomlval.Unquote(line) // drops a comment
+		}
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
 			section = strings.TrimSpace(line[1 : len(line)-1])
 			continue
 		}
-		parts := strings.SplitN(line, "=", 2)
-		if len(parts) != 2 {
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
 			continue
 		}
-		key := strings.TrimSpace(parts[0])
-		val := strings.TrimSpace(parts[1])
-		val = strings.Trim(val, "\"")
+		key = strings.TrimSpace(key)
+		val = tomlval.Unquote(val)
 
 		switch section {
 		case "app":
@@ -110,7 +114,7 @@ func parseManifest(m *AppManifest, data string) {
 			case "name":
 				m.App.Name = val
 			case "icon":
-				m.App.Icon = unescapeIcon(val)
+				m.App.Icon = val
 			case "icon_color":
 				m.App.IconColor = val
 			case "category":
@@ -134,24 +138,4 @@ func parseManifest(m *AppManifest, data string) {
 			}
 		}
 	}
-}
-
-// unescapeIcon converts \uXXXX sequences in a TOML string to actual runes.
-func unescapeIcon(s string) string {
-	if !strings.Contains(s, "\\u") {
-		return s
-	}
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if i+5 < len(s) && s[i] == '\\' && s[i+1] == 'u' {
-			hex := s[i+2 : i+6]
-			if v, err := strconv.ParseInt(hex, 16, 32); err == nil {
-				b.WriteRune(rune(v))
-				i += 5
-				continue
-			}
-		}
-		b.WriteByte(s[i])
-	}
-	return b.String()
 }

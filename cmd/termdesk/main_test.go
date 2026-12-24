@@ -40,10 +40,13 @@ func TestPrintUsage(t *testing.T) {
 // testIsApp is set in processes in which the test binary runs the app.
 const testIsApp = "TERMDESK_TEST_IS_APP"
 
+// testRunsMain is set in processes in which the test binary is termdesk.
+const testRunsMain = "TERMDESK_TEST_RUNS_MAIN"
+
 // Widget commands have their own sessions, so nothing but the app can end them.
 func TestWidgetCommandsEndWithTheApp(t *testing.T) {
 	if os.Getenv(testIsApp) != "" {
-		runApp()
+		runApp("")
 		return
 	}
 	appears := func(path string, within time.Duration) bool {

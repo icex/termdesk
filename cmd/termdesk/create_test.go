@@ -14,6 +14,10 @@ import (
 // TestMain lets the test binary stand in for the server that createAndAttach
 // starts. It reports its pid and ends together with the test process.
 func TestMain(m *testing.M) {
+	if os.Getenv(testRunsMain) != "" {
+		main()
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--server" {
 		os.WriteFile(os.Getenv("TEST_SERVER_PID"), []byte(strconv.Itoa(os.Getpid())), 0o600)
 		parent := os.Getppid()

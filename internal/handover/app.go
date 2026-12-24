@@ -29,6 +29,20 @@ type App struct {
 	Clipboard []clipboard.Entry // the newest first
 }
 
+// Fds returns the descriptors of all terminals.
+func (a App) Fds() []int {
+	var fds []int
+	for _, ws := range append([]Workspace{a.Active}, a.Background...) {
+		for _, term := range ws.Terminals {
+			fds = append(fds, term.Fd)
+		}
+	}
+	if a.Quake != nil {
+		fds = append(fds, a.Quake.Fd)
+	}
+	return fds
+}
+
 // Workspace is a set of windows with their programs.
 type Workspace struct {
 	Path        string

@@ -51,7 +51,16 @@ func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "--app":
-			runApp()
+			runApp(resumeFile(os.Args[2:]))
+			return
+		case "--check-handover":
+			if len(os.Args) != 3 {
+				os.Exit(1)
+			}
+			if err := checkHandover(os.Args[2]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
 			return
 		case "--server":
 			name := session.DefaultSession
@@ -155,8 +164,19 @@ func main() {
 }
 
 // runApp runs the Bubble Tea app directly (used by the server on a slave PTY).
-func runApp() {
-	m := app.New()
+// It goes on with the state in the resume file, if there is one.
+func runApp(resume string) {
+	var m app.Model
+	if resume == "" {
+		m = app.New()
+	} else {
+		var err error
+		if m, err = resumedApp(resume); err != nil {
+			logging.Error("cannot go on with %s: %v", resume, err)
+			fmt.Fprintf(os.Stderr, "termdesk: %v\n", err)
+			os.Exit(1)
+		}
+	}
 	// The app runs behind a PTY proxy (session system), so BT v2 features
 	// that require direct terminal communication (Kitty keyboard, mouse
 	// mode queries) don't work reliably. Setting SSH_TTY tells BT we're

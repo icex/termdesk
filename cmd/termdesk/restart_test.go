@@ -1,0 +1,173 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"charm.land/cvt"
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/creack/pty"
+
+	"github.com/icex/termdesk/internal/handover"
+	"github.com/icex/termdesk/internal/session"
+	"github.com/icex/termdesk/internal/terminal"
+	"github.com/icex/termdesk/internal/widget"
+	"github.com/icex/termdesk/internal/window"
+	"github.com/icex/termdesk/pkg/geometry"
+)
+
+func TestCheckRefuses(t *testing.T) {
+	if err := session.EnsureSocketDir(); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	script := func(name, commands string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+commands+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	other, err := exec.LookPath("true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// If the check accepts one of them, the descriptor still prevents the exec.
+	state := handover.App{Width: 80, Height: 24, Quake: &handover.Terminal{Fd: -1}}
+	for name, build := range map[string]struct{ binary, reason string }{
+		"missing":       {filepath.Join(dir, "missing"), "no such file"},
+		"directory":     {dir, "permission denied"},
+		"other program": {other, "cannot take over"},
+		"hangs":         {script("hangs", "sleep 30"), "does not answer"},
+		"other version": {script("version", "echo termdesk-handover 2"), "cannot take over"},
+		"refuses":       {script("refuses", "echo termdesk-handover 1; echo the reason >&2; echo more >&2; exit 1"), "the reason"},
+		"chatty":        {script("chatty", "echo termdesk-handover 1; echo more"), "cannot take over"},
+		"damaged state": {script("this", testRunsMain+"=1 exec '"+os.Args[0]+"' \"$@\""), "cannot take over: invalid terminal"},
+	} {
+		start := time.Now()
+		err := execApp(build.binary, state)
+		if err == nil || !strings.Contains(err.Error(), build.reason) || strings.Contains(err.Error(), "\n") {
+			t.Errorf("%s: got %q, want a line with %q", name, err, build.reason)
+		}
+		if took := time.Since(start); took > 6*time.Second {
+			t.Errorf("%s: took %v", name, took)
+		}
+	}
+	if left, err := os.ReadDir(session.SocketDir()); err != nil || len(left) != 0 {
+		t.Errorf("left behind: %v, %v", left, err)
+	}
+}
+
+// goOnAsAnotherBuild is what the app does in a restart, in a process of its own.
+func goOnAsAnotherBuild() error {
+	if err := session.EnsureSocketDir(); err != nil {
+		return err
+	}
+	go widget.RunCommand("echo $$ > widget; exec sleep 100")
+	term, err := terminal.New("/bin/sh", nil, 78, 20, 8, 16, "")
+	if err != nil {
+		return err
+	}
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			if _, err := term.ReadOnce(buf); err != nil {
+				return
+			}
+		}
+	}()
+	term.SendText("until [ -s widget ]; do sleep 0.1; done; x=kept; echo pid $$\r")
+	for !regexp.MustCompile(`pid \d+`).MatchString(term.CaptureFullBuffer(100)) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := term.Pause(5 * time.Second); err != nil {
+		return err
+	}
+	state, err := term.CaptureState()
+	if err != nil {
+		return err
+	}
+	w := window.NewWindow("w", "shell", geometry.Rect{X: 5, Y: 2, Width: 80, Height: 22}, nil)
+	w.Focused = true
+	os.Setenv(testRunsMain, "1")
+	return execApp(os.Args[0], handover.App{Width: 100, Height: 30, TerminalMode: true, Active: handover.Workspace{
+		Windows:   []handover.Window{{Window: *w}},
+		Terminals: map[string]handover.Terminal{"w": state},
+	}})
+}
+
+func TestAppGoesOnAsAnotherBuild(t *testing.T) {
+	if os.Getenv(testIsApp) != "" {
+		t.Fatal(goOnAsAnotherBuild())
+	}
+	dir := t.TempDir()
+	config := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(config, []byte("tour_completed = true\nanimations = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app := exec.Command(os.Args[0], "-test.run=^TestAppGoesOnAsAnotherBuild$")
+	app.Dir = dir
+	app.Env = []string{testIsApp + "=1", "PATH=" + os.Getenv("PATH"), "TERM=xterm-256color", "XDG_RUNTIME_DIR=" + dir,
+		"HOME=" + dir, "TERMDESK_HOME=" + dir, "TERMDESK_CONFIG_PATH=" + config}
+	host, err := pty.StartWithSize(app, &pty.Winsize{Rows: 30, Cols: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+	ended := make(chan error, 1)
+	go func() { ended <- app.Wait() }()
+	defer app.Process.Kill()
+
+	screen := cvt.NewSafeEmulator(100, 30)
+	defer screen.Close()
+	go io.Copy(host, screen)
+	start := make([]byte, 15)
+	if _, err := io.ReadFull(host, start); err != nil {
+		t.Fatal(err)
+	}
+	if want := "\x1b\\\x1b]8;;\x1b\\\x1b[m"; !strings.HasPrefix(string(start), want) {
+		t.Errorf("starts with %q, an unfinished image or link would swallow the first frame", start)
+	}
+	screen.Write(start)
+	go io.Copy(screen, host)
+	waitFor := func(pattern string) []string {
+		t.Helper()
+		for end := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			text := screen.Text(uv.Pos(0, 0), uv.Pos(99, 29))
+			if match := regexp.MustCompile(pattern).FindStringSubmatch(text); match != nil {
+				return match
+			}
+			if time.Now().After(end) {
+				t.Fatalf("waited in vain for %q, the screen shows:\n%s", pattern, text)
+			}
+		}
+	}
+
+	pid := waitFor(`pid (\d+)`)[1]
+	fmt.Fprintf(host, "echo $x $$ $((6*7))\r")
+	waitFor("kept " + pid + " 42")
+	select {
+	case err := <-ended:
+		t.Errorf("the app has ended: %v", err)
+	default:
+	}
+	var command int
+	if data, err := os.ReadFile(filepath.Join(dir, "widget")); err != nil {
+		t.Error(err)
+	} else if _, err := fmt.Sscan(string(data), &command); err != nil {
+		t.Error(err)
+	} else if err := syscall.Kill(command, 0); err != syscall.ESRCH {
+		t.Errorf("the command of a widget is still there: %v", err)
+	}
+	if left, err := filepath.Glob(filepath.Join(dir, "termdesk", "*")); err != nil || len(left) != 0 {
+		t.Errorf("left behind: %v, %v", left, err)
+	}
+}

@@ -18,6 +18,13 @@ import (
 
 const workspaceRestoreSizeSettle = 150 * time.Millisecond
 
+// The smallest screen that menus, dialogs and windows are laid out for. A
+// smaller terminal shows the top left part of it.
+const (
+	minScreenWidth  = 20
+	minScreenHeight = 5
+)
+
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var updateStart time.Time
 	if m.perf != nil && m.perf.enabled {
@@ -200,6 +207,8 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.WindowSizeMsg:
 		dbg("WindowSizeMsg: %dx%d", msg.Width, msg.Height)
+		msg.Width = max(msg.Width, minScreenWidth)
+		msg.Height = max(msg.Height, minScreenHeight)
 		m.width = msg.Width
 		m.height = msg.Height
 		m.lastWindowSizeAt = time.Now()

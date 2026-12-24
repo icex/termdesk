@@ -169,6 +169,8 @@ Everything that `View()` calls must cope with a screen of one cell
   promotes it to a real maximize so it stays full-size on the bigger screen.
 - Drag motion at the click position is ignored — touch taps send it, and it used to
   un-maximize the window.
+- `WindowSizeMsg` never lays out for less than 20×5; a smaller terminal shows the top
+  left part. Rendering code can rely on that instead of guarding against tiny sizes.
 
 ## Split panes
 

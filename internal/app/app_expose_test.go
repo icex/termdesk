@@ -150,6 +150,20 @@ func TestExposeTargetRectClampsToWorkArea(t *testing.T) {
 	}
 }
 
+func TestExposeTargetRectOnSmallScreens(t *testing.T) {
+	for _, size := range [][2]int{{300, 10}, {40, 60}, {3, 3}} {
+		w := window.NewWindow("w1", "Win", geometry.Rect{Width: size[0], Height: size[1]}, nil)
+		for width := 0; width <= 40; width++ {
+			for height := 0; height <= 12; height++ {
+				target := exposeTargetRect(w, geometry.Rect{Y: 1, Width: width, Height: height}, true)
+				if target.Width < 16 || target.Height < 8 {
+					t.Fatalf("window %v on %dx%d: preview %v too small", size, width, height, target)
+				}
+			}
+		}
+	}
+}
+
 func TestExposeBgTargetsLayout(t *testing.T) {
 	wa := geometry.Rect{X: 0, Y: 1, Width: 120, Height: 38}
 	w1 := window.NewWindow("w1", "A", geometry.Rect{}, nil)

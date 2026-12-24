@@ -189,7 +189,7 @@ func TestToastWithOneLongWord(t *testing.T) {
 }
 
 // A panic while drawing ends the session with everything that runs in it.
-func TestTinyScreens(t *testing.T) {
+func TestViewSizeOnTinyScreens(t *testing.T) {
 	views := map[string]func(m *Model){
 		"none":  func(m *Model) {},
 		"toast": func(m *Model) { m.notifications.Push("Title", "some text", notification.Info) },
@@ -223,7 +223,8 @@ func TestTinyScreens(t *testing.T) {
 							}
 						}()
 						rows := strings.Split(ansi.Strip(m.View().Content), "\n")
-						if len(rows) != height || ansi.StringWidth(rows[0]) != width {
+						wantW, wantH := max(width, minScreenWidth), max(height, minScreenHeight)
+						if len(rows) != wantH || ansi.StringWidth(rows[0]) != wantW {
 							t.Errorf("%dx%d: drew %dx%d", width, height, ansi.StringWidth(rows[0]), len(rows))
 						}
 					}()

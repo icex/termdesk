@@ -880,6 +880,15 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.launchWallpaperTerminal()
 		}
 		return m, nil
+	case RestartMsg:
+		cmd, err := m.restart(msg.Start)
+		msg.Failed <- err
+		return m, cmd
+	case restartFailedMsg:
+		if msg.err != nil {
+			m.notifications.Push("Restart Failed", msg.err.Error(), notification.Error)
+		}
+		return m, nil
 	case PtyClosedMsg:
 		// Wallpaper terminal — auto-restart if still in program mode.
 		if msg.WindowID == wallpaperTermID {

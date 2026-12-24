@@ -15,8 +15,8 @@ const (
 	MsgRedraw byte = 'S' // server → client: full screen state on connect
 
 	MsgRestart byte = 'U' // to server, app and client: go on as another build (path)
-	MsgHello   byte = 'H' // app → server: ready for MsgRestart
-	MsgResult  byte = 'E' // answer to MsgRestart: why it failed, empty if it did not
+	MsgHello   byte = 'H' // app → server: ready for MsgRestart (process ID)
+	MsgResult  byte = 'E' // answer to these two: why it failed, empty if it did not
 )
 
 // MaxPayload limits message size to 1MB.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -8,14 +9,17 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"charm.land/cvt"
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/creack/pty"
 
+	"github.com/icex/termdesk/internal/clientenv"
 	"github.com/icex/termdesk/internal/handover"
 	"github.com/icex/termdesk/internal/session"
 	"github.com/icex/termdesk/internal/terminal"
@@ -137,7 +141,8 @@ func TestAppGoesOnAsAnotherBuild(t *testing.T) {
 		t.Errorf("starts with %q, an unfinished image or link would swallow the first frame", start)
 	}
 	screen.Write(start)
-	go io.Copy(screen, host)
+	var output lockedBuffer
+	go io.Copy(io.MultiWriter(screen, &output), host)
 	waitFor := func(pattern string) []string {
 		t.Helper()
 		for end := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
@@ -159,6 +164,15 @@ func TestAppGoesOnAsAnotherBuild(t *testing.T) {
 		t.Errorf("the app has ended: %v", err)
 	default:
 	}
+	// The server tells only an app that it has started itself that it can do that.
+	for _, sequence := range []string{ansi.SetModeSynchronizedOutput, ansi.SetModeUnicodeCore} {
+		for end := time.Now().Add(20 * time.Second); !strings.Contains(output.String(), sequence); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Errorf("%q is not used after a restart", sequence)
+				break
+			}
+		}
+	}
 	var command int
 	if data, err := os.ReadFile(filepath.Join(dir, "widget")); err != nil {
 		t.Error(err)
@@ -169,5 +183,60 @@ func TestAppGoesOnAsAnotherBuild(t *testing.T) {
 	}
 	if left, err := filepath.Glob(filepath.Join(dir, "termdesk", "*")); err != nil || len(left) != 0 {
 		t.Errorf("left behind: %v, %v", left, err)
+	}
+}
+
+// lockedBuffer can be read while something is written to it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(data []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(data)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// The session is the one that the command is typed in, unless it is named.
+func TestRestartCommandFindsSession(t *testing.T) {
+	for _, tt := range []struct {
+		env, want string
+		args      []string
+	}{
+		{"", `"default"`, nil},
+		{"/run/user/1/termdesk/work.env", `"work"`, nil},
+		{"/run/user/1/termdesk/work.env", `"other"`, []string{"other"}},
+	} {
+		cmd := exec.Command(os.Args[0], append([]string{"restart"}, tt.args...)...)
+		cmd.Env = append(os.Environ(), testRunsMain+"=1", "TERMDESK=1", clientenv.PathVar+"="+tt.env)
+		out, err := cmd.CombinedOutput()
+		if want := "termdesk: session " + tt.want + " not found\n"; err == nil || string(out) != want {
+			t.Errorf("in %q with %q: got %q, %v, want %q", tt.env, tt.args, out, err, want)
+		}
+	}
+}
+
+func TestCheckOfServerState(t *testing.T) {
+	for name, state := range map[string]handover.State{
+		"server": {Server: &handover.Server{Pty: 5}},
+		"empty":  {},
+	} {
+		path, err := handover.Save(t.TempDir(), state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(os.Args[0], "--check-handover", path)
+		cmd.Env = append(os.Environ(), testRunsMain+"=1")
+		out, err := cmd.Output()
+		if accepted := err == nil && string(out) == handover.Accepted; accepted != (name == "server") {
+			t.Errorf("%s: got %q, %v", name, out, err)
+		}
 	}
 }

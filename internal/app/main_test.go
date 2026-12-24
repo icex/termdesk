@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/icex/termdesk/internal/clientenv"
 )
 
 // TestMain keeps the tests away from the user's files, programs and shell,
@@ -32,6 +34,8 @@ func runTests(m *testing.M) int {
 		"SHELL":                "/bin/sh",
 		"TERMDESK_HOME":        dir,
 		"TERMDESK_CONFIG_PATH": filepath.Join(dir, "config.toml"),
+		"XDG_RUNTIME_DIR":      dir,
+		clientenv.PathVar:      "", // the tests may run inside a termdesk session
 	} {
 		os.Setenv(name, value)
 	}

@@ -76,6 +76,7 @@ go build -o bin/termdesk ./cmd/termdesk
 **Sessions**
 
 - tmux-like detach / reattach over a Unix socket
+- Updates in place: `termdesk restart` runs the new build and keeps all programs
 - Per-project named sessions (`termdesk ~/project`)
 - Workspace auto-save every 60 seconds; layout and terminal buffers restored on attach
 
@@ -223,10 +224,22 @@ termdesk new work         # create a named session
 termdesk ls               # list sessions
 termdesk attach work      # reattach
 termdesk kill work        # kill
+termdesk restart work     # switch to this build, programs keep running
 termdesk trust ~/project  # approve inspected project/workspace commands
 ```
 
 Press `Ctrl+A` `d` (or **File → Detach**) to detach. The session keeps running.
+
+### Updating without closing anything
+
+Install the new build, then type `termdesk restart` in any window of the session, or
+use **File → Restart (keeps programs)**. Shells, editors and everything else keep
+running in their windows, with their screens and scrollback. Only a wallpaper program
+starts again, and images that were already drawn are gone. If the new build cannot take
+over, nothing changes and termdesk says why.
+
+A session that was started by a version without this command has to be quit and
+started again once.
 
 ## Keybindings
 

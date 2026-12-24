@@ -141,10 +141,16 @@ func TestMoveHover(t *testing.T) {
 		t.Errorf("hover = %d, want 6 (Detach)", mb.HoverIndex)
 	}
 
-	// Move down → go to 7 (Quit)
+	// Move down → go to 7 (Restart)
 	mb.MoveHover(1)
 	if mb.HoverIndex != 7 {
-		t.Errorf("hover = %d, want 7 (Quit)", mb.HoverIndex)
+		t.Errorf("hover = %d, want 7 (Restart)", mb.HoverIndex)
+	}
+
+	// Move down → go to 8 (Quit)
+	mb.MoveHover(1)
+	if mb.HoverIndex != 8 {
+		t.Errorf("hover = %d, want 8 (Quit)", mb.HoverIndex)
 	}
 
 	// Move down → wrap to 0 (New Terminal)
@@ -153,10 +159,16 @@ func TestMoveHover(t *testing.T) {
 		t.Errorf("hover = %d, want 0 (wrap)", mb.HoverIndex)
 	}
 
-	// Move up from 0 → wrap to last selectable (7, Quit)
+	// Move up from 0 → wrap to last selectable (8, Quit)
+	mb.MoveHover(-1)
+	if mb.HoverIndex != 8 {
+		t.Errorf("hover = %d, want 8 (wrap up)", mb.HoverIndex)
+	}
+
+	// Move up from 8 → go to 7 (Restart)
 	mb.MoveHover(-1)
 	if mb.HoverIndex != 7 {
-		t.Errorf("hover = %d, want 7 (wrap up)", mb.HoverIndex)
+		t.Errorf("hover = %d, want 7 (Restart)", mb.HoverIndex)
 	}
 
 	// Move up from 7 → go to 6 (Detach)

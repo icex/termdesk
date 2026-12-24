@@ -68,6 +68,7 @@ func New(width int, kb config.KeyBindings, registry []registry.RegistryEntry, wb
 				{Label: "\uf115  Load Workspace...", Shortcut: kb.LoadWorkspace, Action: "load_workspace"},
 				{Label: "─", Disabled: true},
 				{Label: "\uf127  Detach", Shortcut: "Pfx+d", Action: "detach"},
+				{Label: "\uf021  Restart (keeps programs)", Action: "restart"},
 				{Label: "\uf011  Quit", Shortcut: "Ctrl+Q", Action: "quit"},
 			}},
 			{Label: "Edit", Items: []MenuItem{

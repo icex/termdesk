@@ -22,6 +22,7 @@ import (
 	"github.com/charmbracelet/x/term"
 	"golang.org/x/sys/unix"
 
+	"github.com/icex/termdesk/internal/clientenv"
 	"github.com/icex/termdesk/internal/handover"
 )
 
@@ -323,6 +324,24 @@ func TestRestartKeepsAppAndSocket(t *testing.T) {
 		readUntil(t, conn, "["+build+" got k]")
 		conn.Close()
 	}
+	s.quit()
+}
+
+// An app that is started in a pane of a session must not pass for the app of it.
+func TestOnlyTheAppIsAsked(t *testing.T) {
+	s := startSession(t)
+	t.Setenv(clientenv.PathVar, ClientEnvPath("work"))
+	refused := make(chan struct{})
+	go func() {
+		defer close(refused)
+		AwaitRestart(func(string) error { return errors.New("this is another process") })
+	}()
+	select {
+	case <-refused:
+	case <-time.After(5 * time.Second):
+		t.Error("another process waits for a restart")
+	}
+	s.restart("second")
 	s.quit()
 }
 

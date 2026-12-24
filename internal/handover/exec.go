@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -101,10 +102,19 @@ func Exec(binary string, args []string, fds []int) error {
 	return fmt.Errorf("%s: %w", binary, syscall.Exec(binary, append([]string{binary}, args...), os.Environ()))
 }
 
-// Inherit makes the program that replaces this process inherit descriptors.
-// Until undo is called no other program is started, it would get them as well.
+// Inherit makes the program that replaces this process inherit these descriptors
+// and the standard ones, but no others: libraries open some without the flag for
+// that. Until undo is called no other program is started, it would get them as well.
 func Inherit(fds []int) (undo func(), err error) {
 	syscall.ForkLock.Lock()
+	for _, dir := range []string{"/proc/self/fd", "/dev/fd"} { // Linux, macOS
+		files, _ := os.ReadDir(dir)
+		for _, file := range files {
+			if fd, err := strconv.Atoi(file.Name()); err == nil && fd > 2 {
+				syscall.CloseOnExec(fd)
+			}
+		}
+	}
 	undo = func() {
 		for _, fd := range fds {
 			syscall.CloseOnExec(fd)

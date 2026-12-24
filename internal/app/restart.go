@@ -10,7 +10,7 @@ import (
 	"github.com/icex/termdesk/internal/dock"
 	"github.com/icex/termdesk/internal/handover"
 	"github.com/icex/termdesk/internal/logging"
-	"github.com/icex/termdesk/internal/notification"
+	"github.com/icex/termdesk/internal/session"
 	"github.com/icex/termdesk/internal/terminal"
 	"github.com/icex/termdesk/internal/window"
 )
@@ -19,10 +19,22 @@ import (
 // before a restart.
 var restartPause = 5 * time.Second
 
+// requestRestart asks for the termdesk that is installed now to go on with this
+// session.
+func (m *Model) requestRestart() tea.Cmd {
+	binary := m.exePath
+	return func() tea.Msg {
+		name := session.Current()
+		if name == "" {
+			return restartFailedMsg{errors.New("termdesk does not run in a session")}
+		}
+		return restartFailedMsg{session.Restart(name, binary)}
+	}
+}
+
 // restart gives the desktop to start, which replaces this process by another
 // build of termdesk. That returns only if it fails, and everything goes on here.
-func (m *Model) restart(start func(handover.App) error) tea.Cmd {
-	var cmd tea.Cmd
+func (m *Model) restart(start func(handover.App) error) (cmd tea.Cmd, err error) {
 	state, resume, err := m.pauseForRestart()
 	if err == nil {
 		if m.wallpaperTerminal != nil {
@@ -33,8 +45,7 @@ func (m *Model) restart(start func(handover.App) error) tea.Cmd {
 		resume()
 	}
 	logging.Error("restart failed: %v", err)
-	m.notifications.Push("Restart Failed", err.Error(), notification.Error)
-	return cmd
+	return cmd, err
 }
 
 // pauseForRestart stops all terminals and returns what another build needs to go

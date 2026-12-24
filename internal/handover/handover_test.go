@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -110,5 +111,31 @@ func TestInheritUndo(t *testing.T) {
 	}
 	if err := exec.Command("true").Run(); err != nil {
 		t.Error(err) // hangs if the lock is still held
+	}
+}
+
+// Bubble Tea opens an epoll descriptor like this one. Each restart left another.
+func TestNothingElseIsInherited(t *testing.T) {
+	fd, err := syscall.Open(os.DevNull, syscall.O_RDONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := os.NewFile(uintptr(fd), "careless")
+	defer f.Close()
+	if !inherited(t, f) {
+		t.Fatal("the test needs a descriptor that is inherited")
+	}
+	undo, err := Inherit(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer undo()
+	if inherited(t, f) {
+		t.Error("another build gets a descriptor that it does not know")
+	}
+	for _, f := range []*os.File{os.Stdin, os.Stdout, os.Stderr} {
+		if !inherited(t, f) {
+			t.Errorf("another build does not get %s", f.Name())
+		}
 	}
 }

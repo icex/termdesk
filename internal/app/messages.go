@@ -4,6 +4,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/icex/termdesk/internal/handover"
 	"github.com/icex/termdesk/internal/terminal"
 )
 
@@ -155,3 +156,12 @@ func tickCleanup() tea.Cmd {
 }
 
 type WallpaperRestartMsg struct{}
+
+// RestartMsg makes another build of termdesk go on in place of this one.
+type RestartMsg struct {
+	Start  func(handover.App) error // replaces this process, returns only if that fails
+	Failed chan<- error             // is told why
+}
+
+// restartFailedMsg is the answer to a restart that was asked for in the menu.
+type restartFailedMsg struct{ err error }

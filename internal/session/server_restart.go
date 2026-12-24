@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -31,8 +32,11 @@ func (s *Server) handleRequest(conn *net.UnixConn) {
 	typ, payload, _ := ReadMsg(conn)
 	switch typ {
 	case MsgHello:
-		s.keepApp(conn)
-		return
+		if string(payload) == strconv.Itoa(s.proc.Pid) {
+			s.keepApp(conn)
+			return
+		}
+		WriteMsg(conn, MsgResult, []byte("this is not the app of the session"))
 	case MsgRestart:
 		err := s.restart(string(payload), conn)
 		WriteMsg(conn, MsgResult, []byte(err.Error()))

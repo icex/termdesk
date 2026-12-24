@@ -6,6 +6,8 @@ import (
 	"os"
 	"slices"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/icex/termdesk/internal/app"
 	"github.com/icex/termdesk/internal/handover"
 	"github.com/icex/termdesk/internal/session"
@@ -28,14 +30,41 @@ func checkHandover(path string) error {
 	if err != nil {
 		return err
 	}
-	if s.App == nil {
+	if s.App == nil && s.Server == nil {
 		return errors.New("the state is empty")
 	}
-	if err := app.CheckHandover(*s.App); err != nil {
-		return err
+	if s.App != nil {
+		if err := app.CheckHandover(*s.App); err != nil {
+			return err
+		}
 	}
 	_, err = fmt.Print(handover.Accepted)
 	return err
+}
+
+// restartSession makes this build go on with a session.
+func restartSession(name string) {
+	binary, err := os.Executable()
+	if err == nil {
+		err = session.Restart(name, binary)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "termdesk: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Restarted session %q\n", name)
+}
+
+// awaitRestart makes another build go on as the app when the session is restarted.
+func awaitRestart(p *tea.Program) {
+	session.AwaitRestart(func(binary string) error {
+		failed := make(chan error, 1)
+		p.Send(app.RestartMsg{
+			Start:  func(s handover.App) error { return execApp(binary, s) },
+			Failed: failed,
+		})
+		return <-failed
+	})
 }
 
 // execApp makes another build go on as the app, in this process. It returns only

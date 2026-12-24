@@ -795,6 +795,8 @@ func (m Model) executeMenuAction(action string) (tea.Model, tea.Cmd) {
 		// Send OSC detach sequence — server detects this and disconnects client
 		os.Stdout.Write([]byte("\x1b]666;detach\x07"))
 		return m, nil
+	case "restart":
+		return m, m.requestRestart()
 	default:
 		// Handle dynamic app launch actions from the Apps menu (e.g. "launch:nvim")
 		if strings.HasPrefix(action, "launch:") {

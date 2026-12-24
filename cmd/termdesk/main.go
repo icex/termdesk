@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 	goterm "github.com/charmbracelet/x/term"
 	"github.com/creack/pty"
 	"github.com/icex/termdesk/internal/app"
@@ -67,7 +69,7 @@ func main() {
 			if len(os.Args) > 2 {
 				name = os.Args[2]
 			}
-			runServer(sess, name)
+			runServer(sess, name, resumeFile(os.Args[2:]))
 			return
 		case "trust":
 			if len(os.Args) != 3 {
@@ -127,6 +129,13 @@ func main() {
 				os.Exit(1)
 			}
 			killSession(sess, os.Args[2])
+			return
+		case "restart":
+			name := cmp.Or(session.Current(), session.DefaultSession)
+			if len(os.Args) > 2 {
+				name = os.Args[2]
+			}
+			restartSession(name)
 			return
 		case "--help", "-h", "help":
 			printUsage()
@@ -206,6 +215,14 @@ func runApp(resume string) {
 		widget.StopCommands()
 		os.Exit(1)
 	}()
+	if resume != "" {
+		// The replies that the server gives to an app when it starts it.
+		go func() {
+			p.Send(tea.ModeReportMsg{Mode: ansi.ModeSynchronizedOutput, Value: ansi.ModeReset})
+			p.Send(tea.ModeReportMsg{Mode: ansi.ModeUnicodeCore, Value: ansi.ModeReset})
+		}()
+	}
+	go awaitRestart(p)
 	_, err := p.Run()
 	widget.StopCommands()
 	if err != nil {
@@ -214,20 +231,23 @@ func runApp(resume string) {
 	}
 }
 
-// runServer starts the server process for a named session.
-func runServer(sess session.Adapter, name string) {
-	cols, rows := 80, 24
-	selfExe, err := os.Executable()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "termdesk server: %v\n", err)
-		os.Exit(1)
-	}
-	opts := session.ServerOptions{
-		AppCommand: selfExe,
-		AppArgs:    []string{"--app"},
-		AppEnv:     session.BuildAppEnv(),
-	}
-	srv, err := sess.NewServer(name, cols, rows, opts)
+// runServer runs the server process for a named session. It goes on with the state
+// in the resume file, if there is one.
+func runServer(sess session.Adapter, name, resume string) {
+	srv, err := func() (*session.Server, error) {
+		if resume != "" {
+			return session.ResumeServer(name, resume)
+		}
+		selfExe, err := os.Executable()
+		if err != nil {
+			return nil, err
+		}
+		return sess.NewServer(name, 80, 24, session.ServerOptions{
+			AppCommand: selfExe,
+			AppArgs:    []string{"--app"},
+			AppEnv:     session.BuildAppEnv(),
+		})
+	}()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "termdesk server: %v\n", err)
 		os.Exit(1)
@@ -459,6 +479,8 @@ Usage:
   termdesk keys         List keybindings
   termdesk keys --edit  Open keybindings config in $EDITOR
   termdesk kill NAME    Kill a session
+  termdesk restart [NAME]
+                        Run a session with this build, its programs go on
   termdesk trust PATH   Trust commands in inspected project/workspace files
   termdesk help         Show this help
 

@@ -16,6 +16,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"golang.org/x/sys/unix"
 
+	"github.com/icex/termdesk/internal/clientenv"
 	"github.com/icex/termdesk/internal/clipboard"
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/internal/handover"
@@ -276,10 +277,14 @@ func TestFailedRestartContinues(t *testing.T) {
 	m.toggleQuakeTerminal()
 	run(t, m.quakeTerminal)
 	var state handover.App
-	m.restart(func(s handover.App) error {
+	failed := make(chan error, 1)
+	m = update(m, RestartMsg{Failed: failed, Start: func(s handover.App) error {
 		state = s
 		return errors.New("no such build")
-	})
+	}})
+	if err := <-failed; err == nil || err.Error() != "no such build" {
+		t.Errorf("reported is %v", err)
+	}
 	if len(state.Active.Terminals) != 1 || state.Quake == nil {
 		t.Errorf("the other build gets %d terminals", len(state.Active.Terminals))
 	}
@@ -287,8 +292,23 @@ func TestFailedRestartContinues(t *testing.T) {
 		term.SendText("echo 'this'\r")
 		waitForText(t, term, want)
 	}
-	if text := normalizeViewText(screen(m)); !strings.Contains(text, "no such build") {
-		t.Errorf("nobody tells why:\n%s", text)
+}
+
+func TestRestartFromMenu(t *testing.T) {
+	for env, want := range map[string]string{
+		"":                    "termdesk does not run in a session",
+		"/somewhere/work.env": `session "work" not found`,
+	} {
+		t.Setenv(clientenv.PathVar, env)
+		m := setupDesktop(t)
+		next, cmd := m.executeMenuAction("restart")
+		if cmd == nil {
+			t.Fatal("nothing happens")
+		}
+		m = update(next.(Model), cmd())
+		if text := normalizeViewText(screen(m)); !strings.Contains(text, "Restart Failed") || !strings.Contains(text, want) {
+			t.Errorf("the screen does not say %q:\n%s", want, text)
+		}
 	}
 }
 
@@ -396,7 +416,7 @@ func TestRestartOfWallpaper(t *testing.T) {
 	m.launchWallpaperTerminal()
 	first := m.wallpaperTerminal
 	run(t, first)
-	cmd := m.restart(func(s handover.App) error {
+	cmd, _ := m.restart(func(s handover.App) error {
 		if len(s.Active.Terminals) != 0 || !first.IsClosed() {
 			t.Error("the wallpaper is still there")
 		}

@@ -55,6 +55,8 @@ internal/
   textwidth/        splits, measures and cuts text in screen columns
   tomlval/          reads and writes values of hand-written TOML files
   vtfix/            corrections to the VT emulator
+  vtstate/          reads the state of the VT emulator and rebuilds it
+  handover/         what a restart in place passes to the next build, and the exec
   apps/registry/    app registry used by dock/launcher/menubar
 pkg/
   geometry/         Rect / Point
@@ -122,7 +124,10 @@ Everything that `View()` calls must cope with a screen of one cell
 ## Sessions
 
 - dtach-style client/server over Unix sockets.
-- TLV framing: `I` input, `O` output, `R` resize, `D` detach, `S` redraw.
+- TLV framing: `I` input, `O` output, `R` resize, `D` detach, `S` redraw. Restarts:
+  `U` go on as another build, `H` hello of the app, `E` result.
+- Requests to a running session go to its control socket `<session>.ctl`. A connection
+  to the main socket takes the place of the attached client.
 - Detach via prefix+d → server writes OSC `\x1b]666;detach\x07`.
 - Don't strip `SSH_TTY` — BT v2 sync output (mode 2026) needs it to wrap through the PTY proxy.
 - Liveness checks inspect PID/socket metadata and never attach. PIDs get reused,
@@ -145,6 +150,38 @@ Everything that `View()` calls must cope with a screen of one cell
 - Reattach repaints via SIGWINCH → `WindowSizeMsg` → renderer erase. Needs
   bubbletea ≥ v2.0.9: older renderers skipped the flush when the view and size
   were unchanged, leaving a blank screen until the next keypress.
+
+## Restart in place
+
+`termdesk restart [NAME]` and the File menu make another build go on with a session.
+The app, the client and the server each `exec` it in their own process, so programs
+keep their PID, parent and PTY. State goes through a private file, descriptors are
+inherited.
+
+- Order: the server lets the new build check its own state (`--check-handover`), then
+  asks the app, which pauses all terminals, saves its state, has it checked and execs
+  (`Model.restart`, `execApp`). Then the client, then the server
+  (`session/server_restart.go`). Until its exec each process goes on if something fails.
+  After the exec nothing can bring programs back, so whatever can fail belongs into the
+  check.
+- What is not in `handover.App` or `handover.Terminal` is lost in a restart. New state of
+  a model or a terminal that must survive needs a field there, in the capture and in the
+  restore. Fields of `window.Window` come along by themselves.
+- Bump `handover.Version` when the format changes: a field gets another name or meaning,
+  or its zero value would be misread. gob skips fields that one side does not know, so a
+  plain new field needs no bump. Builds with different versions refuse each other, and
+  the session needs one normal restart.
+- `vtstate` reads private fields of `cvt` with reflection. After an update of `cvt` run
+  its tests: with other fields every restart is refused.
+- Output that arrives meanwhile waits in the PTY. Pausing interrupts reads with a
+  deadline, so PTYs must stay non-blocking (`fileutil.Pollable`): never call `Fd()` on
+  them, use `SyscallConn()`.
+- `handover.Inherit` closes everything that is not listed on exec. Bubble Tea leaves an
+  epoll descriptor open otherwise, one more with each restart.
+- Children survive the exec, too. End and reap those that the state does not mention,
+  as `widget.StopCommands` does, or they stay as zombies.
+- The server starts an app with injected DECRQM replies; a resumed app sends them to
+  Bubble Tea itself (`runApp`).
 
 ## Quake terminal
 

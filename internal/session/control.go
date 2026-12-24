@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -18,6 +19,15 @@ import (
 // that is attached stays when something else connects to it.
 func ControlPath(name string) string {
 	return filepath.Join(SocketDir(), sanitizeSessionName(name)+".ctl")
+}
+
+// Current returns the name of the session in which this process runs, or "".
+func Current() string {
+	path, inSession := strings.CutSuffix(os.Getenv(clientenv.PathVar), ".env")
+	if !inSession {
+		return ""
+	}
+	return filepath.Base(path)
 }
 
 // Restart makes another build of termdesk go on with a session. It returns when
@@ -48,7 +58,8 @@ func Restart(name, binary string) error {
 }
 
 // AwaitRestart runs in the app. It calls restart when the server wants another
-// build to go on as the app; that returns only if it fails.
+// build to go on as the app; that returns only if it fails. In a process that is
+// not the app of the session it returns.
 func AwaitRestart(restart func(binary string) error) {
 	path, inSession := strings.CutSuffix(os.Getenv(clientenv.PathVar), ".env")
 	for inSession {
@@ -56,12 +67,18 @@ func AwaitRestart(restart func(binary string) error) {
 		if err != nil {
 			return
 		}
-		err = WriteMsg(conn, MsgHello, nil)
+		err = WriteMsg(conn, MsgHello, []byte(strconv.Itoa(os.Getpid())))
 		for err == nil {
+			var typ byte
 			var binary []byte
-			if _, binary, err = ReadMsg(conn); err == nil {
-				err = WriteMsg(conn, MsgResult, []byte(restart(string(binary)).Error()))
+			if typ, binary, err = ReadMsg(conn); err != nil {
+				break
 			}
+			if typ != MsgRestart {
+				inSession = false
+				break
+			}
+			err = WriteMsg(conn, MsgResult, []byte(restart(string(binary)).Error()))
 		}
 		conn.Close()
 		time.Sleep(20 * time.Millisecond) // the server has been replaced

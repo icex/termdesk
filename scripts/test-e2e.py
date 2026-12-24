@@ -34,26 +34,31 @@ def wait_for(check, description, timeout=4):
     raise AssertionError(description)
 
 
+def isolated_env(root, **config):
+    """The environment of a user whose home is root, with these settings."""
+    env = os.environ.copy()
+    env.update(HOME=str(root), XDG_CONFIG_HOME=str(root / 'config'),
+               XDG_CACHE_HOME=str(root / 'cache'),
+               XDG_RUNTIME_DIR=str(root), TERMDESK_HOME=str(root),
+               TERMDESK_CONFIG_PATH=str(root / 'config.toml'),
+               TERMDESK_LOG_LEVEL='off', TERMDESK_GRAPHICS='kitty',
+               SHELL='/bin/bash', TERM='xterm-256color')
+    for name in ('TERMDESK', 'TERMDESK_DEBUG', 'TERMDESK_PROJECT_DIR', 'TERMDESK_CLIENT_ENV'):
+        env.pop(name, None)
+    options = {'tour_completed': True, 'animations': False,
+               'enabled_widgets': 'clock'}
+    options.update(config)
+    (root / 'config.toml').write_text(''.join(
+        f'{key} = {json.dumps(value)}\n' for key, value in options.items()))
+    return env
+
+
 class Session:
     def __init__(self, binary, root, name, cwd, project_dir=None, **config):
         self.root, self.binary, self.name = root, binary, name
-        self.env = os.environ.copy()
-        self.env.update(HOME=str(root), XDG_CONFIG_HOME=str(root / 'config'),
-                        XDG_CACHE_HOME=str(root / 'cache'),
-                        XDG_RUNTIME_DIR=str(root), TERMDESK_HOME=str(root),
-                        TERMDESK_CONFIG_PATH=str(root / 'config.toml'),
-                        TERMDESK_LOG_LEVEL='off', TERMDESK_GRAPHICS='kitty',
-                        SHELL='/bin/bash', TERM='xterm-256color')
-        self.env.pop('TERMDESK', None)
-        self.env.pop('TERMDESK_DEBUG', None)
-        self.env.pop('TERMDESK_PROJECT_DIR', None)
+        self.env = isolated_env(root, **config)
         if project_dir is not None:
             self.env['TERMDESK_PROJECT_DIR'] = str(project_dir)
-        options = {'tour_completed': True, 'animations': False,
-                   'enabled_widgets': 'clock'}
-        options.update(config)
-        (root / 'config.toml').write_text(''.join(
-            f'{key} = {json.dumps(value)}\n' for key, value in options.items()))
         self.server = subprocess.Popen([binary, '--server', name], cwd=cwd,
             env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE, start_new_session=True)
@@ -309,6 +314,298 @@ def check_clients(session):
                        capture_output=True, timeout=20)
 
 
+ESCAPE_SEQUENCE = re.compile(rb'\x1b(?:\[[0-?]*[ -/]*[@-~]|[\]P_][^\x07\x1b]*(?:\x07|\x1b\\)|[ -/]*[0-~])')
+
+
+def exe(pid):
+    return os.readlink(f'/proc/{pid}/exe')
+
+
+def children(pid):
+    """The process IDs of the children of a process, with their states."""
+    found = {}
+    for stat in Path('/proc').glob('[0-9]*/stat'):
+        try:
+            state, parent = stat.read_text().rsplit(')', 1)[1].split()[:2]
+        except OSError:  # it has ended meanwhile
+            continue
+        if int(parent) == pid:
+            found[int(stat.parent.name)] = state
+    return found
+
+
+class Desktop:
+    """A session with a real client, to replace the build that it runs."""
+    def __init__(self, binary, root):
+        root.mkdir()
+        self.binary, self.root = str(binary), root
+        self.env = isolated_env(root)
+        self.client = Client(self, 'new', 'desk')
+        self.client.wait_drawn()
+        self.server = int((root / 'termdesk' / 'desk.pid').read_text())
+        self.app, = children(self.server)
+        self.seen = 0
+        self.windows = []  # from the lowest to the highest
+
+    def wait(self, check, description):
+        def ready():
+            self.client.drain(0.02)
+            assert self.client.status is None and not self.client.ended(), \
+                f'client has ended: {self.client.output[-200:]}'
+            return check()
+        wait_for(ready, description, timeout=20)
+
+    def keys(self, keys, pause=0.3):
+        os.write(self.client.fd, keys)
+        self.client.drain(pause)
+
+    def screen(self):
+        """What has been drawn since the last look(), without blanks: they may be skipped."""
+        return ESCAPE_SEQUENCE.sub(b'', self.client.output[self.seen:]).replace(b' ', b'')
+
+    def look(self):
+        self.seen = len(self.client.output)
+
+    def file(self, name):
+        path = self.root / name
+        self.wait(lambda: path.exists() and path.read_text().endswith('\n'), f'{name} was not written')
+        return path.read_text().strip()
+
+    def open_window(self, name, command):
+        self.keys(b'\x01n', 0.5)
+        self.keys(f'cd {self.root}; {command}\r'.encode(), 0.5)
+        self.windows.append(name)
+
+    def focus(self, name):
+        self.keys(b'\x01%d' % (self.windows.index(name) + 1))
+        self.windows.remove(name)
+        self.windows.append(name)
+
+    def run(self, binary, *args):
+        """Run a command of termdesk while the client goes on."""
+        process = subprocess.Popen([str(binary), *args], env=self.env, cwd=self.root, text=True,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        while process.poll() is None:
+            self.client.drain(0.02)
+        return process.returncode, process.stdout.read() + process.stderr.read()
+
+    def menu_restart(self):
+        self.keys(b'\x01\x1b')  # Normal mode
+        self.keys(b'f')
+        self.keys(b'\x1b[B' * 5)
+        self.look()
+        self.keys(b'\r', 0)
+
+    def close(self):
+        self.client.close()
+        if Path(f'/proc/{self.server}').exists():
+            os.kill(self.server, signal.SIGTERM)
+        wait_for(lambda: not Path(f'/proc/{self.server}').exists(), 'the session does not end', timeout=20)
+
+
+FULL_SCREEN = """
+import os, tty
+tty.setraw(0)
+print(os.getpid(), file=open('full-screen.pid', 'w'))
+os.write(1, b'\\x1b[?1049h\\x1b[?1000h\\x1b[?1006h\\x1b[?2004h\\x1b[?25l\\x1b[2J\\x1b[5;9Hdrawn-once')
+with open('full-screen.input', 'ab', 0) as log:
+    while True:
+        log.write(os.read(0, 1000))
+"""
+
+# Prints as fast as it can until the app has been replaced, and 2000 lines more.
+COUNTER = """
+import os
+app = f'/proc/{os.getppid()}/cmdline'
+before, n, left = open(app).read(), 0, 2000
+print('started', file=open('counter.started', 'w'))
+while left:
+    n += 1
+    print(f'line {n:08}')
+    if left < 2000 or n % 100 == 0 and open(app).read() not in ('', before):
+        left -= 1
+print(n, file=open('counter.last', 'w'))
+input()
+"""
+
+# Ends as soon as the app has been replaced, before the new one can know it.
+ENDS_AFTER_EXEC = """
+import os
+app = f'/proc/{os.getppid()}/cmdline'
+before = open(app).read()
+print('started', file=open('after.started', 'w'))
+while open(app).read() in ('', before):
+    pass
+"""
+
+# Ends while the app is paused: that saves the second state, after the server.
+ENDS_WHILE_PAUSED = """
+import glob
+states = set()
+print('started', file=open('paused.started', 'w'))
+while len(states) < 2:
+    states.update(glob.glob('termdesk/restart-*'))
+"""
+
+
+def check_restart(root, first, second, incompatible):
+    """Programs go on while the build is replaced: by a command, by one that is
+    typed in the session, and by the menu."""
+    d = Desktop(first, root / 'restart')
+    try:
+        for name, text in {'full-screen': FULL_SCREEN, 'counter': COUNTER,
+                           'after': ENDS_AFTER_EXEC, 'paused': ENDS_WHILE_PAUSED}.items():
+            (d.root / f'{name}.py').write_text(text)
+        d.open_window('shell', 'x=kept; echo $$ > shell.pid')
+        editor = shutil.which('nvim')
+        if editor:
+            d.open_window('editor', f'echo $$ > editor.pid; exec {editor} --clean document')
+            d.keys(b'iunsaved-text')
+        else:
+            print('SKIP: Neovim during a restart (nvim unavailable)', flush=True)
+            d.open_window('editor', 'echo $$ > editor.pid')
+        d.open_window('full-screen', 'exec python3 full-screen.py')
+        programs = {name: int(d.file(f'{name}.pid')) for name in ('shell', 'editor', 'full-screen')}
+        for name in ('after', 'paused', 'counter'):
+            d.open_window(name, f'exec python3 {name}.py')
+            d.file(f'{name}.started')
+
+        def check_programs(build):
+            for name, pid in (('server', d.server), ('app', d.app), ('client', d.client.pid)):
+                d.wait(lambda: exe(pid) == str(build), f'the {name} runs {exe(pid)}, not {build}')
+            assert int((d.root / 'termdesk' / 'desk.pid').read_text()) == d.server
+            now = children(d.app)
+            for name, pid in programs.items():
+                assert now.get(pid, 'Z') != 'Z', f'{name} has ended'
+            d.focus('shell')
+            d.keys(b'echo $x $$ > shell.after\r')
+            assert d.file('shell.after') == f'kept {programs["shell"]}', 'the shell is another one'
+            (d.root / 'shell.after').unlink()
+            d.look()
+            d.focus('full-screen')
+            d.keys(b'\x01k')
+            d.wait(lambda: b'drawn-once' in d.screen(), 'the screen of a program is lost')
+            log = d.root / 'full-screen.input'
+            log.write_bytes(b'')
+            d.keys(b'k\x1b[200~pasted\x1b[201~\x1b[<0;50;15M\x1b[<0;50;15m')
+            d.wait(lambda: log.read_bytes().endswith(b'm'), 'no input after the restart')
+            got = log.read_bytes()
+            assert re.fullmatch(rb'k\x1b\[200~pasted\x1b\[201~\x1b\[<0;\d+;\d+M\x1b\[<0;\d+;\d+m', got), \
+                f'the modes of a program are lost, it gets {got}'
+            d.keys(b'\x01j')
+
+        def check_restarted(build):
+            d.wait(lambda: b'File' in d.screen(), 'the client shows nothing after the restart')
+            check_programs(build)
+
+        def held():
+            """What the server and the app hold: open files, and processes to wait for."""
+            files = [re.sub(r'\d+', 'N', os.readlink(fd)) for pid in (d.server, d.app)
+                     for fd in Path(f'/proc/{pid}/fd').iterdir()]
+            return sorted(files), children(d.server).keys(), children(d.app).keys()
+
+        d.look()
+        code, said = d.run(second, 'restart', 'desk')
+        assert (code, said) == (0, 'Restarted session "desk"\n'), f'{code} {said}'
+        check_restarted(second)
+
+        # Copy the history of the counter, which goes back to the time before the
+        # switch: about 5000 lines fit into the buffer of the terminal meanwhile.
+        last = int(d.file('counter.last'))
+        d.focus('counter')
+        d.look()
+        d.keys(b'\x01cggvGy')
+        copied = re.compile(rb'\x1b\]52;c;([^\x07\x1b]+)[\x07\x1b]')
+        d.wait(lambda: copied.search(d.client.output, d.seen), 'nothing is copied')
+        text = base64.b64decode(copied.search(d.client.output, d.seen)[1])
+        lines = [int(line) for line in re.findall(rb'line (\d{8})', text)]
+        assert len(lines) > 9000, f'only {len(lines)} lines are left'
+        assert lines == list(range(last - len(lines) + 1, last + 1)), 'lines are lost, doubled or mixed up'
+
+        d.look()
+        d.keys(b'\r')
+        for name in ('counter', 'after', 'paused'):
+            d.focus(name)
+            d.wait(lambda: b'[exited]' in d.screen(), f'nobody sees that {name} has ended')
+            d.look()
+            d.keys(b'q')
+            d.windows.remove(name)
+        before = held()
+        assert before[1:] == ({d.app}, set(programs.values())), f'processes are left: {before}'
+
+        d.focus('shell')
+        d.look()
+        d.keys(f"'{first}' restart > typed; echo $? >> typed\r".encode(), 0)
+        assert d.file('typed') == 'Restarted session "desk"\n0'
+        check_restarted(first)
+
+        # Refusals leave everything as it is, and give the reason.
+        code, said = d.run(incompatible, 'restart', 'desk')
+        assert code == 1 and 'this build reads version' in said, f'{code} {said}'
+        away = Path(f'{first}.away')
+        Path(first).rename(away)
+        d.menu_restart()
+        d.wait(lambda: b'RestartFailed' in d.screen() and b'nosuch' in d.screen(), 'the menu does not say why it failed')
+        away.rename(first)
+        check_programs(first)
+
+        # An update puts another file in this place.
+        update = Path(f'{first}.update')
+        shutil.copy2(second, update)
+        update.replace(first)
+        assert exe(d.app) == f'{first} (deleted)'
+        d.menu_restart()
+        check_restarted(first)
+        assert held() == before, f'something is left over:\n {held()}\n {before}'
+
+        if editor:
+            d.focus('editor')
+            d.keys(b'-and-more\x1b:w\r')
+            d.wait((d.root / 'document').exists, 'the editor does not save')
+            assert (d.root / 'document').read_text() == 'unsaved-text-and-more\n'
+    finally:
+        d.close()
+
+
+def check_restart_of_old_session(root, old, new):
+    """The session of a build that knows no restart is left alone."""
+    d = Desktop(old, root / 'old')
+    try:
+        code, said = d.run(new, 'restart', 'desk')
+        assert code == 1 and 'cannot restart in place; its programs keep running' in said, f'{code} {said}'
+        d.open_window('shell', 'echo works > shell')
+        assert d.file('shell') == 'works' and exe(d.app) == str(old)
+    finally:
+        d.close()
+
+
+# The last commit without restart in place.
+OLD_COMMIT = 'd2cdf56'
+
+
+def build_old(root):
+    """Build the old commit, or return None if that is not possible here."""
+    source, binary = root / 'old-source', root / 'td-old'
+    source.mkdir()
+    archive = subprocess.run(['git', 'archive', OLD_COMMIT], cwd=REPO, capture_output=True)
+    if archive.returncode or subprocess.run(['tar', '-x'], cwd=source, input=archive.stdout).returncode \
+            or subprocess.run(['go', 'build', '-o', binary, './cmd/termdesk'], cwd=source).returncode:
+        return None
+    return binary
+
+
+def build_incompatible(root):
+    """Build a termdesk that uses another format for the state of a session."""
+    binary, changed, overlay = root / 'td-incompatible', root / 'handover.go', root / 'overlay.json'
+    source = REPO / 'internal' / 'handover' / 'handover.go'
+    text = source.read_text()
+    changed.write_text(re.sub(r'const Version = \d+', 'const Version = 1000', text))
+    assert changed.read_text() != text
+    overlay.write_text(json.dumps({'Replace': {str(source): str(changed)}}))
+    subprocess.run(['go', 'build', '-overlay', overlay, '-o', binary, './cmd/termdesk'], cwd=REPO, check=True)
+    return binary
+
+
 def main():
     results = []
     with tempfile.TemporaryDirectory(prefix='td-e2e-', dir='/tmp') as temp:
@@ -489,6 +786,19 @@ def main():
         finally:
             s.close()
         results.append('trusted workspace restore, active-output close and quit')
+
+        if Path('/proc/self/exe').exists():
+            second = root / 'td-second'
+            subprocess.run(['go', 'build', '-ldflags=-s -w', '-o', second, './cmd/termdesk'], cwd=REPO, check=True)
+            check_restart(root, binary, second, build_incompatible(root))
+            results.append('programs go on while the build is replaced')
+            if old := build_old(root):
+                check_restart_of_old_session(root, old, second)
+                results.append('session of an old build is left alone by a restart')
+            else:
+                print(f'SKIP: restart of an old session (cannot build {OLD_COMMIT})', flush=True)
+        else:
+            print('SKIP: restart in place (no /proc)', flush=True)
 
     for result in results:
         print('PASS:', result, flush=True)

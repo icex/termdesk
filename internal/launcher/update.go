@@ -118,6 +118,13 @@ func (l *Launcher) ToggleFavorite() bool {
 	}
 	l.Favorites[entry.Command] = true
 	l.updateResults()
+	// Favorites sort first, so the entry has moved: keep it selected.
+	for i, e := range l.Results {
+		if e.Command == entry.Command {
+			l.Select(i)
+			break
+		}
+	}
 	return true
 }
 

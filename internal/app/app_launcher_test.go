@@ -28,6 +28,7 @@ func openLauncher(t *testing.T, programs ...string) Model {
 	m := setupReadyModel()
 	t.Cleanup(m.closeAllTerminals)
 	m.launcher.RecentApps = nil
+	clear(m.launcher.Favorites)
 	m = press(m, tea.Key{Code: tea.KeySpace, Mod: tea.ModCtrl})
 	ret, _ := m.Update(launcher.ScanExecIndex()())
 	return ret.(Model)
@@ -148,5 +149,19 @@ func TestLauncherMouseActsOnShownRow(t *testing.T) {
 		if len(wins) != 1 || filepath.Base(wins[0].Command) != app {
 			t.Errorf("clicking %s opened %v", app, wins)
 		}
+	}
+}
+
+func TestLauncherPinsHighlightedApp(t *testing.T) {
+	pin := tea.Key{Code: 'p', Mod: tea.ModCtrl}
+	m := press(scrolledLauncher(t), pin)
+	if _, highlighted := shownApps(m); highlighted != "app12" || !m.launcher.IsFavorite("app12") {
+		t.Errorf("pinning app12 highlights %q, favorites %v", highlighted, m.launcher.Favorites)
+	}
+	if toast := m.notifications.HistoryItems()[0]; toast.Body != "app12" {
+		t.Errorf("pinning app12 reports %q", toast.Title+": "+toast.Body)
+	}
+	if m = press(m, pin); len(m.launcher.Favorites) != 0 {
+		t.Errorf("pinning twice leaves favorites %v", m.launcher.Favorites)
 	}
 }

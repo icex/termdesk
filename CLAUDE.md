@@ -52,6 +52,9 @@ internal/
   appmanifest/      TOML app manifests + registry
   contextmenu/      right-click menus
   tour/             first-launch tour
+  textwidth/        splits, measures and cuts text in screen columns
+  tomlval/          reads and writes values of hand-written TOML files
+  vtfix/            corrections to the VT emulator
   apps/registry/    app registry used by dock/launcher/menubar
 pkg/
   geometry/         Rect / Point
@@ -84,16 +87,37 @@ apps/
 4. `stampANSI()` parses lipgloss output back into the cell buffer. It reads text and
    SGR only: titles and copied text end up in there, so never feed it to an emulator.
 
+Draw text with `Buffer.SetText()` and measure or cut it with `internal/textwidth`,
+which counts columns like the emulator, Bubble Tea and Lip Gloss do. Counting runes,
+or a library with other tables, displaces the rest of the row for emoji, Chinese,
+Hindi or Thai. The second column of a wide character is a cell with `Width` 0.
+
+Everything that `View()` calls must cope with a screen of one cell
+(`TestTinyScreens`): a panic there ends the session with all its programs.
+
 ## Input modes
 
 - **Normal** — window-management keys (h/j/k/l, n, w, …).
 - **Terminal** — everything goes to the PTY; prefix key (default `Ctrl+A`) gates WM actions.
 - **Copy** — vim-style scrollback. Uses a frozen snapshot while active (tmux-like).
+  The snapshot belongs to one terminal: when the focus moves to another one, or the
+  terminal goes away, `syncCopyMode()` leaves copy mode and restores the mode it
+  was started in.
 - `default_terminal_mode` (default on): spawning or focusing a window enters
   Terminal. Focus paths call `syncFocusInputMode()` (restore, number keys,
   quick switch, click, Exposé pick, minimize/close auto-focus), which also
   drops Terminal when nothing is left to type into. Tab / next-window stepping
   deliberately keeps the current mode so Normal-mode cycling still works.
+
+### Keys, mouse and overlays
+
+- `sendKey()` is the only path for keys from the user to a program (windows, panes,
+  quake, synchronized panes). Text sent with `Terminal.SendText` keeps its order.
+- The terminal whose program got a mouse press gets the whole drag and the release,
+  wherever the pointer is by then. Shift + drag selects text instead.
+- While `hasActiveOverlay()` is true nothing below an overlay sees the mouse. The
+  wheel moves its selection. A new overlay belongs into that function and into the
+  `overlays` map of the tests.
 
 ## Sessions
 
@@ -229,8 +253,8 @@ clients should negotiate direct transmission. Images and partial APCs are bounde
 ## Gotchas collected the hard way
 
 - `range string` yields byte indices, not display positions. Use a counter.
-- `len(string)` is a byte count. For display width use `utf8.RuneCountInString()`
-  or, for Nerd Font icons and other multi-byte runes, `len([]rune(s))`.
+- `len(string)` is a byte count and `utf8.RuneCountInString()` counts code points.
+  Neither is a display width, use `textwidth.String()`.
 - `Cell.Style.Bg` can be nil (meaning "default"). `renderTerminalContent` takes
   `defaultFg, defaultBg` precisely for this case.
 - Caps lock: `msg.String()` returns uppercase. Normalize with `strings.ToLower(key)`
@@ -259,8 +283,8 @@ clients should negotiate direct transmission. Images and partial APCs are bounde
 - Sixel cursor advance uses `\n`, not CUD — see image passthrough section.
 - Don't emit DECSC/DECRC in `tea.Raw()` output; BT maintains its own cursor
   state and they fight.
-- `BufferToString` must skip width-0 continuation cells — otherwise wide
-  characters (CJK, double-width emoji) push later cells off the line.
+- `BufferToString` must write exactly as many columns as the buffer has: it skips the
+  second cell of a wide character, and draws a blank if something covers that cell.
 - OSC 0/2 title intercept: `charmbracelet/x/ansi`'s parser treats byte `0x9C`
   as C1 ST inside OSC sequences, but `0x9C` is a valid UTF-8 continuation byte
   (e.g. `✳` U+2733 = `\xe2\x9c\xb3`). `extractOSCTitles()` in `terminal.go`
@@ -268,9 +292,10 @@ clients should negotiate direct transmission. Images and partial APCs are bounde
   cleanly.
 - The emulator does not relay OSC 52 clipboard writes to the host by itself.
   `extractOSC52()` in `terminal.go` intercepts them first, decodes the base64, and
-  the app relays the text to the host via `TerminalClipboardMsg` → `osc52SetCmd`. Without this, copying from any app that has no local
-  clipboard access (Claude Code over ssh, tmux, nvim with `clipboard=osc52`)
-  silently does nothing. The wallpaper terminal is deliberately excluded.
+  the app relays the text to the host via `TerminalClipboardMsg` → `osc52SetCmd`.
+  Without this, copying from any app that has no local clipboard access (Claude Code
+  over ssh, tmux, nvim with `clipboard=osc52`) silently does nothing. The wallpaper
+  terminal is deliberately excluded.
 - `internal/vtfix` holds every correction to `cvt`; call `vtfix.Install` on each
   emulator fed by child output. Without it (all still true in cvt v1.1.0):
   - REP (`CSI n b`) only remembers single-byte characters, so `─` + REP repeated
@@ -315,6 +340,9 @@ go test ./internal/workspace/ -v
 ```
 
 - PTY-interaction tests use real binaries (e.g. `/bin/echo`).
+- `TestMain` in `internal/app` gives the tests an empty home directory and `/bin/sh`.
+  With the user's own shell, every test window started a login shell with all its
+  plugins, enough of them to hit the process limit of the desktop session.
 - Close-animation tests must call the `completeAnimations()` helper to drain
   the spring scheduler.
 - Workspace tests use `t.TempDir()` for isolation.

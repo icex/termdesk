@@ -159,6 +159,66 @@ func TestReadBatteryFromDirDischargingStatus(t *testing.T) {
 	}
 }
 
+func TestReadBatteryFromDirCombinesSystemBatteries(t *testing.T) {
+	type attrs map[string]string // sysfs file -> content
+	tests := []struct {
+		name     string
+		supplies map[string]attrs
+		want     BatteryInfo
+	}{
+		{"desktop with a mouse and a headset", map[string]attrs{
+			"hidpp_battery_0": {"type": "Battery", "scope": "Device", "capacity": "12", "status": "Discharging"},
+			"headset":         {"type": "Battery", "scope": "Device", "capacity": "100", "status": "Full"},
+		}, BatteryInfo{}},
+		{"mouse listed before the laptop battery", map[string]attrs{
+			"AAA_mouse": {"type": "Battery", "scope": "Device", "capacity": "12", "status": "Discharging"},
+			"BAT0":      {"type": "Battery", "scope": "System", "capacity": "80", "status": "Charging"},
+		}, BatteryInfo{Percent: 80, Charging: true, Present: true}},
+		{"weighted by energy", map[string]attrs{
+			"BAT0": {"type": "Battery", "capacity": "0", "energy_full": "20000000", "status": "Discharging"},
+			"BAT1": {"type": "Battery", "capacity": "100", "energy_full": "60000000", "status": "Unknown"},
+		}, BatteryInfo{Percent: 75, Present: true}},
+		{"weighted by charge", map[string]attrs{
+			"BAT0": {"type": "Battery", "capacity": "40", "charge_full": "3000000"},
+			"BAT1": {"type": "Battery", "capacity": "80", "charge_full": "1000000"},
+		}, BatteryInfo{Percent: 50, Present: true}},
+		{"sizes in different units", map[string]attrs{
+			"BAT0": {"type": "Battery", "capacity": "40", "energy_full": "20000000"},
+			"BAT1": {"type": "Battery", "capacity": "80", "charge_full": "4000000"},
+		}, BatteryInfo{Percent: 60, Present: true}},
+		{"sizes unknown", map[string]attrs{
+			"BAT0": {"type": "Battery", "capacity": "40"},
+			"BAT1": {"type": "Battery", "capacity": "80"},
+		}, BatteryInfo{Percent: 60, Present: true}},
+		{"plugged in, charging one at a time", map[string]attrs{
+			"BAT0": {"type": "Battery", "capacity": "50", "status": "Not charging"},
+			"BAT1": {"type": "Battery", "capacity": "50", "status": "Charging"},
+		}, BatteryInfo{Percent: 50, Charging: true, Present: true}},
+		{"on battery, the idle one still full", map[string]attrs{
+			"BAT0": {"type": "Battery", "capacity": "100", "status": "Full"},
+			"BAT1": {"type": "Battery", "capacity": "50", "status": "Discharging"},
+		}, BatteryInfo{Percent: 75, Present: true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for supply, files := range tt.supplies {
+				if err := os.Mkdir(filepath.Join(dir, supply), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				for name, content := range files {
+					if err := os.WriteFile(filepath.Join(dir, supply, name), []byte(content+"\n"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if got := readBatteryFromDir(dir); got != tt.want {
+				t.Fatalf("got %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCPUMeterReportsCurrentUsage(t *testing.T) {
 	stat := filepath.Join(t.TempDir(), "stat")
 	var cpu cpuMeter

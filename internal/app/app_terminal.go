@@ -472,8 +472,7 @@ func (m *Model) spawnPTYReader(windowID string, term *terminal.Terminal) {
 	//
 	// p.Send() blocks on BT's unbuffered message channel. If BT is busy
 	// rendering (View → emu.Draw), p.Send blocks, which stalls emuWriteLoop,
-	// which prevents emuCh from draining, which drops PTY data and hangs
-	// heavy-output apps.
+	// which prevents emuCh from draining, which hangs heavy-output apps.
 	//
 	// Always dispatch p.Send() in a goroutine so emuWriteLoop never blocks.
 	// The rate limiter coalesces notifications to ~60fps, so the goroutine

@@ -32,6 +32,15 @@ type ScreenCell struct {
 
 const defaultScrollbackCap = 10000
 
+const (
+	// emuQueueLen is how many chunks of output may wait for the emulator, about
+	// 4 KB each when a program floods the terminal. All of them are still drawn
+	// after Ctrl+C, so the queue stays short.
+	emuQueueLen = 16
+	// emuBatchSize limits how long one write keeps the screen locked.
+	emuBatchSize = 64 << 10
+)
+
 // Terminal combines a PTY session with a VT emulator.
 type Terminal struct {
 	bracketedPaste  bool
@@ -44,8 +53,8 @@ type Terminal struct {
 	mu              sync.Mutex
 	closeOnce       sync.Once
 	writeCh         chan []byte // buffered write channel for raw PTY input
-	emuCh           chan []byte // async emulator write channel
-	emuOverflow     []byte      // overflow buffer when emuCh is full (protected by mu)
+	emuCh           chan []byte // async emulator write channel, closed by ReadOnce at the end of the output
+	endOnce         sync.Once   // guards closing emuCh
 	done            chan struct{}
 	inputDone       chan struct{} // closed when inputForwardLoop exits
 	emuWriteDone    chan struct{} // closed when emuWriteLoop exits
@@ -203,7 +212,7 @@ func newTerminal(pty Pty, emu Emulator, cols, rows int) *Terminal {
 		pty:          pty,
 		emu:          emu,
 		writeCh:      make(chan []byte, 256),
-		emuCh:        make(chan []byte, 512),
+		emuCh:        make(chan []byte, emuQueueLen),
 		done:         make(chan struct{}),
 		inputDone:    make(chan struct{}),
 		emuWriteDone: make(chan struct{}),
@@ -396,43 +405,23 @@ func (t *Terminal) ReadPtyLoop() error {
 // The caller provides a reusable buffer to avoid per-call allocation.
 // Returns (bytesRead, error). Use this for event-driven reading.
 //
-// When emuCh is full, data is appended to an overflow buffer instead of being
-// dropped. The overflow is flushed as a single coalesced chunk on the next
-// successful channel send — this prevents terminal state corruption from
-// partial escape sequences while keeping the PTY reader non-blocking.
+// While the emulator is behind, ReadOnce blocks, and with it the program that
+// prints. It returns an error only after the emulator has processed all output.
 func (t *Terminal) ReadOnce(buf []byte) (int, error) {
-	t.mu.Lock()
-	if t.closed {
-		t.mu.Unlock()
+	if t.IsClosed() {
 		return 0, io.EOF
 	}
-	t.mu.Unlock()
-
 	n, err := t.pty.Read(buf)
 	if n > 0 {
-		data := make([]byte, n)
-		copy(data, buf[:n])
-		t.mu.Lock()
-		if !t.closed {
-			// Prepend any overflow data from previous reads.
-			if len(t.emuOverflow) > 0 {
-				data = append(t.emuOverflow, data...)
-				t.emuOverflow = nil
-			}
-			select {
-			case t.emuCh <- data:
-			default:
-				// Channel full — stash in overflow buffer instead of dropping.
-				// Capped at 2MB to bound memory; beyond that we must drop to
-				// prevent unbounded growth if the emulator is truly stuck.
-				const maxOverflow = 2 << 20
-				if len(t.emuOverflow)+len(data) <= maxOverflow {
-					t.emuOverflow = append(t.emuOverflow, data...)
-				}
-				// else: truly stuck, drop to keep PTY reads flowing
-			}
+		select {
+		case t.emuCh <- bytes.Clone(buf[:n]):
+		case <-t.done:
+			return n, io.EOF
 		}
-		t.mu.Unlock()
+	}
+	if err != nil {
+		t.endOnce.Do(func() { close(t.emuCh) })
+		<-t.emuWriteDone
 	}
 	return n, err
 }
@@ -968,22 +957,31 @@ func (t *Terminal) SetOnBell(fn func()) {
 // It batches pending data and processes line-by-line to capture scrollback,
 // similar to how tmux processes all available PTY data per event loop iteration.
 // After processing, it calls onOutput to notify the app for rendering.
+// It ends when the output does or when the terminal is closed.
 func (t *Terminal) emuWriteLoop() {
 	defer close(t.emuWriteDone)
-	for data := range t.emuCh {
+	for {
+		var data []byte
+		select {
+		case data = <-t.emuCh: // nil at the end of the output
+		case <-t.done:
+		}
+		if data == nil || t.IsClosed() {
+			return
+		}
 		// Batch: drain any additional pending chunks to reduce overhead.
-		for {
+	batch:
+		for len(data) < emuBatchSize {
 			select {
 			case more, ok := <-t.emuCh:
 				if !ok {
-					goto process
+					break batch
 				}
 				data = append(data, more...)
 			default:
-				goto process
+				break batch
 			}
 		}
-	process:
 		t.safeEmuWrite(data)
 		// Mark dirty AFTER emulator write completes. Previously this was set
 		// BEFORE emu.Write() in feedEmuData, creating a race: BT's View() could
@@ -1738,12 +1736,10 @@ func (t *Terminal) Close() error {
 	t.scrollRing = nil
 	t.scrollLen = 0
 	t.scrollHead = 0
-	t.emuOverflow = nil
 	// Close channels under lock to avoid racing sends.
 	t.closeOnce.Do(func() {
 		close(t.done)
 		close(t.writeCh)
-		close(t.emuCh)
 	})
 	t.mu.Unlock()
 
@@ -1764,8 +1760,8 @@ func (t *Terminal) Close() error {
 	// Now there is no concurrent Read, so Close is safe.
 	<-t.inputDone
 
-	// Wait for emuWriteLoop to finish draining buffered writes before
-	// closing the emulator — prevents concurrent emu.Write()/emu.Close().
+	// Wait for emuWriteLoop to finish its current write before closing the
+	// emulator — prevents concurrent emu.Write()/emu.Close().
 	<-t.emuWriteDone
 
 	if emu != nil {

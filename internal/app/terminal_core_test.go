@@ -11,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/cvt"
+	uv "github.com/charmbracelet/ultraviolet"
 
 	"github.com/icex/termdesk/internal/terminal"
 	"github.com/icex/termdesk/internal/window"
@@ -20,11 +21,12 @@ import (
 // printer is a terminal device whose program prints what a test tells it to.
 type printer struct {
 	output bytes.Buffer
+	input  chan string // what the program receives
 	term   *terminal.Terminal
 }
 
 func (p *printer) Read(b []byte) (int, error)     { return p.output.Read(b) }
-func (p *printer) Write(b []byte) (int, error)    { return len(b), nil }
+func (p *printer) Write(b []byte) (int, error)    { p.input <- string(b); return len(b), nil }
 func (p *printer) Resize(rows, cols uint16) error { return nil }
 func (p *printer) Close() error                   { return nil }
 func (p *printer) Signal(os.Signal) error         { return nil }
@@ -43,12 +45,39 @@ func openPrinter(t *testing.T, m *Model) (*window.Window, *printer) {
 	m.wm.AddWindow(w)
 	m.wm.FocusWindow(w.ID)
 	cr := w.ContentRect()
-	p := &printer{}
+	p := &printer{input: make(chan string, 256)}
 	p.term = terminal.NewWithDeps(p, cvt.NewSafeEmulator(cr.Width, cr.Height), cr.Width, cr.Height)
 	t.Cleanup(func() { p.term.Close() })
 	m.terminals[w.ID] = p.term
 	m.inputMode = ModeTerminal
 	return w, p
+}
+
+// typed returns what the program receives when the host sends keys to termdesk.
+func (p *printer) typed(t *testing.T, m *Model, host string) string {
+	t.Helper()
+	const end = "|"
+	for _, keys := range []string{host, end} {
+		for b := []byte(keys); len(b) > 0; {
+			var d uv.EventDecoder
+			n, ev := d.Decode(b)
+			b = b[n:]
+			if k, ok := ev.(uv.KeyPressEvent); ok {
+				*m = update(*m, tea.KeyPressMsg(k))
+			}
+		}
+	}
+	for got := ""; ; {
+		select {
+		case s := <-p.input:
+			got += s
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%q: the program received only %q", host, got)
+		}
+		if s, ok := strings.CutSuffix(got, end); ok {
+			return s
+		}
+	}
 }
 
 func update(m Model, msg tea.Msg) Model {
@@ -137,5 +166,57 @@ func TestRotatedPhoneKeepsLongLines(t *testing.T) {
 	m = update(m, tea.WindowSizeMsg{Width: 120, Height: 18})
 	if got := p.term.CaptureFullBuffer(1000); p.term.ScrollbackLen() == 0 || got != text {
 		t.Errorf("a %dx%d terminal with %d lines of history holds\n%s", p.term.Width(), p.term.Height(), p.term.ScrollbackLen(), got)
+	}
+}
+
+func TestKeysReachPrograms(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		// What hosts send for the key: plain characters, CSI u or
+		// modifyOtherKeys. Termdesk asks for both extended encodings.
+		host []string
+		// What programs receive that asked for nothing, for modifyOtherKeys
+		// level 1 or 2, or for the kitty protocol.
+		legacy, level1, level2, kitty string
+	}{
+		{"Backspace", []string{"\x7f"}, "\x7f", "\x7f", "\x7f", "\x7f"},
+		{"Shift+Backspace", []string{"\x1b[127;2u", "\x1b[27;2;127~"}, "\x7f", "\x7f", "\x1b[27;2;127~", "\x1b[127;2u"},
+		{"Shift+Backspace, Caps Lock", []string{"\x1b[127;66u"}, "\x7f", "\x7f", "\x1b[27;2;127~", "\x1b[127;66u"},
+		{"Alt+Shift+Backspace", []string{"\x1b[127;4u"}, "\x1b\x7f", "\x1b\x7f", "\x1b[27;4;127~", "\x1b[127;4u"},
+		{"Ctrl+Backspace", []string{"\x1b[127;5u"}, "\b", "\b", "\b", "\x1b[127;5u"},
+		{"Ctrl+Alt+Backspace", []string{"\x1b[127;7u"}, "\x1b\b", "\x1b\b", "\x1b[27;7;8~", "\x1b[127;7u"},
+		{"Escape", []string{"\x1b", "\x1b[27u"}, "\x1b", "\x1b", "\x1b", "\x1b[27u"},
+		{"Shift+Escape", []string{"\x1b[27;2u", "\x1b[27;2;27~"}, "\x1b", "\x1b", "\x1b[27;2;27~", "\x1b[27;2u"},
+		{"Ctrl+Escape, Num Lock", []string{"\x1b[27;133u"}, "\x1b", "\x1b", "\x1b[27;5;27~", "\x1b[27;133u"},
+		{"Alt+Shift+Escape", []string{"\x1b[27;4u"}, "\x1b\x1b", "\x1b\x1b", "\x1b[27;4;27~", "\x1b[27;4u"},
+		{"Tab", []string{"\t"}, "\t", "\t", "\t", "\t"},
+		{"Shift+Tab", []string{"\x1b[Z", "\x1b[9;2u"}, "\x1b[Z", "\x1b[Z", "\x1b[Z", "\x1b[9;2u"},
+		{"Ctrl+Tab", []string{"\x1b[9;5u", "\x1b[27;5;9~"}, "\t", "\x1b[27;5;9~", "\x1b[27;5;9~", "\x1b[9;5u"},
+		{"Ctrl+Tab, Num Lock", []string{"\x1b[9;133u"}, "\t", "\x1b[27;5;9~", "\x1b[27;5;9~", "\x1b[9;133u"},
+		{"Ctrl+Shift+Tab", []string{"\x1b[9;6u"}, "\x1b[Z", "\x1b[Z", "\x1b[27;6;9~", "\x1b[9;6u"},
+		{"Ctrl+Alt+Tab", []string{"\x1b[9;7u"}, "\x1b\t", "\x1b\t", "\x1b[27;7;9~", "\x1b[9;7u"},
+		{"Shift+Enter", []string{"\x1b[13;2u"}, "\r", "\x1b[27;2;13~", "\x1b[27;2;13~", "\x1b[13;2u"},
+		{"Alt+Shift+Space", []string{"\x1b[32;4u"}, "\x1b ", "\x1b ", "\x1b[27;4;32~", "\x1b[32;4u"},
+		{"Ctrl+Left, Num Lock", []string{"\x1b[1;133D"}, "\x1b[1;5D", "\x1b[1;5D", "\x1b[1;5D", "\x1b[1;133D"},
+		{"Ctrl+Shift+b", []string{"\x1b[98;6u"}, "\x02", "\x02", "\x1b[27;6;98~", "\x1b[98;6u"},
+		{"Alt+b, once and repeated", []string{"\x1bb", "\x1b[98;3u", "\x1b[98;3:2u"}, "\x1bb", "\x1bb", "\x1b[27;3;98~", "\x1b[98;3u"},
+		{"Alt+Shift+b", []string{"\x1bB", "\x1b[98;4u", "\x1b[98:66;4u"}, "\x1bB", "\x1bB", "\x1b[27;4;98~", "\x1b[98;4u"},
+		{"Alt+Shift+b, modifyOtherKeys", []string{"\x1b[27;4;66~"}, "\x1bB", "\x1bB", "\x1b[27;4;66~", "\x1b[98;4u"},
+		{"Alt+Shift+é", []string{"\x1b[233;4u"}, "\x1bÉ", "\x1bÉ", "\x1b[27;4;233~", "\x1b[233;4u"},
+		{"Alt+>", []string{"\x1b>"}, "\x1b>", "\x1b>", "\x1b[27;3;62~", "\x1b[62;3u"},
+		{"Alt+Shift+., shifted character unknown", []string{"\x1b[46;4u"}, "", "", "\x1b[27;4;46~", "\x1b[46;4u"},
+		{"Super+b", []string{"\x1b[98;9u"}, "", "", "", "\x1b[98;9u"},
+		{"composed text", []string{"é你👍🏽"}, "é你👍🏽", "é你👍🏽", "é你👍🏽", "é你👍🏽"},
+	} {
+		for on, want := range map[string]string{"": tt.legacy, "\x1b[>4;1m": tt.level1, "\x1b[>4;2m": tt.level2, "\x1b[>1u": tt.kitty} {
+			m := setupReadyModel()
+			_, p := openPrinter(t, &m)
+			p.print(on)
+			for _, host := range tt.host {
+				if got := p.typed(t, &m, host); got != want {
+					t.Errorf("%s: host sends %q, a program that asked for %q receives %q, want %q", tt.name, host, on, got, want)
+				}
+			}
+		}
 	}
 }

@@ -306,6 +306,9 @@ clients should negotiate direct transmission. Images and partial APCs are bounde
     previous frame, which misplaces images and breaks REP. Termdesk holds frames
     back itself (`syncOutput`), so the emulator must stay live.
   - DA1 and XTSMGRAPHICS always claim sixel support, whatever the host can show.
+  - In the legacy keyboard encoding a key sends nothing when xterm would ignore
+    its modifiers (Shift+Backspace, Ctrl+Tab, Alt+Shift+letter): use
+    `vtfix.SendKey`.
   - `CSI 3 J` erases only the emulator's own scrollback, not the ring in
     `history.go`, and `CSI 2 J` saves the screen to it, even right after `CSI 3 J`.
 - The emulator answers queries (DA1, `CSI ? u`, …) through an unbuffered pipe

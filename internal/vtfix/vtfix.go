@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"charm.land/cvt"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -30,6 +31,9 @@ type Options struct {
 	// KeyEncoding is called when the program turns an extended keyboard
 	// encoding on, or restores the previous one.
 	KeyEncoding func(on bool)
+	// OtherKeys is called when the program sets the level of modifyOtherKeys,
+	// which SendKey needs.
+	OtherKeys func(level int)
 	// EraseSaved is called when the program erases the scrollback.
 	EraseSaved func()
 }
@@ -43,6 +47,7 @@ func Install(emu *cvt.SafeEmulator, opts Options) {
 	installClearReports(raw, opts.ScreenClear)
 	installGraphicsReports(raw, opts.Sixel)
 	installKeyEncoding(raw, opts.KeyEncoding)
+	installOtherKeys(raw, opts.OtherKeys)
 	installEraseSaved(raw, opts.EraseSaved)
 }
 
@@ -147,6 +152,73 @@ func installKeyEncoding(raw *cvt.Emulator, notify func(on bool)) {
 		return level != 0
 	})
 }
+
+// installOtherKeys reports the level of modifyOtherKeys.
+func installOtherKeys(raw *cvt.Emulator, notify func(level int)) {
+	if notify == nil {
+		return
+	}
+	watch := func(params ansi.Params) bool {
+		resource, _, _ := params.Param(0, 4) // without parameters all are reset
+		level, _, _ := params.Param(1, 0)
+		if resource == 4 && level <= 2 {
+			notify(level)
+		}
+		return false
+	}
+	raw.RegisterCsiHandler(ansi.Command('>', 0, 'm'), watch)
+	raw.RegisterCsiHandler(ansi.Command('>', 0, 'n'), watch)
+	raw.RegisterCsiHandler(ansi.Command(0, '!', 'p'), watch)
+	raw.RegisterEscHandler('c', func() bool { return watch(nil) })
+}
+
+// SendKey sends a key press to the program. otherKeys is the current level of
+// modifyOtherKeys.
+func SendKey(emu interface{ SendKey(uv.KeyEvent) }, key uv.Key, otherKeys int) {
+	if legacy := legacyKey(key, otherKeys); legacy != key {
+		var kitty kittyProbe
+		if emu.SendKey(&kitty); !kitty {
+			key = legacy
+		}
+	}
+	emu.SendKey(uv.KeyPressEvent(key))
+}
+
+// legacyKey leaves out the modifiers that xterm ignores because the legacy
+// encoding cannot express them. The emulator would send nothing at all.
+func legacyKey(key uv.Key, otherKeys int) uv.Key {
+	mod := key.Mod & (uv.ModShift | uv.ModAlt | uv.ModCtrl)
+	if otherKeys == 2 || otherKeys == 1 && key.Code == uv.KeyTab && mod == uv.ModCtrl {
+		return key // modifyOtherKeys expresses them
+	}
+	switch key.Code {
+	case uv.KeyTab:
+		key.Mod &^= uv.ModCtrl
+	case uv.KeySpace:
+		key.Mod &^= uv.ModShift
+	case uv.KeyEscape:
+		key.Mod &^= uv.ModShift | uv.ModCtrl
+	case uv.KeyBackspace:
+		key.Mod &^= uv.ModShift
+		if mod&uv.ModCtrl != 0 {
+			key.Code = 'h' // the same character, also with Alt
+		}
+	default:
+		// Other shifted characters depend on the keyboard layout.
+		if upper := unicode.ToUpper(key.Code); mod == uv.ModShift|uv.ModAlt && unicode.IsUpper(upper) {
+			key.Code = upper
+			key.Mod &^= uv.ModShift
+		}
+	}
+	return key
+}
+
+// kittyProbe is a key event that sends nothing, but finds out whether the kitty
+// keyboard protocol is on: the emulator only asks for its key then.
+type kittyProbe bool
+
+func (p *kittyProbe) Key() uv.Key    { *p = true; return uv.Key{} }
+func (p *kittyProbe) String() string { return "" }
 
 // installEraseSaved reports CSI 3 J, which only erases the emulator's own
 // scrollback. The emulator also saves the screen when CSI 2 J erases it. Older

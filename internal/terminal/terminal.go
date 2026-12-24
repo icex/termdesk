@@ -71,6 +71,7 @@ type Terminal struct {
 	mouseMode  int         // active mouse mode number (0 = none)
 	mouseOwner int         // foreground process group that enabled mouseMode (0 = unknown)
 	keyOwner   int         // process group that enabled an extended keyboard encoding, 0 if none
+	otherKeys  int         // level of modifyOtherKeys
 	sixel      atomic.Bool // the host can show sixel images
 	altScreen  bool        // tracks whether the child app switched to alt screen
 	title      string      // last OSC 0/2 window title from child app
@@ -246,6 +247,11 @@ func newTerminal(pty Pty, emu Emulator, cols, rows int) *Terminal {
 				}
 				t.mu.Lock()
 				t.keyOwner = owner
+				t.mu.Unlock()
+			},
+			OtherKeys: func(level int) {
+				t.mu.Lock()
+				t.otherKeys = level
 				t.mu.Unlock()
 			},
 			EraseSaved: func() {
@@ -1360,7 +1366,7 @@ func (t *Terminal) releaseOrphanedMouse() {
 func (t *Terminal) releaseOrphanedKeys() {
 	t.mu.Lock()
 	owner := t.keyOwner
-	if owner <= 0 || syscall.Kill(-owner, 0) != syscall.ESRCH {
+	if t.closed || owner <= 0 || syscall.Kill(-owner, 0) != syscall.ESRCH {
 		t.mu.Unlock()
 		return
 	}
@@ -1478,15 +1484,15 @@ func (t *Terminal) inputForwardLoop() {
 // The emulator handles mode-dependent encoding (Application Cursor Keys, etc.)
 // which is critical for apps like nvim.
 func (t *Terminal) SendKey(code rune, mod uv.KeyMod, text string) {
+	t.releaseOrphanedKeys()
 	t.mu.Lock()
-	closed := t.closed
+	closed, otherKeys := t.closed, t.otherKeys
 	t.mu.Unlock()
 	if closed {
 		return
 	}
 
-	t.releaseOrphanedKeys()
-	t.emu.SendKey(uv.KeyPressEvent(uv.Key{Code: code, Mod: mod, Text: text}))
+	vtfix.SendKey(t.emu, uv.Key{Code: code, Mod: mod, Text: text}, otherKeys)
 }
 
 // SendText passes text on to the program, in order with keys and mouse events.

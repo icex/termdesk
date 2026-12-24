@@ -1,6 +1,9 @@
 package vtfix
 
 import (
+	"bytes"
+	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -88,6 +91,79 @@ func TestKeyEncoding(t *testing.T) {
 		}
 		if got := reply(t, emu, ctrlC); got != "\x03" {
 			t.Errorf("%q: Ctrl+C after reset = %q", enable, got)
+		}
+	}
+}
+
+// sent returns what the program receives while act runs.
+func sent(emu *cvt.SafeEmulator, act func()) string {
+	const end = "\x00end"
+	go func() {
+		act()
+		_, _ = io.WriteString(emu.InputPipe(), end)
+	}()
+	var got []byte
+	for buf := make([]byte, 64); !bytes.HasSuffix(got, []byte(end)); {
+		n, _ := emu.Read(buf)
+		got = append(got, buf[:n]...)
+	}
+	return string(got[:len(got)-len(end)])
+}
+
+func TestOtherKeysLevel(t *testing.T) {
+	level := 0
+	emu := cvt.NewSafeEmulator(20, 2)
+	Install(emu, Options{OtherKeys: func(n int) { level = n }})
+	for _, seq := range []string{
+		"\x1b[>4;1m", "\x1b[>4;2m", "\x1b[>4;3m", "\x1b[>1;0m", "\x1b[>1n", "\x1b[>4m",
+		"\x1b[>4;2m", "\x1b[>4n", "\x1b[>4;2m", "\x1b[>m", "\x1b[>4;2m", "\x1b[!p", "\x1b[>4;2m", "\x1bc",
+	} {
+		emu.Write([]byte(seq))
+		want := sent(emu, func() { emu.Write([]byte("\x1b[?4m")) })
+		if got := fmt.Sprintf("\x1b[>4;%dm", level); got != want {
+			t.Errorf("after %q: got %q, the emulator reports %q", seq, got, want)
+		}
+	}
+}
+
+func TestSendKeyLegacy(t *testing.T) {
+	const alt, shift, ctrl = uv.ModAlt, uv.ModShift, uv.ModCtrl
+	mods := []uv.KeyMod{0, ctrl, alt, shift, ctrl | shift, alt | shift, ctrl | alt}
+	// "Legacy text keys" in the description of the kitty keyboard protocol.
+	for code, want := range map[rune][]string{
+		uv.KeyEnter:     {"\r", "\r", "\x1b\r", "\r", "\r", "\x1b\r", "\x1b\r"},
+		uv.KeyEscape:    {"\x1b", "\x1b", "\x1b\x1b", "\x1b", "\x1b", "\x1b\x1b", "\x1b\x1b"},
+		uv.KeyBackspace: {"\x7f", "\b", "\x1b\x7f", "\x7f", "\b", "\x1b\x7f", "\x1b\b"},
+		uv.KeyTab:       {"\t", "\t", "\x1b\t", "\x1b[Z", "\x1b[Z", "\x1b\x1b[Z", "\x1b\t"},
+		uv.KeySpace:     {" ", "\x00", "\x1b ", " ", "\x00", "\x1b ", "\x1b\x00"},
+	} {
+		emu := cvt.NewSafeEmulator(20, 2)
+		for i, mod := range mods {
+			key := uv.Key{Code: code, Mod: mod}
+			if got := sent(emu, func() { SendKey(emu, key, 0) }); got != want[i] {
+				t.Errorf("%s sends %q, want %q", key, got, want[i])
+			}
+		}
+	}
+}
+
+// What the emulator encodes itself must stay as it is.
+func TestSendKeyExtended(t *testing.T) {
+	for level := range 3 {
+		for flags := range 32 {
+			emu := cvt.NewSafeEmulator(20, 2)
+			fmt.Fprintf(emu, "\x1b[>4;%dm\x1b[>%du", level, flags)
+			for _, code := range []rune{uv.KeyEnter, uv.KeyEscape, uv.KeyBackspace, uv.KeyTab, uv.KeySpace, uv.KeyHome, uv.KeyF5, 'b', '1', 'é'} {
+				for mod := uv.KeyMod(0); mod < 8; mod++ {
+					key := uv.Key{Code: code, Mod: mod}
+					want := sent(emu, func() { emu.SendKey(uv.KeyPressEvent(key)) })
+					got := sent(emu, func() { SendKey(emu, key, level) })
+					added := want == "" || want == "\b" && got == "\x1b\b"
+					if got != want && (!added || flags&1 != 0) {
+						t.Errorf("level %d, flags %d: %s sends %q, want %q", level, flags, key, got, want)
+					}
+				}
+			}
 		}
 	}
 }

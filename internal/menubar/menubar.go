@@ -779,7 +779,12 @@ func (mb *MenuBar) RightZones(totalWidth int) []RightSideZone {
 	if mb.WidgetBar == nil {
 		return nil
 	}
-	return mb.WidgetBar.RenderZones(totalWidth)
+	// Without enough room, Render puts the widgets right after the menu labels.
+	labelsW := 0
+	for _, m := range mb.Menus {
+		labelsW += len([]rune(m.Label)) + 2
+	}
+	return mb.WidgetBar.RenderZones(max(totalWidth, labelsW+mb.WidgetBar.DisplayWidth()))
 }
 
 func (mb *MenuBar) renderRight() string {

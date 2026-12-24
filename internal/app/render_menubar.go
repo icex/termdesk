@@ -36,14 +36,12 @@ func RenderMenuBar(buf *Buffer, mb *menubar.MenuBar, theme config.Theme, mode In
 	}
 
 	// Compute mode badge (placed at far right, fixed width)
-	var modeLabel string
+	modeLabel, modeX, effectiveWidth := menuBarLayout(buf.Width, mode, prefixPending)
 	var modeFC, modeBC color.Color
 	if prefixPending {
-		modeLabel = " \uf11c PREFIX   "
 		modeFC = c.ButtonFg
 		modeBC = c.ButtonNoBg // danger color for prefix mode
 	} else {
-		modeLabel = modeBadge(mode)
 		switch mode {
 		case ModeTerminal:
 			modeFC = c.ButtonFg
@@ -55,13 +53,6 @@ func RenderMenuBar(buf *Buffer, mb *menubar.MenuBar, theme config.Theme, mode In
 			modeFC = c.AccentFg
 			modeBC = c.AccentColor // accent for normal mode
 		}
-	}
-	modeLabelLen := widget.DisplayWidth(modeLabel)
-
-	// Render bar text with reduced width (leave room for space + mode badge)
-	effectiveWidth := buf.Width - modeLabelLen - 1
-	if effectiveWidth < 1 {
-		effectiveWidth = 1
 	}
 	barText := mb.Render(effectiveWidth)
 	col := 0
@@ -166,10 +157,6 @@ func RenderMenuBar(buf *Buffer, mb *menubar.MenuBar, theme config.Theme, mode In
 	}
 
 	// Mode badge at the far right (1 space gap after widgets)
-	modeX := buf.Width - modeLabelLen
-	if modeX < 0 {
-		modeX = 0
-	}
 	col = 0
 	for _, ch := range modeLabel {
 		cx := modeX + col
@@ -281,6 +268,17 @@ func modeIcon(mode InputMode) string {
 	default:
 		return "\uf009" //  grid (window management)
 	}
+}
+
+// menuBarLayout returns the mode badge, the column it starts at, and the width
+// left for the menus and widgets. Widgets that do not fit continue under the badge.
+func menuBarLayout(width int, mode InputMode, prefixPending bool) (badge string, badgeX, barWidth int) {
+	badge = modeBadge(mode)
+	if prefixPending {
+		badge = " \uf11c PREFIX   "
+	}
+	badgeX = max(width-widget.DisplayWidth(badge), 0)
+	return badge, badgeX, max(badgeX-1, 1)
 }
 
 // modeBadge returns a fixed-width mode badge string.

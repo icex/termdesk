@@ -11,7 +11,6 @@ import (
 	"github.com/icex/termdesk/internal/launcher"
 	"github.com/icex/termdesk/internal/settings"
 	"github.com/icex/termdesk/internal/terminal"
-	"github.com/icex/termdesk/internal/widget"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
 )
@@ -292,39 +291,26 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 
 	// Check if click is on menu bar (y=0)
 	if mouse.Y == 0 {
-		if m.inputMode == ModeTerminal {
-			m.inputMode = ModeNormal
-		}
-		// Check right-side zones first (clock, CPU, MEM, mode badge).
-		// Use DisplayWidth to account for Nerd Font icons rendering 2 cells.
-		mLabel := modeBadge(m.inputMode)
-		if m.prefixPending {
-			mLabel = " \uf11c PREFIX   "
-		}
-		mLabelW := widget.DisplayWidth(mLabel)
-		effW := m.width - mLabelW
-		if effW < 1 {
-			effW = 1
-		}
-		// Check widget zones first, then mode badge = everything to the right
-		zones := m.menuBar.RightZones(effW)
-		for _, zone := range zones {
-			if mouse.X >= zone.Start && mouse.X < zone.End {
-				return m.handleMenuBarRightClick(zone.Type)
-			}
-		}
-		// Mode badge: starts exactly where the badge is rendered
-		modeStart := m.width - mLabelW
-		if modeStart < 0 {
-			modeStart = 0
-		}
-		if mouse.X >= modeStart {
-			if m.inputMode == ModeTerminal {
+		_, badgeX, barWidth := menuBarLayout(m.width, m.inputMode, m.prefixPending)
+		if mouse.X >= badgeX {
+			switch m.inputMode {
+			case ModeTerminal:
 				m.inputMode = ModeNormal
-			} else {
+			case ModeCopy:
+				m.exitCopyMode()
+				m.inputMode = ModeTerminal
+			default:
 				m.inputMode = ModeTerminal
 			}
 			return m, nil
+		}
+		if m.inputMode == ModeTerminal {
+			m.inputMode = ModeNormal
+		}
+		for _, zone := range m.menuBar.RightZones(barWidth) {
+			if mouse.X >= zone.Start && mouse.X < zone.End {
+				return m.handleMenuBarRightClick(zone.Type)
+			}
 		}
 		idx := m.menuBar.MenuAtX(mouse.X)
 		if idx >= 0 {
@@ -826,17 +812,9 @@ func (m Model) handleMouseMotion(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 		m.hoverMenuLabel = m.menuBar.MenuAtX(mouse.X)
 
 		// Check right-side widgets
-		if m.menuBar.WidgetBar != nil {
-			mLabel := modeBadge(m.inputMode)
-			if m.prefixPending {
-				mLabel = " \uf11c PREFIX   "
-			}
-			mLabelW := widget.DisplayWidth(mLabel)
-			effW := m.width - mLabelW
-			if effW < 1 {
-				effW = 1
-			}
-			for _, zone := range m.menuBar.RightZones(effW) {
+		_, badgeX, barWidth := menuBarLayout(m.width, m.inputMode, m.prefixPending)
+		if mouse.X < badgeX {
+			for _, zone := range m.menuBar.RightZones(barWidth) {
 				if mouse.X >= zone.Start && mouse.X < zone.End {
 					m.hoverWidgetName = zone.Type
 					break

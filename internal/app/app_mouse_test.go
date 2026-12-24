@@ -1999,3 +1999,64 @@ func TestLauncherResultIdxOnResult(t *testing.T) {
 		t.Errorf("expected 0 or -1, got %d", idx)
 	}
 }
+
+// Widgets must react exactly where they are drawn, also when the menus and
+// widgets do not fit and continue under the mode badge.
+func TestMenuBarWidgetsReactWhereDrawn(t *testing.T) {
+	visible := 0
+	for _, width := range []int{50, 64, 72, 80, 100, 160} {
+		m := resizeTo(setupReadyModel(), width, 30)
+		m.inputMode = ModeNormal
+		var text string
+		for _, w := range m.menuBar.WidgetBar.Widgets {
+			if w.Name() == "notification" {
+				text = w.Render()
+			}
+		}
+		buf := NewBuffer(width, 30, "")
+		RenderMenuBar(buf, m.menuBar, m.theme, m.inputMode, false, "", -1)
+		badge := width - runeLen(modeBadge(ModeNormal))
+		for x := range badge {
+			row := ""
+			for _, c := range buf.Cells[0][x : x+min(runeLen(text), width-x)] {
+				row += string(c.Char)
+			}
+			if row != text || x+runeLen(text) > badge {
+				continue
+			}
+			visible++
+			for _, hit := range []int{x, x + runeLen(text) - 1} {
+				updated, _ := m.Update(tea.MouseMotionMsg{X: hit, Y: 0})
+				if got := updated.(Model).hoverWidgetName; got != "notification" {
+					t.Errorf("width %d: hovering column %d highlights %q", width, hit, got)
+				}
+			}
+			updated, _ := m.Update(tea.MouseClickMsg{X: x, Y: 0, Button: tea.MouseLeft})
+			if !updated.(Model).notifications.CenterVisible() {
+				t.Errorf("width %d: clicking column %d did not open the notifications", width, x)
+			}
+			updated.(Model).notifications.HideCenter()
+		}
+	}
+	if visible < 3 {
+		t.Errorf("the notification widget was visible at %d widths only", visible)
+	}
+}
+
+func TestModeBadgeClickTogglesMode(t *testing.T) {
+	for _, tt := range []struct{ from, to InputMode }{
+		{ModeTerminal, ModeNormal}, {ModeNormal, ModeTerminal}, {ModeCopy, ModeTerminal},
+	} {
+		for _, width := range []int{64, 160} {
+			m := resizeTo(clipboardModel(t), width, 30)
+			if m.inputMode = tt.from; tt.from == ModeCopy {
+				m.enterCopyModeForFocusedWindow()
+			}
+			updated, _ := m.Update(tea.MouseClickMsg{X: width - 6, Y: 0, Button: tea.MouseLeft})
+			m = updated.(Model)
+			if m.inputMode != tt.to || m.copySnapshot != nil {
+				t.Errorf("width %d: %v became %v (frozen %v), want %v", width, tt.from, m.inputMode, m.copySnapshot != nil, tt.to)
+			}
+		}
+	}
+}

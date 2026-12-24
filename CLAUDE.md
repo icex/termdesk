@@ -308,7 +308,9 @@ clients should negotiate direct transmission. Images and partial APCs are bounde
   - During synchronized output (mode 2026) `CellAt`/`CursorPosition` return the
     previous frame, which misplaces images and breaks REP. Termdesk holds frames
     back itself (`syncOutput`), so the emulator must stay live.
-  - DA1 and XTSMGRAPHICS always claim sixel support, whatever the host can show.
+  - DA1 and XTSMGRAPHICS always claim sixel support, and kitty graphics queries are
+    answered with OK, whatever the host can show.
+  - `CSI 5 n` is answered with `CSI ? 0 n` instead of `CSI 0 n`.
   - In the legacy keyboard encoding a key sends nothing when xterm would ignore
     its modifiers (Shift+Backspace, Ctrl+Tab, Alt+Shift+letter): use
     `vtfix.SendKey`.

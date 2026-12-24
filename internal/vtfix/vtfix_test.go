@@ -203,3 +203,13 @@ func TestEraseSaved(t *testing.T) {
 		})
 	}
 }
+
+// Programs that ask for kitty graphics must fall back to something else.
+func TestKittyGraphicsQueryIsNotAnswered(t *testing.T) {
+	emu := cvt.NewSafeEmulator(20, 2)
+	Install(emu, Options{})
+	got := reply(t, emu, func() { emu.Write([]byte("\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[5n")) })
+	if got != "\x1b[0n" {
+		t.Errorf("reply = %q", got)
+	}
+}

@@ -46,6 +46,7 @@ func Install(emu *cvt.SafeEmulator, opts Options) {
 	installSync(raw, opts.SyncStart)
 	installClearReports(raw, opts.ScreenClear)
 	installGraphicsReports(raw, opts.Sixel)
+	installStatusReport(raw)
 	installKeyEncoding(raw, opts.KeyEncoding)
 	installOtherKeys(raw, opts.OtherKeys)
 	installEraseSaved(raw, opts.EraseSaved)
@@ -100,10 +101,13 @@ func installClearReports(raw *cvt.Emulator, notify func(alt bool)) {
 	})
 }
 
-// installGraphicsReports stops the emulator from promising sixel support the
-// host may not have; programs would send images that nobody can see.
+// installGraphicsReports stops the emulator from promising support for images
+// that the host may not have; programs would send images that nobody can see.
+// If the host has kitty graphics, the emulator never gets to see them.
 func installGraphicsReports(raw *cvt.Emulator, sixel func() bool) {
 	supported := func() bool { return sixel != nil && sixel() }
+
+	raw.RegisterApcHandler(func(data []byte) bool { return len(data) > 0 && data[0] == 'G' })
 
 	raw.RegisterCsiHandler('c', func(params ansi.Params) bool {
 		if n, _, _ := params.Param(0, 0); n != 0 {
@@ -124,6 +128,18 @@ func installGraphicsReports(raw *cvt.Emulator, sixel func() bool) {
 		}
 		item, _, _ := params.Param(0, 0)
 		_, _ = raw.InputPipe().Write([]byte("\x1b[?" + strconv.Itoa(item) + ";1S")) // unknown item
+		return true
+	})
+}
+
+// installStatusReport answers CSI 5 n ("are you ready?") like other terminals.
+// The emulator sends the private form CSI ? 0 n, which programs don't expect.
+func installStatusReport(raw *cvt.Emulator) {
+	raw.RegisterCsiHandler('n', func(params ansi.Params) bool {
+		if n, _, _ := params.Param(0, 0); n != 5 {
+			return false
+		}
+		_, _ = raw.InputPipe().Write([]byte("\x1b[0n"))
 		return true
 	})
 }

@@ -453,9 +453,17 @@ func (t *Terminal) holdIncomplete(data []byte) []byte {
 	return data
 }
 
+// Starts of the sequences that the scanners look for.
+var scannedPrefixes = append([][]byte{
+	osc667Prefix,
+	osc52Prefix,
+	[]byte("\x1b_G"), // kitty image
+	[]byte("\x1bP"),  // sixel image
+}, iterm2FilePrefixes...)
+
 // incompleteTail returns how many bytes at the end of data the scanners cannot
 // judge yet: part of a UTF-8 character, whose last byte may look like an 8-bit
-// control.
+// control, or the beginning of a scanned sequence, if only its ESC.
 func incompleteTail(data []byte) int {
 	for n := 1; n < utf8.UTFMax && n <= len(data); n++ {
 		if tail := data[len(data)-n:]; utf8.RuneStart(tail[0]) {
@@ -463,6 +471,13 @@ func incompleteTail(data []byte) int {
 				return n
 			}
 			break
+		}
+	}
+	if i := bytes.LastIndexByte(data, '\x1b'); i >= 0 {
+		for _, prefix := range scannedPrefixes {
+			if tail := data[i:]; len(tail) < len(prefix) && bytes.HasPrefix(prefix, tail) {
+				return len(tail)
+			}
 		}
 	}
 	return 0
@@ -550,14 +565,6 @@ func (t *Terminal) extractOSC52(data []byte) []byte {
 		data = data[next:]
 	}
 
-	// Even the introducer can span PTY reads (including a lone ESC).
-	// Keep only the suffix that can still become OSC 52; pass other bytes on.
-	for n := len(osc52Prefix) - 1; n > 0; n-- {
-		if bytes.HasSuffix(data, osc52Prefix[:n]) {
-			t.osc52Buf = append([]byte(nil), data[len(data)-n:]...)
-			return append(result, data[:len(data)-n]...)
-		}
-	}
 	return append(result, data...)
 }
 

@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -89,5 +90,74 @@ func TestCharactersContaining0x9CDoNotEndSixel(t *testing.T) {
 		if len(images) != 1 || images[0] != strings.TrimSuffix(stream, "after") || screenText(term) != "after" {
 			t.Fatalf("split %d: images %q, screen %q", split, images, screenText(term))
 		}
+	}
+}
+
+// scanOutput feeds reads to a fresh terminal and describes what came of them:
+// the intercepted sequences in order, then the screen.
+func scanOutput(t *testing.T, reads ...string) string {
+	t.Helper()
+	term := childlessTerminal(t, 40, 6)
+	var events []string
+	term.SetOnKittyGraphics(func(cmd *KittyCommand, _ []byte) *PlacementResult {
+		events = append(events, fmt.Sprintf("kitty %c %s, ", cmd.Action, cmd.Data))
+		return nil
+	})
+	term.SetOnImageGraphics(func(raw []byte, _ ImageFormat, _ int) int {
+		events = append(events, fmt.Sprintf("image %q, ", raw))
+		return 0
+	})
+	term.SetOnClipboard(func(text string) { events = append(events, "copy "+text+", ") })
+	for _, read := range reads {
+		term.safeEmuWrite([]byte(read))
+	}
+	if term.AppState() != "" {
+		events = append(events, "state "+term.AppState()+", ")
+	}
+	return strings.Join(events, "") + screenText(term)
+}
+
+func TestInterceptedSequencesAtEveryReadBoundary(t *testing.T) {
+	for _, tc := range []struct{ seq, want string }{
+		{"\x1b_Ga=t,f=100,i=7;aGVsbG8=\x1b\\", "kitty t hello, abcd"},
+		{"\x1bP0;1q#0~~-~~\x1b\\", `image "\x1bP0;1q#0~~-~~\x1b\\", ab|cd`},
+		{"\x900;1q#0~~-~~\x9c", `image "\x900;1q#0~~-~~\x9c", ab|cd`},
+		{"\x1b]1337;File=inline=1:aGVsbG8=\x07", `image "\x1b]1337;File=inline=1:aGVsbG8=\a", ab|cd`},
+		{"\x1b]1337;File=inline=1:aGVsbG8=\x1b\\", `image "\x1b]1337;File=inline=1:aGVsbG8=\x1b\\", ab|cd`},
+		{"\x1b]1337;FilePart=aGVs\x07\x1b]1337;FileEnd\x07", `image "\x1b]1337;FilePart=aGVs\a", image "\x1b]1337;FileEnd\a", abcd`},
+		{"\x1b]667;state-response;e30=\x07", "state e30=, abcd"},
+		{"\x1b]52;c;aGVsbG8=\x07", "copy hello, abcd"},
+		{"\x1b]1337;CursorShape=1\x07", "abcd"},
+		{"\x1b[38;2;1;2;3m", "abcd"},
+	} {
+		stream := "ab" + tc.seq + "cd"
+		if got := scanOutput(t, stream); got != tc.want {
+			t.Errorf("%q in one read:\n got %s\nwant %s", tc.seq, got, tc.want)
+		}
+		if got := scanOutput(t, strings.Split(stream, "")...); got != tc.want {
+			t.Errorf("%q byte by byte:\n got %s\nwant %s", tc.seq, got, tc.want)
+		}
+		for split := 1; split < len(stream); split++ {
+			if got := scanOutput(t, stream[:split], stream[split:]); got != tc.want {
+				t.Errorf("%q split at %d:\n got %s\nwant %s", tc.seq, split, got, tc.want)
+			}
+		}
+	}
+}
+
+func TestTextBeforeUnfinishedSequenceIsShownAtOnce(t *testing.T) {
+	for _, tail := range []string{"\x1b", "\x1b]", "\x1b]1337;Fi", "\x1b_", "\x1bP", "\xe2\x86"} {
+		term := childlessTerminal(t, 40, 3)
+		term.safeEmuWrite([]byte("prompt" + tail))
+		if screenText(term) != "prompt" {
+			t.Errorf("output ending in %q: screen %q", tail, screenText(term))
+		}
+	}
+	term := childlessTerminal(t, 40, 3)
+	for _, read := range []string{"one\x1b", "[31mtwo\x1b", "\x1b[0mthree"} {
+		term.safeEmuWrite([]byte(read))
+	}
+	if screenText(term) != "onetwothree" {
+		t.Errorf("after a held ESC: screen %q", screenText(term))
 	}
 }

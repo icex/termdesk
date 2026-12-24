@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/icex/termdesk/internal/terminal"
@@ -124,6 +125,29 @@ func TestScrollingBackDownRestoresTheMode(t *testing.T) {
 			m = wheel(m, at, tea.MouseWheelDown, tea.MouseWheelDown)
 			if m.inputMode != mode || m.copySnapshot != nil {
 				t.Errorf("default_terminal_mode %v: %v became %v (frozen %v)", defaultMode, mode, m.inputMode, m.copySnapshot != nil)
+			}
+		}
+	}
+}
+
+// Something may lie on the keyboard.
+func TestCopyModeEndlessCount(t *testing.T) {
+	for _, key := range []tea.Key{letter('h'), letter('j'), letter('k'), letter('l'), {Code: tea.KeyPgUp}, {Code: tea.KeyPgDown}, {Code: 'u', Mod: tea.ModCtrl}, {Code: 'd', Mod: tea.ModCtrl}} {
+		move := func(count string) (at geometry.Point) {
+			m := scrollableModel(t)
+			m.enterCopyModeForFocusedWindow()
+			m = typeKeys(m, "5k5l")
+			m = pressKeys(typeKeys(m, count), key)
+			return geometry.Point{X: m.copyCursorX, Y: m.copyCursorY}
+		}
+		want := move("999")
+		for digits := 10; digits < 25; digits++ {
+			start := time.Now()
+			if got := move(strings.Repeat("9", digits)); got != want {
+				t.Errorf("%v after %d digits moves to %v, want %v", key, digits, got, want)
+			}
+			if time.Since(start) > time.Second {
+				t.Fatalf("%v after %d digits takes %v", key, digits, time.Since(start))
 			}
 		}
 	}

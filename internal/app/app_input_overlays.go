@@ -217,7 +217,8 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 		return m, nil
 	}
 	if len(key) == 1 && key[0] >= '0' && key[0] <= '9' && (key != "0" || m.copyCount > 0) {
-		m.copyCount = m.copyCount*10 + int(key[0]-'0')
+		// The limit is more than the history has lines, and each step takes time.
+		m.copyCount = min(m.copyCount*10+int(key[0]-'0'), 100_000)
 		return m, nil
 	}
 	if key != "g" {

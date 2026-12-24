@@ -90,7 +90,7 @@ func TestSnappedWindowFollowsResize(t *testing.T) {
 	m = completeAnimations(u.(Model))
 
 	m = resizeTo(m, 200, 60)
-	if want := window.SnapRect(window.SnapRightHalf, m.wm.WorkArea()); fw.Rect != want {
+	if want := window.SnapRect(fw, window.SnapRightHalf, m.wm.WorkArea()); fw.Rect != want {
 		t.Errorf("snapped right after resize = %v, want %v", fw.Rect, want)
 	}
 
@@ -100,7 +100,7 @@ func TestSnappedWindowFollowsResize(t *testing.T) {
 		t.Errorf("snapped window on phone = %v, want %v", fw.Rect, m.wm.WorkArea())
 	}
 	m = resizeTo(m, 160, 50)
-	if want := window.SnapRect(window.SnapRightHalf, m.wm.WorkArea()); fw.Rect != want {
+	if want := window.SnapRect(fw, window.SnapRightHalf, m.wm.WorkArea()); fw.Rect != want {
 		t.Errorf("snapped right after phone round trip = %v, want %v", fw.Rect, want)
 	}
 }

@@ -117,6 +117,11 @@ func (w *Window) titleBarRows() int {
 	return w.TitleBarHeight
 }
 
+// minHeight returns the height that leaves one row between title bar and border.
+func (w *Window) minHeight() int {
+	return w.titleBarRows() + 2
+}
+
 // TitleBarRect returns the rectangle of the title bar.
 func (w *Window) TitleBarRect() geometry.Rect {
 	return geometry.Rect{
@@ -144,8 +149,7 @@ func (w *Window) ContentRect() geometry.Rect {
 	}
 	// Normal: title bar rows at top | content | 1 row bottom border
 	// Left border (1) + content + right border (1)
-	minH := tbh + 2 // title bar + at least 1 content row + bottom border
-	if w.Rect.Width < 3 || w.Rect.Height < minH {
+	if w.Rect.Width < 3 || w.Rect.Height < w.minHeight() {
 		return geometry.Rect{}
 	}
 	return geometry.Rect{

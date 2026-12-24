@@ -1,6 +1,9 @@
 package window
 
 import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
 	"testing"
 
 	"github.com/icex/termdesk/pkg/geometry"
@@ -572,7 +575,7 @@ func TestRestoreReturnsToSnap(t *testing.T) {
 
 	bigger := geometry.Rect{X: 0, Y: 1, Width: testWorkArea.Width * 2, Height: testWorkArea.Height}
 	Restore(w, bigger)
-	if want := SnapRect(SnapLeftHalf, bigger); w.Rect != want {
+	if want := SnapRect(w, SnapLeftHalf, bigger); w.Rect != want {
 		t.Errorf("Restore = %v, want snapped %v", w.Rect, want)
 	}
 }
@@ -594,5 +597,244 @@ func TestMoveClearsSnap(t *testing.T) {
 	MoveWindow(w, -MoveStep, 0, testWorkArea)
 	if w.Snap != SnapNone {
 		t.Errorf("Snap = %v after move, want none", w.Snap)
+	}
+}
+
+// share is part i of n when total cells are divided without a minimum size.
+func share(i, n, total int) (start, size int) {
+	size = total / n
+	if i == n-1 {
+		return i * size, total - i*size
+	}
+	return i * size, size
+}
+
+// tileLayout puts windows into a grid, in the order of their IDs.
+type tileLayout struct {
+	name        string
+	least, most int // number of windows
+	place       func([]*Window, geometry.Rect)
+	grid        func(n int) (cols, rows int)
+}
+
+func tileLayouts() []tileLayout {
+	columns := func(n int) (int, int) { return n, 1 }
+	rows := func(n int) (int, int) { return 1, n }
+	square := func(n int) (cols, rows int) {
+		for cols, rows = 1, 1; cols*rows < n; {
+			if cols <= rows {
+				cols++
+			} else {
+				rows++
+			}
+		}
+		return cols, rows
+	}
+	return []tileLayout{
+		{"columns", 1, 40, TileColumns, columns},
+		{"rows", 1, 40, TileRows, rows},
+		{"all", 1, 40, TileAll, square},
+		{"left and right", 2, 2, func(w []*Window, area geometry.Rect) {
+			SnapLeft(w[0], area)
+			SnapRight(w[1], area)
+		}, columns},
+		{"top and bottom", 2, 2, func(w []*Window, area geometry.Rect) {
+			SnapTop(w[0], area)
+			SnapBottom(w[1], area)
+		}, rows},
+		{"halves of a screen that shrinks", 2, 2, func(w []*Window, area geometry.Rect) {
+			SnapTop(w[0], testWorkArea)
+			SnapBottom(w[1], testWorkArea)
+			Fit(w[0], area)
+			Fit(w[1], area)
+		}, rows},
+	}
+}
+
+// Tiles and halves always have room for the buttons, the start of the title and
+// some content. They overlap evenly where they do not fit side by side.
+func TestTilesCanBeUsed(t *testing.T) {
+	const minWidth = 20
+	check := func(l tileLayout, area geometry.Rect, n, titleRows int) error {
+		windows := make([]*Window, n)
+		for i := range windows {
+			windows[i] = NewWindow(fmt.Sprintf("%02d", i), "", geometry.Rect{}, nil)
+			windows[i].TitleBarHeight = titleRows
+		}
+		l.place(slices.Clone(windows), area)
+		cols, rows := l.grid(n)
+		minHeight := titleRows + 2 // one row of content and the border
+		for i, w := range windows {
+			col, row := i%cols, i/cols
+			r := w.Rect
+			if r.Width < min(minWidth, area.Width) || r.Height < min(minHeight, area.Height) {
+				return fmt.Errorf("%d at %v is too small", i, r)
+			}
+			if r.Intersect(area) != r {
+				return fmt.Errorf("%d at %v is not in the work area", i, r)
+			}
+			x, width := share(col, cols, area.Width)
+			if area.Width/cols >= minWidth && (r.X != area.X+x || r.Width != width) {
+				return fmt.Errorf("%d at %v should have width %d at %d", i, r, width, area.X+x)
+			}
+			y, height := share(row, rows, area.Height)
+			if area.Height/rows >= minHeight && (r.Y != area.Y+y || r.Height != height) {
+				return fmt.Errorf("%d at %v should have height %d at %d", i, r, height, area.Y+y)
+			}
+			// The first tiles start and the last ones end where the work area does,
+			// with the same distances and no gap in between.
+			if col == 0 && r.X != area.X || col == cols-1 && r.Right() != area.Right() ||
+				row == 0 && r.Y != area.Y || row == rows-1 && r.Bottom() != area.Bottom() {
+				return fmt.Errorf("%d at %v does not reach the edge", i, r)
+			}
+			if col > 0 {
+				first, before := windows[1].Rect.X-area.X, windows[i-1].Rect
+				if step := r.X - before.X; r.X > before.Right() || step < first || step > first+1 {
+					return fmt.Errorf("%d at %v is too far from %v", i, r, before)
+				}
+			}
+			if row > 0 {
+				first, before := windows[cols].Rect.Y-area.Y, windows[i-cols].Rect
+				if step := r.Y - before.Y; r.Y > before.Bottom() || step < first || step > first+1 {
+					return fmt.Errorf("%d at %v is too far from %v", i, r, before)
+				}
+			}
+		}
+		return nil
+	}
+	for _, l := range tileLayouts() {
+		t.Run(l.name, func(t *testing.T) {
+			for _, titleRows := range []int{1, 3} {
+				for _, width := range []int{20, 21, 33, 39, 45, 79, 80, 100, 120, 200} {
+					for _, height := range []int{3, 4, 5, 8, 10, 22, 28, 38, 60} {
+						for n := l.least; n <= l.most; n++ {
+							area := geometry.Rect{Y: 1, Width: width, Height: height}
+							if err := check(l, area, n, titleRows); err != nil {
+								t.Fatalf("%d windows with %d title rows on %dx%d: %v", n, titleRows, width, height, err)
+							}
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+// cellsOf returns how many cells of each window are not covered by another one.
+func cellsOf(m *Manager) map[*Window]int {
+	cells := make(map[*Window]int)
+	area := m.WorkArea()
+	for y := area.Y; y < area.Bottom(); y++ {
+		for x := area.X; x < area.Right(); x++ {
+			cells[m.WindowAt(geometry.Point{X: x, Y: y})]++
+		}
+	}
+	return cells
+}
+
+// Tiles that overlap leave something of each other free, and nothing covers the
+// focused one. Where there is room for all, the order stays as it is.
+func TestOverlappingTilesCanBeSeen(t *testing.T) {
+	check := func(l tileLayout, m *Manager) error {
+		order := slices.Clone(m.Windows())
+		l.place(m.Windows(), m.WorkArea())
+		cells, overlap := cellsOf(m), false
+		for i, w := range order {
+			inSamePlace := func(other *Window) bool { return other.Rect == w.Rect && cells[other] > 0 }
+			if !slices.ContainsFunc(order, inSamePlace) {
+				return fmt.Errorf("%s at %v cannot be seen", w.ID, w.Rect)
+			}
+			if w.Focused && cells[w] != w.Rect.Width*w.Rect.Height {
+				return fmt.Errorf("%s at %v has the focus and is covered", w.ID, w.Rect)
+			}
+			overlap = overlap || slices.ContainsFunc(order[:i], func(other *Window) bool { return other.Rect.Overlaps(w.Rect) })
+		}
+		if !overlap && !slices.Equal(m.Windows(), order) {
+			return fmt.Errorf("the order changed without need")
+		}
+		return nil
+	}
+	random := rand.New(rand.NewPCG(1, 2))
+	for _, l := range tileLayouts()[:3] {
+		t.Run(l.name, func(t *testing.T) {
+			for _, size := range [][2]int{{20, 5}, {40, 12}, {45, 30}, {80, 10}, {80, 24}, {100, 30}, {200, 60}} {
+				for n := 1; n <= 30; n++ {
+					for focused := range n {
+						m := NewManager(size[0], size[1])
+						m.SetReserved(1, 1)
+						for _, id := range random.Perm(n) {
+							m.AddWindow(NewWindow(fmt.Sprintf("%02d", id), "", geometry.Rect{}, nil))
+						}
+						m.FocusWindowNoRaise(fmt.Sprintf("%02d", focused))
+						if err := check(l, m); err != nil {
+							t.Fatalf("%d windows on %dx%d, focus on %d: %v", n, size[0], size[1], focused, err)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+// Rows that overlap cover the end of the one before, not its title bar. Only the
+// focused one covers the title bar of the next.
+func TestOverlappingRowsShowTheirTitleBars(t *testing.T) {
+	m := NewManager(80, 24)
+	m.SetReserved(1, 1)
+	for i := range 10 {
+		m.AddWindow(NewWindow(fmt.Sprint(9-i), "", geometry.Rect{}, nil))
+	}
+	m.FocusWindow("4")
+	TileRows(m.Windows(), m.WorkArea())
+	for _, w := range m.Windows() {
+		if w.ContentRect().IsEmpty() {
+			t.Errorf("%s at %v has only a title bar", w.ID, w.Rect)
+		}
+		at := geometry.Point{X: 40, Y: w.Rect.Y}
+		if m.WindowAt(at) != w && w.ID != "5" {
+			t.Errorf("the title bar of %s is covered by %s", w.ID, m.WindowAt(at).ID)
+		}
+	}
+}
+
+// A window of a fixed size is no tile, but it must not cover a focused one either.
+func TestOverlappingTilesBelowAFixedSizeWindow(t *testing.T) {
+	for _, l := range tileLayouts()[:3] {
+		for _, focused := range []string{"0", "4", "8", "fixed"} {
+			m := NewManager(50, 10)
+			m.SetReserved(1, 1)
+			for i := range 9 {
+				m.AddWindow(NewWindow(fmt.Sprint(i), "", geometry.Rect{}, nil))
+			}
+			place := geometry.Rect{X: 5, Y: 2, Width: 40, Height: 6}
+			fixed := NewWindow("fixed", "", place, nil)
+			fixed.Resizable = false
+			m.AddWindow(fixed)
+			m.FocusWindowNoRaise(focused)
+
+			l.place(m.Windows(), m.WorkArea())
+			if w := m.FocusedWindow(); cellsOf(m)[w] != w.Rect.Width*w.Rect.Height || w.Rect.Height < 3 {
+				t.Errorf("%s: %s at %v has the focus and is covered or too small", l.name, focused, w.Rect)
+			}
+			if fixed.Rect != place {
+				t.Errorf("%s: the fixed window moved to %v", l.name, fixed.Rect)
+			}
+		}
+	}
+}
+
+// The title bars can have different heights after a change of the theme.
+func TestTilesLeaveRoomBelowTheTallestTitleBar(t *testing.T) {
+	var windows []*Window
+	for i, titleRows := range []int{1, 4, 2} {
+		w := NewWindow(fmt.Sprint(i), "", geometry.Rect{}, nil)
+		w.TitleBarHeight = titleRows
+		windows = append(windows, w)
+	}
+	TileRows(slices.Clone(windows), geometry.Rect{Width: 80, Height: 12})
+	for i, w := range windows {
+		if want := (geometry.Rect{Y: 3 * i, Width: 80, Height: 6}); w.Rect != want {
+			t.Errorf("window %d = %v, want %v", i, w.Rect, want)
+		}
 	}
 }

@@ -612,7 +612,7 @@ func TestClampAllWindowsCompactRoundTrip(t *testing.T) {
 	if free.Rect != freeRect || free.IsMaximized() {
 		t.Errorf("free = %v (max=%v), want %v", free.Rect, free.IsMaximized(), freeRect)
 	}
-	if want := SnapRect(SnapRightHalf, wa); snapped.Rect != want || snapped.IsMaximized() {
+	if want := SnapRect(snapped, SnapRightHalf, wa); snapped.Rect != want || snapped.IsMaximized() {
 		t.Errorf("snapped = %v (max=%v), want %v", snapped.Rect, snapped.IsMaximized(), want)
 	}
 	if maxed.Rect != wa || !maxed.IsMaximized() {

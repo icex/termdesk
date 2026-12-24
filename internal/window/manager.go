@@ -264,6 +264,18 @@ func (m *Manager) WindowAt(p geometry.Point) *Window {
 	return nil
 }
 
+// Covered reports whether nothing of a window can be seen.
+func (m *Manager) Covered(w *Window) bool {
+	for y := w.Rect.Y; y < w.Rect.Bottom(); y++ {
+		for x := w.Rect.X; x < w.Rect.Right(); x++ {
+			if m.WindowAt(geometry.Point{X: x, Y: y}) == w {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // Windows returns all windows in z-order (back to front) for rendering.
 func (m *Manager) Windows() []*Window {
 	return m.windows

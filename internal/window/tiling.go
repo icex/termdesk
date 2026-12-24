@@ -1,6 +1,7 @@
 package window
 
 import (
+	"slices"
 	"sort"
 
 	"github.com/icex/termdesk/pkg/geometry"
@@ -14,6 +15,9 @@ const ResizeStepW = 4
 
 // ResizeStepH is the number of cells to grow/shrink window height per keypress.
 const ResizeStepH = 2
+
+// minTileWidth has room for the buttons and the start of the title.
+const minTileWidth = 20
 
 // SnapLeft positions the window to fill the left half of the work area.
 func SnapLeft(w *Window, workArea geometry.Rect) { snapTo(w, SnapLeftHalf, workArea) }
@@ -30,28 +34,49 @@ func SnapBottom(w *Window, workArea geometry.Rect) { snapTo(w, SnapBottomHalf, w
 func snapTo(w *Window, edge SnapEdge, workArea geometry.Rect) {
 	unpin(w)
 	w.Snap = edge
-	w.Rect = SnapRect(edge, workArea)
+	w.Rect = SnapRect(w, edge, workArea)
 }
 
-// SnapRect returns the rect a window snapped to edge occupies in workArea.
+// SnapRect returns the rect w occupies in workArea when it is snapped to edge.
 // SnapNone returns workArea unchanged.
-func SnapRect(edge SnapEdge, workArea geometry.Rect) geometry.Rect {
-	halfW := workArea.Width / 2
-	halfH := workArea.Height / 2
+func SnapRect(w *Window, edge SnapEdge, workArea geometry.Rect) geometry.Rect {
+	var x, y int
 	r := workArea
 	switch edge {
 	case SnapLeftHalf:
-		r.Width = halfW
+		x, r.Width = placeTile(0, 2, r.Width, minTileWidth)
 	case SnapRightHalf:
-		r.X += halfW
-		r.Width -= halfW
+		x, r.Width = placeTile(1, 2, r.Width, minTileWidth)
 	case SnapTopHalf:
-		r.Height = halfH
+		y, r.Height = placeTile(0, 2, r.Height, w.minHeight())
 	case SnapBottomHalf:
-		r.Y += halfH
-		r.Height -= halfH
+		y, r.Height = placeTile(1, 2, r.Height, w.minHeight())
 	}
-	return r
+	return r.Move(x, y)
+}
+
+// placeTile returns where tile i of n starts, and its size, when they share total
+// cells. Tiles that would be smaller than minSize overlap evenly instead.
+func placeTile(i, n, total, minSize int) (start, size int) {
+	size = total / n
+	if size < minSize && n > 1 {
+		size = min(minSize, total)
+		return i * (total - size) / (n - 1), size
+	}
+	start = i * size
+	if i == n-1 {
+		size = total - start // the last one gets what is left
+	}
+	return start, size
+}
+
+// minTileHeight returns the height with which all of the windows can be used.
+func minTileHeight(windows []*Window) int {
+	height := 0
+	for _, w := range windows {
+		height = max(height, w.minHeight())
+	}
+	return height
 }
 
 // unpin drops maximize and snap state before the window is placed freely.
@@ -81,7 +106,7 @@ func Restore(w *Window, workArea geometry.Rect) {
 	}
 	w.AutoMaximized = false
 	if w.Snap != SnapNone {
-		w.Rect = SnapRect(w.Snap, workArea)
+		w.Rect = SnapRect(w, w.Snap, workArea)
 	}
 }
 
@@ -107,7 +132,7 @@ func Fit(w *Window, workArea geometry.Rect) {
 	case w.IsMaximized():
 		w.Rect = workArea
 	case w.Snap != SnapNone:
-		w.Rect = SnapRect(w.Snap, workArea)
+		w.Rect = SnapRect(w, w.Snap, workArea)
 	default:
 		r := &w.Rect
 		r.Width = min(r.Width, workArea.Width)
@@ -117,7 +142,8 @@ func Fit(w *Window, workArea geometry.Rect) {
 	}
 }
 
-// TileAll arranges all visible windows in a grid layout.
+// TileAll arranges all visible windows in a grid layout. Tiles that overlap change
+// their order in windows, too, which are sorted from back to front.
 func TileAll(windows []*Window, workArea geometry.Rect) {
 	var visible []*Window
 	for _, w := range windows {
@@ -143,27 +169,57 @@ func TileAll(windows []*Window, workArea geometry.Rect) {
 		}
 	}
 
-	cellW := workArea.Width / cols
-	cellH := workArea.Height / rows
-
+	minH := minTileHeight(visible)
 	for i, w := range visible {
-		col := i % cols
-		row := i / cols
 		unpin(w)
+		x, width := placeTile(i%cols, cols, workArea.Width, minTileWidth)
+		y, height := placeTile(i/cols, rows, workArea.Height, minH)
 		w.Rect = geometry.Rect{
-			X:      workArea.X + col*cellW,
-			Y:      workArea.Y + row*cellH,
-			Width:  cellW,
-			Height: cellH,
+			X:      workArea.X + x,
+			Y:      workArea.Y + y,
+			Width:  width,
+			Height: height,
 		}
-		// Last column gets remaining width
-		if col == cols-1 {
-			w.Rect.Width = workArea.Width - col*cellW
+	}
+	stackTiles(windows, visible, cols)
+}
+
+// stackTiles changes the order of tiles that overlap, so that each of them can be
+// seen. windows are sorted from back to front, tiles by their place, with cols of
+// them in a row. The focused tile lies on top. Each of the others covers the end of
+// the one before it, not its title.
+func stackTiles(windows, tiles []*Window, cols int) {
+	// gap returns how many cells are free between the first tile and tile i.
+	gap := func(i int) int {
+		if i >= len(tiles) {
+			return 1
 		}
-		// Last row gets remaining height
-		if row == rows-1 {
-			w.Rect.Height = workArea.Height - row*cellH
+		a, b := tiles[0].Rect, tiles[i].Rect
+		return max(b.X-a.Right(), b.Y-a.Bottom())
+	}
+	if gap(1) >= 0 && gap(cols) >= 0 {
+		return // they lie side by side
+	}
+	top := slices.IndexFunc(tiles, func(w *Window) bool { return w.Focused })
+	if top < 0 {
+		top = len(tiles) - 1
+	}
+	order := slices.Concat(tiles[:top], tiles[top+1:], tiles[top:top+1])
+	if cols > 2 && gap(2) <= 0 || gap(2*cols) <= 0 {
+		// The tile after the focused one would disappear between that and the next.
+		// So from there on each covers the start of the next one.
+		slices.Reverse(order[top : len(order)-1])
+	}
+	for i, w := range windows {
+		if slices.Contains(tiles, w) {
+			windows[i], order = order[0], order[1:]
 		}
+	}
+	if w := tiles[top]; w.Focused {
+		// Above windows of a fixed size, too.
+		i := slices.Index(windows, w)
+		copy(windows[i:], windows[i+1:])
+		windows[len(windows)-1] = w
 	}
 }
 
@@ -221,6 +277,7 @@ func CenterWindow(w *Window, workArea geometry.Rect) {
 }
 
 // TileColumns arranges all visible, non-minimized, resizable windows in side-by-side columns.
+// Like TileAll it can change their order.
 func TileColumns(windows []*Window, workArea geometry.Rect) {
 	var visible []*Window
 	for _, w := range windows {
@@ -234,22 +291,21 @@ func TileColumns(windows []*Window, workArea geometry.Rect) {
 	}
 	// Sort by ID for deterministic positioning across detach/attach cycles.
 	sort.Slice(visible, func(i, j int) bool { return visible[i].ID < visible[j].ID })
-	colW := workArea.Width / n
 	for i, w := range visible {
 		unpin(w)
+		x, width := placeTile(i, n, workArea.Width, minTileWidth)
 		w.Rect = geometry.Rect{
-			X:      workArea.X + i*colW,
+			X:      workArea.X + x,
 			Y:      workArea.Y,
-			Width:  colW,
+			Width:  width,
 			Height: workArea.Height,
 		}
-		if i == n-1 {
-			w.Rect.Width = workArea.Width - i*colW
-		}
 	}
+	stackTiles(windows, visible, n)
 }
 
 // TileRows arranges all visible, non-minimized, resizable windows stacked in horizontal rows.
+// Like TileAll it can change their order.
 func TileRows(windows []*Window, workArea geometry.Rect) {
 	var visible []*Window
 	for _, w := range windows {
@@ -263,19 +319,18 @@ func TileRows(windows []*Window, workArea geometry.Rect) {
 	}
 	// Sort by ID for deterministic positioning across detach/attach cycles.
 	sort.Slice(visible, func(i, j int) bool { return visible[i].ID < visible[j].ID })
-	rowH := workArea.Height / n
+	minH := minTileHeight(visible)
 	for i, w := range visible {
 		unpin(w)
+		y, height := placeTile(i, n, workArea.Height, minH)
 		w.Rect = geometry.Rect{
 			X:      workArea.X,
-			Y:      workArea.Y + i*rowH,
+			Y:      workArea.Y + y,
 			Width:  workArea.Width,
-			Height: rowH,
-		}
-		if i == n-1 {
-			w.Rect.Height = workArea.Height - i*rowH
+			Height: height,
 		}
 	}
+	stackTiles(windows, visible, 1)
 }
 
 // MaximizeAll maximizes all visible, non-minimized, resizable windows to fill the work area.

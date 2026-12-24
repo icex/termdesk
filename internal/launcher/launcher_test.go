@@ -1,6 +1,7 @@
 package launcher
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/icex/termdesk/internal/apps/registry"
@@ -465,5 +466,67 @@ func TestFuzzyFilterSubstringMatch(t *testing.T) {
 	}
 	if l.Results[1].Name != "MyTerminal" {
 		t.Errorf("expected substring match 'MyTerminal' second, got %q", l.Results[1].Name)
+	}
+}
+
+// --- exact match tests ---
+
+func TestTypedProgramIsSelected(t *testing.T) {
+	entries := []registry.RegistryEntry{
+		{Name: "System Monitor", Command: "htop"},
+		{Name: "Files", Command: "mc"},
+	}
+	execs := []string{
+		"R", "X", "alsamixer", "dotfiles", "false", "htop", "ls", "lsattr", "lsblk", "lsclocks", "lscp",
+		"lscpu", "lsfd", "lsipc", "lsirq", "lslocks", "lsmem", "lsmod", "lsns", "lsof", "lspci", "lsusb",
+		"r", "systemctl", "top", "xargs",
+	}
+	tests := []struct {
+		query    string
+		favorite string
+		recent   string
+		want     string // command of the selected entry
+	}{
+		{query: "ls", want: "ls"},
+		{query: "ls -la", want: "ls"},
+		{query: "top", recent: "htop", want: "top"},
+		{query: "top", favorite: "htop", want: "top"},
+		{query: "r", recent: "R", want: "r"},
+		{query: "R", recent: "r", want: "R"},
+		{query: "x", recent: "xargs", want: "X"},
+		{query: "files", recent: "dotfiles", want: "mc"},
+		{query: "system monitor", recent: "systemctl", want: "htop"},
+	}
+	for _, tt := range tests {
+		l := New(entries)
+		l.SetExecIndex(execs)
+		if tt.favorite != "" {
+			l.Favorites[tt.favorite] = true
+		}
+		if tt.recent != "" {
+			l.RecordLaunch(tt.recent)
+		}
+		l.Show()
+		l.SetQuery(tt.query)
+		if got := l.SelectedEntry(); got == nil || got.Command != tt.want {
+			t.Errorf("typing %q (favorite %q, recent %q) selects %+v, want %q", tt.query, tt.favorite, tt.recent, got, tt.want)
+		}
+	}
+}
+
+func TestEqualMatchesKeepOrder(t *testing.T) {
+	var prefix, inner []string
+	for i := range 20 {
+		inner = append(inner, fmt.Sprintf("a%02ds", i))
+		prefix = append(prefix, fmt.Sprintf("s%02d", i))
+	}
+	l := New(nil)
+	l.SetExecIndex(append(append([]string{}, inner...), prefix...))
+	l.SetQuery("s")
+
+	for i, want := range append(prefix, inner...) {
+		if got := l.Results[i].Command; got != want {
+			t.Fatalf("result %d = %q, want %q", i, got, want)
+		}
 	}
 }

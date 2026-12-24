@@ -66,7 +66,7 @@ func (l *Launcher) updateResults() {
 		l.Suggestions = execSuggestions(l.ExecIndex, cmdToken, 5)
 	}
 
-	sort.Slice(matches, func(i, j int) bool {
+	sort.SliceStable(matches, func(i, j int) bool {
 		return matches[i].score > matches[j].score
 	})
 
@@ -77,16 +77,23 @@ func (l *Launcher) updateResults() {
 	l.sortByPriority()
 }
 
-// sortByPriority sorts results: favorites first, then recents, then rest.
+// sortByPriority sorts results: exact matches first, then favorites, then
+// recents, then rest.
 func (l *Launcher) sortByPriority() {
 	recentIdx := make(map[string]int)
 	for i, cmd := range l.RecentApps {
 		recentIdx[cmd] = i
 	}
+	typed := strings.TrimSpace(l.Query)
 
 	sort.SliceStable(l.Results, func(i, j int) bool {
 		ai := l.Results[i]
 		aj := l.Results[j]
+		ei := exactMatch(ai, typed)
+		ej := exactMatch(aj, typed)
+		if ei != ej {
+			return ei > ej
+		}
 		fi := l.Favorites[ai.Command]
 		fj := l.Favorites[aj.Command]
 		if fi != fj {
@@ -102,4 +109,20 @@ func (l *Launcher) sortByPriority() {
 		}
 		return false
 	})
+}
+
+// exactMatch reports whether an entry was typed in full, by its name or by its
+// command with or without arguments ("ls -la"): 2 for the same spelling, 1 if
+// only the case differs, 0 if not.
+func exactMatch(e AppEntry, typed string) int {
+	word, _, _ := strings.Cut(typed, " ")
+	switch {
+	case typed == "":
+		return 0
+	case e.Name == typed || e.Command == word:
+		return 2
+	case strings.EqualFold(e.Name, typed) || strings.EqualFold(e.Command, word):
+		return 1
+	}
+	return 0
 }

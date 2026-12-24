@@ -5,12 +5,12 @@ import (
 	"sort"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/icex/termdesk/internal/dock"
 	"github.com/icex/termdesk/internal/notification"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
+	"github.com/mattn/go-runewidth"
 )
 
 // sanitizeTitle strips invisible Unicode characters (variation selectors,
@@ -510,16 +510,16 @@ func (m *Model) updateDockRunning() {
 		for _, item := range items {
 			if item.Icon == "" {
 				// " label " + separator
-				w += utf8.RuneCountInString(item.Label) + 2 + sep
+				w += dock.TextWidth(item.Label) + 2 + sep
 				if item.HasStatusSlot() {
 					w += 2 // reserved bell/activity slot
 				}
 			} else if m.dock.IconsOnly {
-				// " icon  " = runeCount + 3 + separator (0)
-				w += utf8.RuneCountInString(item.Icon) + 3 + sep
+				// " icon  " + separator (0)
+				w += dock.TextWidth(item.Icon) + 3 + sep
 			} else {
 				// " icon  label " + separator
-				w += utf8.RuneCountInString(item.Icon) + utf8.RuneCountInString(item.Label) + 4 + sep
+				w += dock.TextWidth(item.Icon) + dock.TextWidth(item.Label) + 4 + sep
 			}
 		}
 		return w
@@ -562,13 +562,18 @@ const (
 	dockLabelMinWidth = 4
 )
 
-// fitDockLabel truncates (with an ellipsis) or centers title in exactly w runes.
+// fitDockLabel truncates (with an ellipsis) or centers title in exactly w columns.
 func fitDockLabel(title string, w int) string {
-	r := []rune(title)
-	if len(r) > w {
-		return string(r[:w-1]) + "…"
+	if dock.TextWidth(title) > w {
+		used := 1 // the ellipsis
+		for i, r := range title {
+			if used += runewidth.RuneWidth(r); used > w {
+				title = title[:i] + "…"
+				break
+			}
+		}
 	}
-	pad := w - len(r)
+	pad := w - dock.TextWidth(title)
 	return strings.Repeat(" ", pad/2) + title + strings.Repeat(" ", pad-pad/2)
 }
 

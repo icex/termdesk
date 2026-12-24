@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
@@ -221,6 +222,8 @@ func TestFitDockLabel(t *testing.T) {
 		{"vim", 8, "  vim   "},
 		{"exactly8", 8, "exactly8"},
 		{"much too long", 8, "much to…"},
+		{"日本語", 8, " 日本語 "},
+		{"日本語タイトル", 8, "日本語… "},
 	}
 	for _, tt := range tests {
 		if got := fitDockLabel(tt.title, tt.w); got != tt.want {
@@ -3436,3 +3439,25 @@ func TestFocusWindowClearsBell(t *testing.T) {
 		t.Error("expected HasBell to be cleared when window is focused")
 	}
 }
+
+func TestDockShowsWideTitles(t *testing.T) {
+	m := setupReadyModel()
+	m.dock.SetWidth(m.width)
+	for i, title := range []string{"日本語タイトル", "cafe\u0301", "after"} {
+		w := window.NewWindow(title, title, geometry.Rect{X: i, Y: 2, Width: 40, Height: 10}, nil)
+		m.wm.AddWindow(w)
+	}
+	m.updateDockRunning()
+	buf := NewBuffer(m.width, m.height, "")
+	RenderDock(buf, m.dock, m.theme, nil)
+	lines := strings.Split(ansi.Strip(BufferToString(buf)), "\n")
+	row := lines[len(lines)-1]
+	if !strings.Contains(row, "日本語タイトル") || !strings.Contains(row, "cafe") {
+		t.Errorf("dock = %q", row)
+	}
+	x := ansi.StringWidth(row[:strings.Index(row, "after")])
+	if idx := m.dock.ItemAtX(x); idx < 0 || m.dock.Items[idx].WindowID != "after" {
+		t.Errorf("column %d, where \"after\" is drawn, belongs to item %d", x, idx)
+	}
+}
+

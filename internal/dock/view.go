@@ -3,8 +3,18 @@ package dock
 import (
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"github.com/mattn/go-runewidth"
 )
+
+// TextWidth returns the columns that s takes in the dock, which draws it rune by rune.
+func TextWidth(s string) int {
+	w := 0
+	for _, r := range s {
+		w += runewidth.RuneWidth(r)
+	}
+	return w
+}
 
 // activitySpinner defines the spinner characters for the dock activity indicator.
 // Quarter-circle rotation — widely supported in all Unicode fonts (Geometric Shapes block).
@@ -22,7 +32,7 @@ func (d *Dock) Render(width int) string {
 	var sb strings.Builder
 
 	content := d.renderItems()
-	contentLen := utf8.RuneCountInString(content)
+	contentLen := TextWidth(content)
 	padding := (width - contentLen) / 2
 	if padding < 0 {
 		padding = 0
@@ -56,7 +66,7 @@ func (d *Dock) RenderCellsWithHover(width int, hoverIdx int) []DockCell {
 	}
 
 	content := d.renderItems()
-	contentLen := utf8.RuneCountInString(content)
+	contentLen := TextWidth(content)
 	padding := (width - contentLen) / 2
 	if padding < 0 {
 		padding = 0
@@ -75,10 +85,10 @@ func (d *Dock) RenderCellsWithHover(width int, hoverIdx int) []DockCell {
 		}
 	}
 
-	// Compute icon rune count for each item (to colorize icon cells)
+	// Compute icon width for each item (to colorize icon cells)
 	iconWidths := make([]int, len(d.Items))
 	for i, item := range d.Items {
-		iconWidths[i] = utf8.RuneCountInString(item.Icon)
+		iconWidths[i] = TextWidth(item.Icon)
 	}
 
 	// Compute extended hover span (includes adjacent separator whitespace)
@@ -112,6 +122,10 @@ func (d *Dock) RenderCellsWithHover(width int, hoverIdx int) []DockCell {
 	for _, ch := range content {
 		if col >= width {
 			break
+		}
+		chW := runewidth.RuneWidth(ch)
+		if chW == 0 {
+			continue // a cell has no room for combining marks
 		}
 		cell := DockCell{Char: ch}
 		inSpan := false
@@ -161,6 +175,11 @@ func (d *Dock) RenderCellsWithHover(width int, hoverIdx int) []DockCell {
 		}
 		cells[col] = cell
 		col++
+		if chW == 2 && col < width {
+			cell.Char = 0 // covered by the wide character
+			cells[col] = cell
+			col++
+		}
 	}
 	// Right padding
 	for col < width {
@@ -280,12 +299,12 @@ func (d *Dock) itemWidth(idx int) int {
 	}
 	if item.Icon == "" {
 		// " label " = label + 2
-		return utf8.RuneCountInString(item.Label) + extra + 2
+		return TextWidth(item.Label) + extra + 2
 	}
 	if d.IconsOnly {
-		// " icon  " = runeCount + 3
-		return utf8.RuneCountInString(item.Icon) + 3
+		// " icon  " = icon + 3
+		return TextWidth(item.Icon) + 3
 	}
-	// " icon  label " = runeCount + 2 (gap) + label + 2 (padding)
-	return utf8.RuneCountInString(item.Icon) + utf8.RuneCountInString(item.Label) + 4 + extra
+	// " icon  label " = icon + 2 (gap) + label + 2 (padding)
+	return TextWidth(item.Icon) + TextWidth(item.Label) + 4 + extra
 }

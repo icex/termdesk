@@ -3,7 +3,7 @@ package widget
 import (
 	"strings"
 
-	"github.com/mattn/go-runewidth"
+	"github.com/icex/termdesk/internal/textwidth"
 )
 
 // Widget is a topbar status indicator with rendering and optional color coding.
@@ -113,7 +113,7 @@ func (b *Bar) Render() string {
 
 // DisplayWidth returns the visual terminal width of the widget bar string.
 func (b *Bar) DisplayWidth() int {
-	return DisplayWidth(b.Render())
+	return textwidth.String(b.Render())
 }
 
 // RenderZones returns clickable zones with absolute X positions.
@@ -136,15 +136,9 @@ func (b *Bar) RenderZones(totalWidth int) []Zone {
 		}
 		first = false
 		// Zone covers " widget " (space + content + space)
-		zoneW := DisplayWidth(s) + 2
+		zoneW := textwidth.String(s) + 2
 		zones = append(zones, Zone{Start: x, End: x + zoneW, Type: w.Name()})
 		x += zoneW
 	}
 	return zones
-}
-
-// DisplayWidth returns the visual terminal width of a string
-// using go-runewidth for accurate character width measurement.
-func DisplayWidth(s string) int {
-	return runewidth.StringWidth(s)
 }

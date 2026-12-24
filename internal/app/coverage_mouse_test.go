@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/icex/termdesk/internal/contextmenu"
 	"github.com/icex/termdesk/internal/terminal"
+	"github.com/icex/termdesk/internal/textwidth"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
 )
@@ -510,7 +511,7 @@ func TestCovMouseClickModalTabClick(t *testing.T) {
 	}
 
 	// Click on a position in the tab row to switch to a different tab.
-	firstTabW := runeLen(m.modal.TabLabel(0)) + 2
+	firstTabW := textwidth.String(m.modal.TabLabel(0)) + 2
 	click := tea.MouseClickMsg(tea.Mouse{
 		X:      bounds.StartX + 1 + bounds.HPad + firstTabW + 1,
 		Y:      bounds.TabRow,

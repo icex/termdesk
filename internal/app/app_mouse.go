@@ -10,6 +10,7 @@ import (
 	"github.com/icex/termdesk/internal/contextmenu"
 	"github.com/icex/termdesk/internal/launcher"
 	"github.com/icex/termdesk/internal/settings"
+	"github.com/icex/termdesk/internal/textwidth"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
 )
@@ -110,7 +111,7 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 	// If confirm dialog is showing, check for button clicks
 	if m.confirmClose != nil {
 		// Match lipgloss dialog dimensions: innerW + 2 (border), 5 rows (border+title+sep+buttons+border)
-		innerW := runeLen(m.confirmClose.Title) + 4
+		innerW := textwidth.String(m.confirmClose.Title) + 4
 		if innerW < 26 {
 			innerW = 26
 		}

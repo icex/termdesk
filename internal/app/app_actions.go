@@ -6,13 +6,13 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/internal/launcher"
 	"github.com/icex/termdesk/internal/logging"
 	"github.com/icex/termdesk/internal/settings"
+	"github.com/icex/termdesk/internal/textwidth"
 	"github.com/icex/termdesk/internal/widget"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
@@ -1061,7 +1061,7 @@ func (m Model) handleSettingsClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 			} else if item.Type == settings.TypeChoice {
 				// Compute where the value string starts (must match render_settings.go layout)
 				valStr := "◀ " + item.StrVal + " ▶"
-				valW := utf8.RuneCountInString(valStr)
+				valW := textwidth.String(valStr)
 				labelW := innerW - 8 - valW
 				if labelW < 10 {
 					labelW = 10

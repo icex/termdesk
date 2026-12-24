@@ -9,6 +9,7 @@ import (
 
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/internal/terminal"
+	"github.com/icex/termdesk/internal/textwidth"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
 )
@@ -184,11 +185,11 @@ func renderWindowChrome(buf *Buffer, w *window.Window, theme config.Theme, hover
 	// Place title text and buttons on the center row of the title bar
 	titleRow := r.Y + tbh/2
 
-	closeW := runeLen(theme.CloseButton)
-	minW := runeLen(theme.MinButton)
-	maxW := runeLen(theme.MaxButton)
-	snapLW := runeLen(theme.SnapLeftButton)
-	snapRW := runeLen(theme.SnapRightButton)
+	closeW := textwidth.String(theme.CloseButton)
+	minW := textwidth.String(theme.MinButton)
+	maxW := textwidth.String(theme.MaxButton)
+	snapLW := textwidth.String(theme.SnapLeftButton)
+	snapRW := textwidth.String(theme.SnapRightButton)
 	buttonsW := closeW + minW
 	if w.Resizable {
 		buttonsW += maxW + snapLW + snapRW
@@ -198,9 +199,9 @@ func renderWindowChrome(buf *Buffer, w *window.Window, theme config.Theme, hover
 		borderInset = 0
 	}
 	titleSpace := r.Width - 2*borderInset - buttonsW
-	// Build title with optional icon prefix
-	iconPrefix := ""
-	var iconFg color.Color
+	// The title follows an icon in its own color, and a yellow bell if the
+	// window is not focused and has rung it.
+	iconPrefix, iconFg := "", titleFg
 	if w.Icon != "" {
 		iconPrefix = w.Icon + "  "
 		if w.IconColor != "" {
@@ -210,49 +211,21 @@ func renderWindowChrome(buf *Buffer, w *window.Window, theme config.Theme, hover
 			}
 		}
 	}
-	title := w.Title
-	// Prepend bell icon for unfocused windows with active bell
 	bellPrefix := ""
 	if w.HasBell && !w.Focused {
 		bellPrefix = "\U000F0027 " // 󰀧 bell icon
 	}
-	fullTitle := iconPrefix + bellPrefix + title
-	fullRunes := []rune(fullTitle)
-	if len(fullRunes) > titleSpace {
-		if titleSpace > 3 {
-			fullTitle = string(fullRunes[:titleSpace-3]) + "..."
-		} else if titleSpace > 0 {
-			fullTitle = string(fullRunes[:titleSpace])
-		} else {
-			fullTitle = ""
-		}
+	text := truncateText(iconPrefix+bellPrefix+w.Title, titleSpace)
+	titleX := buf.SetText(r.X+borderInset, titleRow, " ", titleFg, titleBg, 0)
+	if rest, ok := strings.CutPrefix(text, iconPrefix); ok {
+		titleX = buf.SetText(titleX, titleRow, iconPrefix, iconFg, titleBg, AttrBold)
+		text = rest
 	}
-	titleX := r.X + borderInset
-	curX := titleX
-	// Leading space
-	buf.SetCell(curX, titleRow, ' ', titleFg, titleBg, 0)
-	curX++
-	if iconFg != nil && w.Icon != "" && len([]rune(fullTitle)) >= len([]rune(iconPrefix)) {
-		// Render icon in its own color
-		buf.SetStringCA(curX, titleRow, w.Icon+"  ", iconFg, titleBg, AttrBold)
-		curX += utf8.RuneCountInString(w.Icon) + 2
-		// Render bell icon in yellow if present
-		if bellPrefix != "" {
-			buf.SetStringCA(curX, titleRow, bellPrefix, levelYellow, titleBg, AttrBold)
-			curX += utf8.RuneCountInString(bellPrefix)
-		}
-		// Render remaining title text
-		remaining := string([]rune(fullTitle)[min(len([]rune(fullTitle)), len([]rune(iconPrefix))+len([]rune(bellPrefix))):])
-		buf.SetStringCA(curX, titleRow, remaining+" ", titleFg, titleBg, AttrBold)
-	} else if bellPrefix != "" {
-		// No icon but has bell — render bell in yellow, then title
-		buf.SetStringCA(curX, titleRow, bellPrefix, levelYellow, titleBg, AttrBold)
-		curX += utf8.RuneCountInString(bellPrefix)
-		remaining := string([]rune(fullTitle)[min(len([]rune(fullTitle)), len([]rune(bellPrefix))):])
-		buf.SetStringCA(curX, titleRow, remaining+" ", titleFg, titleBg, AttrBold)
-	} else {
-		buf.SetStringCA(curX, titleRow, fullTitle+" ", titleFg, titleBg, AttrBold)
+	if rest, ok := strings.CutPrefix(text, bellPrefix); ok {
+		titleX = buf.SetText(titleX, titleRow, bellPrefix, levelYellow, titleBg, AttrBold)
+		text = rest
 	}
+	buf.SetText(titleX, titleRow, text+" ", titleFg, titleBg, AttrBold)
 
 	// Compute button hover colors — if accent blends into title bar, invert title colors instead
 	btnHoverFg, btnHoverBg := c.AccentFg, c.AccentColor
@@ -286,9 +259,9 @@ func renderWindowChrome(buf *Buffer, w *window.Window, theme config.Theme, hover
 		if hoverZone == window.HitMaxButton {
 			maxFg, maxBg = btnHoverFg, btnHoverBg
 		}
-		buf.SetStringC(snapLX, titleRow, theme.SnapLeftButton, snapLFg, snapLBg)
-		buf.SetStringC(snapRX, titleRow, theme.SnapRightButton, snapRFg, snapRBg)
-		buf.SetStringC(maxX, titleRow, maxStr, maxFg, maxBg)
+		buf.SetText(snapLX, titleRow, theme.SnapLeftButton, snapLFg, snapLBg, 0)
+		buf.SetText(snapRX, titleRow, theme.SnapRightButton, snapRFg, snapRBg, 0)
+		buf.SetText(maxX, titleRow, maxStr, maxFg, maxBg, 0)
 	}
 	minFg, minBg := titleFg, titleBg
 	if w.Focused && c.MinButtonFg != nil {
@@ -304,8 +277,8 @@ func renderWindowChrome(buf *Buffer, w *window.Window, theme config.Theme, hover
 	if hoverZone == window.HitCloseButton {
 		closeFg, closeBg = c.ButtonFg, c.ButtonNoBg
 	}
-	buf.SetStringC(minX, titleRow, theme.MinButton, minFg, minBg)
-	buf.SetStringC(closeX, titleRow, theme.CloseButton, closeFg, closeBg)
+	buf.SetText(minX, titleRow, theme.MinButton, minFg, minBg, 0)
+	buf.SetText(closeX, titleRow, theme.CloseButton, closeFg, closeBg, 0)
 
 	// Draw bottom border and side borders (skip when maximized)
 	if !maximized {
@@ -360,23 +333,10 @@ func renderWindowTerminalContentWithSnapshot(buf *Buffer, w *window.Window, them
 			maxScroll = copySnap.ScrollbackLen()
 		}
 		indicator := fmt.Sprintf(" [↑ %d/%d] ", scrollOffset, maxScroll)
-		indicatorRunes := []rune(indicator)
-		borderY := w.Rect.Bottom() - 1
-		startX := w.Rect.X + (w.Rect.Width-len(indicatorRunes))/2
-		indFg, indBg := c.ActiveBorderFg, c.ActiveBorderBg
-		minX := w.Rect.X
-		maxX := w.Rect.Right() - 1
-		if w.IsMaximized() {
-			// No bottom border — overlay on last content row
-			minX = contentRect.X - 1
-			maxX = contentRect.Right()
-		}
-		for i, ch := range indicatorRunes {
-			x := startX + i
-			if x > minX && x < maxX {
-				buf.SetCell(x, borderY, ch, indFg, indBg, 0)
-			}
-		}
+		// A maximized window has no border, it covers the last row of the content.
+		indicator = textwidth.Truncate(indicator, contentRect.Width, "")
+		startX := w.Rect.X + (w.Rect.Width-textwidth.String(indicator))/2
+		buf.SetText(startX, w.Rect.Bottom()-1, indicator, c.ActiveBorderFg, c.ActiveBorderBg, 0)
 	}
 
 	// Buffer-based cursor: make cursor position visually distinct as a fallback.
@@ -385,24 +345,12 @@ func renderWindowTerminalContentWithSnapshot(buf *Buffer, w *window.Window, them
 	// cursor cell is always visible even when apps like powerlevel10k set
 	// specific colors that might make a simple fg/bg swap invisible.
 	if w.Focused && !term.IsCursorHidden() && scrollOffset == 0 {
+		// Use accent color for guaranteed cursor visibility.
+		// A simple fg/bg swap can produce invisible cursors when
+		// terminal apps (p10k, starship) use colors close to the
+		// terminal background or when cells have nil/default colors.
 		cx, cy := term.CursorPosition()
-		sx := contentRect.X + cx
-		sy := contentRect.Y + cy
-		if sx >= contentRect.X && sx < contentRect.Right() &&
-			sy >= contentRect.Y && sy < contentRect.Bottom() &&
-			sx >= 0 && sx < buf.Width && sy >= 0 && sy < buf.Height {
-			cell := &buf.Cells[sy][sx]
-			if cell.Width == 0 {
-				cell.Char = ' '
-				cell.Width = 1
-			}
-			// Use accent color for guaranteed cursor visibility.
-			// A simple fg/bg swap can produce invisible cursors when
-			// terminal apps (p10k, starship) use colors close to the
-			// terminal background or when cells have nil/default colors.
-			cell.Fg = c.AccentFg
-			cell.Bg = c.AccentColor
-		}
+		highlightCursor(buf, contentRect, cx, cy, theme)
 	}
 
 	// Fade unfocused windows toward the desktop background. Both fg and bg
@@ -466,254 +414,62 @@ func renderTerminalContentWithSnapshot(buf *Buffer, area geometry.Rect, term *te
 	if term == nil {
 		return
 	}
-	snap, termW, termH := term.SnapshotScreen()
+	var screen [][]terminal.ScreenCell
+	historyLine := term.ScrollbackLine
 	if copySnap != nil {
-		snap = copySnap.Screen
-		termW = copySnap.Width
-		termH = copySnap.Height
-	} else if snap == nil {
-		termW = term.Width()
-		termH = term.Height()
+		screen, historyLine = copySnap.Screen, copySnap.ScrollbackLine
+	} else {
+		screen, _, _ = term.SnapshotScreen()
 	}
+	for dy := range area.Height {
+		var cells []terminal.ScreenCell
+		if dy < scrollOffset {
+			cells = historyLine(scrollOffset - 1 - dy) // line 0 is the one just above the screen
+		} else if at := dy - max(scrollOffset, 0); at < len(screen) {
+			cells = screen[at]
+		}
+		drawTerminalRow(buf, area.X, area.Y+dy, area.Width, cells, defaultFg, defaultBg)
+	}
+}
 
-	if scrollOffset <= 0 {
-		// Live view — render directly from emulator.
-		// Nil-bg cells use defaultBg (theme ContentBg), which matches the
-		// emulator's default set by SetDefaultColors(). Apps that want a
-		// specific background set it via SGR — those cells already have
-		// explicit Bg colors. Using the theme bg for nil cells is correct:
-		// it's what the terminal "default background" means, same as any
-		// real terminal emulator.
-		emuBg := defaultBg
-
-		// Render the FULL content area. For cells beyond the terminal grid,
-		// fill with emuBg to match the terminal's background.
-		for dy := 0; dy < area.Height; dy++ {
-			dx := 0
-			for dx < area.Width {
-				bx, by := area.X+dx, area.Y+dy
-				// Bounds check
-				if bx < 0 || bx >= buf.Width || by < 0 || by >= buf.Height {
-					dx++
-					continue
+// drawTerminalRow draws a row of a terminal, filled up with blanks to width.
+func drawTerminalRow(buf *Buffer, x, y, width int, cells []terminal.ScreenCell, defaultFg, defaultBg color.Color) {
+	for dx := 0; dx < width; {
+		cell := Cell{Char: ' ', Fg: defaultFg, Bg: defaultBg, Width: 1}
+		if dx < len(cells) && cells[dx].Width != 0 {
+			src := &cells[dx]
+			if src.Fg != nil {
+				cell.Fg = src.Fg
+			}
+			if src.Bg != nil {
+				cell.Bg = src.Bg
+			}
+			cell.Attrs = src.Attrs
+			// A wide character that does not fit would cover the border.
+			if w := max(int(src.Width), 1); dx+w <= width {
+				cell.Width = int8(w)
+				cell.Char = firstRune(src.Content)
+				if len(src.Content) > utf8.RuneLen(cell.Char) {
+					cell.Content = stripVS16(src.Content, w)
 				}
-				// Beyond terminal grid — fill with emulator background
-				if dy >= termH || dx >= termW {
-					buf.Cells[by][bx] = Cell{Char: ' ', Fg: defaultFg, Bg: emuBg, Width: 1}
-					dx++
-					continue
-				}
-
-				var cell terminal.ScreenCell
-				if snap != nil && dy < len(snap) && dx < len(snap[dy]) {
-					cell = snap[dy][dx]
-				} else if snap == nil {
-					if c := term.CellAt(dx, dy); c != nil {
-						cell = terminal.ScreenCell{
-							Content: c.Content,
-							Fg:      c.Style.Fg,
-							Bg:      c.Style.Bg,
-							Attrs:   c.Style.Attrs,
-							Width:   int8(c.Width),
-						}
-					}
-				}
-
-				// Get character width - wide characters (CJK) have Width > 1
-				w := cell.Width
-				if w == 0 {
-					// Uninitialized cell: fill with emulator bg to prevent bleed-through
-					buf.Cells[by][bx] = Cell{Char: ' ', Fg: defaultFg, Bg: emuBg, Width: 1}
-					dx++
-					continue
-				}
-				if w < 0 {
-					w = 1
-				}
-
-				ch := firstRune(cell.Content)
-				bg := cell.Bg
-				if bg == nil {
-					bg = emuBg
-				}
-				fg := cell.Fg
-				if fg == nil {
-					fg = defaultFg
-				}
-
-				// Clip wide characters that would extend past the content area.
-				// Without this, BufferToString skips the border cell (Width>1
-				// causes x to jump past it), making text overflow into the border.
-				clippedContent := ""
-				if int(w) > 1 && dx+int(w) > area.Width {
-					ch = ' '
-					w = 1
-				} else if len(cell.Content) > utf8.RuneLen(ch) {
-					clippedContent = stripVS16(cell.Content, int(w))
-				}
-
-				// Write cell within content area bounds.
-				if bx >= area.X && bx < area.X+area.Width && by >= area.Y && by < area.Y+area.Height {
-					c := Cell{Char: ch, Fg: fg, Bg: bg, Attrs: cell.Attrs, Width: w, Content: clippedContent}
-					buf.Cells[by][bx] = c
-				}
-
-				// Advance by character width (1 for normal, 2 for wide characters)
-				// This skips the continuation cell that the VT emulator places for wide chars
-				dx += int(w)
 			}
 		}
+		buf.put(x+dx, y, cell)
+		dx += int(cell.Width)
+	}
+}
+
+// highlightCursor marks the character at a position of an area.
+func highlightCursor(buf *Buffer, area geometry.Rect, x, y int, theme config.Theme) {
+	x, y = x+area.X, y+area.Y
+	if x < max(area.X, 0) || x >= min(area.Right(), buf.Width) || y < max(area.Y, 0) || y >= min(area.Bottom(), buf.Height) {
 		return
 	}
-
-	// Scrollback view: compose scrollback lines + visible screen
-	// scrollOffset=5, screen height=24 → show 5 scrollback lines at top + top 19 emulator rows
-	scrollLines := scrollOffset
-	if scrollLines > area.Height {
-		scrollLines = area.Height
+	if x > area.X && x > 0 && buf.Cells[y][x].Width == 0 {
+		x-- // on the second half of a wide character
 	}
-	emuLines := area.Height - scrollLines
-
-	// Use theme default for nil cells in scrollback view too.
-	fillBg := defaultBg
-
-	// Render scrollback lines at the top
-	for dy := 0; dy < scrollLines; dy++ {
-		// scrollback offset: most recent scrollback line = offset 0
-		// We want the topmost display row to show the oldest of the visible scrollback range
-		sbIdx := scrollOffset - 1 - dy
-		line := term.ScrollbackLine(sbIdx)
-		if copySnap != nil {
-			line = copySnap.ScrollbackLine(sbIdx)
-		}
-		dx := 0
-		for dx < area.Width {
-			if line != nil && dx < len(line) {
-				sc := line[dx]
-
-				// Get character width
-				w := int(sc.Width)
-				// Skip continuation cells
-				if w == 0 {
-					dx++
-					continue
-				}
-				if w < 0 {
-					w = 1
-				}
-
-				ch := firstRune(sc.Content)
-				bg := sc.Bg
-				if bg == nil {
-					bg = fillBg
-				}
-				fg := sc.Fg
-				if fg == nil {
-					fg = defaultFg
-				}
-
-				// Clip wide characters at content area edge
-				clippedContent := ""
-				if w > 1 && dx+w > area.Width {
-					ch = ' '
-					w = 1
-				} else if len(sc.Content) > utf8.RuneLen(ch) {
-					clippedContent = stripVS16(sc.Content, w)
-				}
-
-				bx, by := area.X+dx, area.Y+dy
-				if bx >= 0 && bx < buf.Width && by >= 0 && by < buf.Height {
-					c := Cell{Char: ch, Fg: fg, Bg: bg, Attrs: sc.Attrs, Width: int8(w), Content: clippedContent}
-					buf.Cells[by][bx] = c
-				}
-
-				// Advance by character width
-				dx += w
-			} else {
-				buf.SetCell(area.X+dx, area.Y+dy, ' ', defaultFg, fillBg, 0)
-				dx++
-			}
-		}
-	}
-
-	// Render emulator rows below the scrollback
-	maxRows := emuLines
-	if termH < maxRows {
-		maxRows = termH
-	}
-
-	for dy := 0; dy < maxRows; dy++ {
-		dx := 0
-		for dx < area.Width {
-			bx, by := area.X+dx, area.Y+scrollLines+dy
-			// Bounds check
-			if bx < 0 || bx >= buf.Width || by < 0 || by >= buf.Height {
-				dx++
-				continue
-			}
-			// Beyond terminal grid — fill with detected app background
-			if dx >= termW {
-				buf.Cells[by][bx] = Cell{Char: ' ', Fg: defaultFg, Bg: fillBg, Width: 1}
-				dx++
-				continue
-			}
-
-			var cell terminal.ScreenCell
-			if snap != nil && dy < len(snap) && dx < len(snap[dy]) {
-				cell = snap[dy][dx]
-			} else if snap == nil {
-				if c := term.CellAt(dx, dy); c != nil {
-					cell = terminal.ScreenCell{
-						Content: c.Content,
-						Fg:      c.Style.Fg,
-						Bg:      c.Style.Bg,
-						Attrs:   c.Style.Attrs,
-						Width:   int8(c.Width),
-					}
-				}
-			}
-
-			// Get character width - wide characters (CJK) have Width > 1
-			w := cell.Width
-			if w == 0 {
-				// Uninitialized cell: fill with detected app bg
-				buf.Cells[by][bx] = Cell{Char: ' ', Fg: defaultFg, Bg: fillBg, Width: 1}
-				dx++
-				continue
-			}
-			if w < 0 {
-				w = 1
-			}
-
-			ch := firstRune(cell.Content)
-			bg := cell.Bg
-			if bg == nil {
-				bg = fillBg
-			}
-			fg := cell.Fg
-			if fg == nil {
-				fg = defaultFg
-			}
-
-			// Clip wide characters at content area edge
-			clippedContent := ""
-			if int(w) > 1 && dx+int(w) > area.Width {
-				ch = ' '
-				w = 1
-			} else if len(cell.Content) > utf8.RuneLen(ch) {
-				clippedContent = cell.Content
-			}
-
-			// Double-check bounds before writing
-			if bx >= area.X && bx < area.X+area.Width && by >= area.Y && by < area.Y+area.Height {
-				c := Cell{Char: ch, Fg: fg, Bg: bg, Attrs: cell.Attrs, Width: w, Content: clippedContent}
-				buf.Cells[by][bx] = c
-			}
-
-			// Advance by character width (1 for normal, 2 for wide characters)
-			dx += int(w)
-		}
-	}
+	c := theme.C()
+	buf.Cells[y][x].Fg, buf.Cells[y][x].Bg = c.AccentFg, c.AccentColor
 }
 
 // renderSearchHighlights highlights all search matches in the visible viewport.
@@ -887,7 +643,8 @@ func renderCopySearchBarInRect(buf *Buffer, cr geometry.Rect, theme config.Theme
 		}
 	}
 	text := " " + prefix + query + "\u2588" + countStr + " "
-	textW := utf8.RuneCountInString(text)
+	text = textwidth.TruncateLeft(text, cr.Width, "")
+	textW := textwidth.String(text)
 	barW := textW + 2
 	if barW < 20 {
 		barW = 20
@@ -906,15 +663,7 @@ func renderCopySearchBarInRect(buf *Buffer, cr geometry.Rect, theme config.Theme
 		}
 	}
 
-	textX := barX + (barW-textW)/2
-	col := 0
-	for _, ch := range text {
-		bx := textX + col
-		if bx >= 0 && bx < buf.Width && barY >= 0 && barY < buf.Height {
-			buf.Cells[barY][bx] = Cell{Char: ch, Fg: c.AccentFg, Bg: c.AccentColor, Width: 1}
-		}
-		col++
-	}
+	buf.SetText(barX+(barW-textW)/2, barY, text, c.AccentFg, c.AccentColor, 0)
 }
 
 // renderCopyCursor draws the copy mode cursor as a highlighted cell in the viewport.
@@ -923,21 +672,7 @@ func renderCopyCursor(buf *Buffer, contentRect geometry.Rect, cursorX, cursorY, 
 	if row < 0 || row >= contentH {
 		return
 	}
-	sx := contentRect.X + cursorX
-	sy := contentRect.Y + row
-	if sx < contentRect.X || sx >= contentRect.Right() || sy < contentRect.Y || sy >= contentRect.Bottom() {
-		return
-	}
-	if sx >= 0 && sx < buf.Width && sy >= 0 && sy < buf.Height {
-		c := theme.C()
-		cell := &buf.Cells[sy][sx]
-		if cell.Width == 0 {
-			cell.Char = ' '
-			cell.Width = 1
-		}
-		cell.Fg = c.AccentFg
-		cell.Bg = c.AccentColor
-	}
+	highlightCursor(buf, contentRect, cursorX, row, theme)
 }
 
 // renderWindowHints draws contextual keyboard shortcut hints in the bottom
@@ -975,29 +710,13 @@ func renderWindowHints(buf *Buffer, w *window.Window, theme config.Theme, mode I
 		hints = " " + kb.EnterTerminal + ":terminal  " + kb.NewTerminal + ":new  " + kb.CloseWindow + ":close  " + kb.Launcher + ":launcher  " + kb.NextWindow + ":next  " + kb.Help + ":help "
 	}
 
-	hintRunes := []rune(hints)
-	hintW := len(hintRunes)
-	// Clamp to available border width (leave 1 cell margin on each side)
-	maxW := r.Width - 2
-	if hintW > maxW {
-		hintRunes = hintRunes[:maxW]
-		hintW = maxW
-	}
-
 	c := theme.C()
-	borderFg := c.SubtleFg
 	borderBg := c.InactiveBorderBg
 	if w.Focused {
 		borderBg = c.ActiveBorderBg
 	}
-	borderY := r.Bottom() - 1
-	startX := r.X + 1
-	for i, ch := range hintRunes {
-		x := startX + i
-		if x >= 0 && x < buf.Width && borderY >= 0 && borderY < buf.Height {
-			buf.SetCell(x, borderY, ch, borderFg, borderBg, 0)
-		}
-	}
+	// Leave 1 cell margin on each side
+	buf.SetText(r.X+1, r.Bottom()-1, textwidth.Truncate(hints, r.Width-2, ""), c.SubtleFg, borderBg, 0)
 }
 
 // renderExitedOverlay draws a centered "Press r to restart, q to close" message
@@ -1009,29 +728,16 @@ func renderExitedOverlay(buf *Buffer, w *window.Window, theme config.Theme) {
 	}
 
 	msg := " Press r to restart, q to close "
-	msgRunes := []rune(msg)
-	msgW := len(msgRunes)
-	if msgW > cr.Width-2 {
-		msg = " r=restart q=close "
-		msgRunes = []rune(msg)
-		msgW = len(msgRunes)
+	if len(msg) > cr.Width-2 {
+		msg = textwidth.Truncate(" r=restart q=close ", cr.Width, "")
 	}
 
 	// Center the overlay message in the content area
-	overlayX := cr.X + (cr.Width-msgW)/2
+	overlayX := cr.X + (cr.Width-len(msg))/2
 	overlayY := cr.Y + cr.Height/2
-
-	if overlayY < 0 || overlayY >= buf.Height {
-		return
-	}
 
 	// Draw message with high-contrast styling
 	overlayBg := color.RGBA{R: 180, G: 30, B: 30, A: 255}
 	overlayFg := color.RGBA{R: 220, G: 220, B: 220, A: 255}
-	for i, ch := range msgRunes {
-		x := overlayX + i
-		if x >= 0 && x < buf.Width {
-			buf.SetCell(x, overlayY, ch, overlayFg, overlayBg, 0)
-		}
-	}
+	buf.SetText(overlayX, overlayY, msg, overlayFg, overlayBg, 0)
 }

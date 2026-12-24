@@ -38,7 +38,7 @@ func RenderDock(buf *Buffer, d *dock.Dock, theme config.Theme, animations []Anim
 	// and to skip the side fill when Pill mode is on.
 	firstX, lastX := -1, -1
 	for x, cell := range cells {
-		if cell.Char == 0 || cell.Padding {
+		if cell.Text == "" || cell.Padding {
 			continue
 		}
 		if firstX == -1 {
@@ -108,7 +108,7 @@ func RenderDock(buf *Buffer, d *dock.Dock, theme config.Theme, animations []Anim
 	}
 
 	for x, cell := range cells {
-		if cell.Char == 0 {
+		if cell.Text == "" {
 			continue
 		}
 		if d.Pill && cell.Padding {
@@ -116,7 +116,7 @@ func RenderDock(buf *Buffer, d *dock.Dock, theme config.Theme, animations []Anim
 			continue
 		}
 		fg, bg, attrs := styleDockCell(cell)
-		buf.SetCell(x, y, cell.Char, fg, bg, attrs)
+		buf.SetText(x, y, cell.Text, fg, bg, attrs)
 	}
 
 	// Pill caps — rounded ends on the outside of the item span. fg is the

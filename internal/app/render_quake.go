@@ -2,10 +2,10 @@ package app
 
 import (
 	"fmt"
-	"unicode/utf8"
 
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/internal/terminal"
+	"github.com/icex/termdesk/internal/textwidth"
 	"github.com/icex/termdesk/pkg/geometry"
 )
 
@@ -49,61 +49,7 @@ func renderQuakeTerminal(buf *Buffer, term *terminal.Terminal, theme config.Them
 			maxScroll = copySnap.ScrollbackLen()
 		}
 		indicator := fmt.Sprintf(" [↑ %d/%d] ", scrollOffset, maxScroll)
-		indicatorRunes := []rune(indicator)
-		startX := (width - len(indicatorRunes)) / 2
-		indFg, indBg := c.ActiveBorderFg, c.ActiveBorderBg
-		for i, ch := range indicatorRunes {
-			x := startX + i
-			if x >= 0 && x < buf.Width {
-				buf.SetCell(x, borderY, ch, indFg, indBg, 0)
-			}
-		}
-	}
-}
-
-// renderQuakeCopySearchBar draws the copy-mode search bar at the top of the quake area.
-func renderQuakeCopySearchBar(buf *Buffer, theme config.Theme, width int, query string, dir int, matchIdx, matchCount int) {
-	if width <= 0 {
-		return
-	}
-	prefix := "/"
-	if dir < 0 {
-		prefix = "?"
-	}
-	countStr := ""
-	if query != "" {
-		if matchCount > 0 {
-			countStr = fmt.Sprintf(" [%d/%d]", matchIdx+1, matchCount)
-		} else {
-			countStr = " [0/0]"
-		}
-	}
-	text := " " + prefix + query + "\u2588" + countStr + " "
-	textW := utf8.RuneCountInString(text)
-	barW := textW + 2
-	if barW < 20 {
-		barW = 20
-	}
-	if barW > width {
-		barW = width
-	}
-	barX := (width - barW) / 2
-	barY := 0
-
-	c := theme.C()
-	for dx := 0; dx < barW; dx++ {
-		bx := barX + dx
-		if bx >= 0 && bx < buf.Width && barY >= 0 && barY < buf.Height {
-			buf.Cells[barY][bx] = Cell{Char: ' ', Fg: c.AccentFg, Bg: c.AccentColor, Width: 1}
-		}
-	}
-	textX := barX + (barW-textW)/2
-	col := 0
-	for _, ch := range text {
-		bx := textX + col
-		if bx >= 0 && bx < buf.Width && barY >= 0 && barY < buf.Height {
-			buf.Cells[barY][bx] = Cell{Char: ch, Fg: c.AccentFg, Bg: c.AccentColor, Width: 1}
-		}
-		col++
+		startX := (width - textwidth.String(indicator)) / 2
+		buf.SetText(startX, borderY, indicator, c.ActiveBorderFg, c.ActiveBorderBg, 0)
 	}
 }

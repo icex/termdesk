@@ -7,6 +7,7 @@ import (
 	"github.com/icex/termdesk/internal/contextmenu"
 	"github.com/icex/termdesk/internal/notification"
 	"github.com/icex/termdesk/internal/terminal"
+	"github.com/icex/termdesk/internal/textwidth"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
 )
@@ -979,7 +980,7 @@ func TestMouseClickConfirmDialogNoButton(t *testing.T) {
 		Selected: 0,
 	}
 
-	innerW := runeLen("Close?") + 4
+	innerW := textwidth.String("Close?") + 4
 	if innerW < 26 {
 		innerW = 26
 	}
@@ -1012,7 +1013,7 @@ func TestMouseClickConfirmDialogYesButton(t *testing.T) {
 		Selected: 0,
 	}
 
-	innerW := runeLen("Close?") + 4
+	innerW := textwidth.String("Close?") + 4
 	if innerW < 26 {
 		innerW = 26
 	}
@@ -1985,17 +1986,17 @@ func TestMenuBarWidgetsReactWhereDrawn(t *testing.T) {
 		}
 		buf := NewBuffer(width, 30, "")
 		RenderMenuBar(buf, m.menuBar, m.theme, m.inputMode, false, "", -1)
-		badge := width - runeLen(modeBadge(ModeNormal))
+		badge := width - textwidth.String(modeBadge(ModeNormal))
 		for x := range badge {
 			row := ""
-			for _, c := range buf.Cells[0][x : x+min(runeLen(text), width-x)] {
+			for _, c := range buf.Cells[0][x : x+min(textwidth.String(text), width-x)] {
 				row += string(c.Char)
 			}
-			if row != text || x+runeLen(text) > badge {
+			if row != text || x+textwidth.String(text) > badge {
 				continue
 			}
 			visible++
-			for _, hit := range []int{x, x + runeLen(text) - 1} {
+			for _, hit := range []int{x, x + textwidth.String(text) - 1} {
 				updated, _ := m.Update(tea.MouseMotionMsg{X: hit, Y: 0})
 				if got := updated.(Model).hoverWidgetName; got != "notification" {
 					t.Errorf("width %d: hovering column %d highlights %q", width, hit, got)

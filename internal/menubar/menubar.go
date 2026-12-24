@@ -7,6 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/icex/termdesk/internal/apps/registry"
 	"github.com/icex/termdesk/internal/config"
+	"github.com/icex/termdesk/internal/textwidth"
 	"github.com/icex/termdesk/internal/widget"
 )
 
@@ -431,9 +432,9 @@ func (mb *MenuBar) Render(width int) string {
 	// Right side: indicators + clock
 	right := mb.renderRight()
 
-	// Pad the middle — use DisplayWidth for right side (Nerd Font icons are 2 cells)
-	rightW := widget.DisplayWidth(right)
-	padding := width - len([]rune(left)) - rightW
+	// Pad the middle
+	rightW := textwidth.String(right)
+	padding := width - textwidth.String(left) - rightW
 	if padding < 0 {
 		padding = 0
 	}
@@ -513,7 +514,7 @@ func (mb *MenuBar) DropdownDimensions() (int, int) {
 		if isSeparator(item) {
 			continue
 		}
-		w := len([]rune(item.Label)) + 2
+		w := textwidth.String(item.Label) + 2
 		if item.Shortcut != "" {
 			w += len(item.Shortcut) + 2
 		}
@@ -543,7 +544,7 @@ func (mb *MenuBar) RenderDropdownStyled(borderFg, bgColor, hoverFg, hoverBg, nor
 		if isSeparator(item) {
 			continue
 		}
-		w := len([]rune(item.Label)) + 2
+		w := textwidth.String(item.Label) + 2
 		if item.Shortcut != "" {
 			w += len(item.Shortcut) + 2
 		}
@@ -587,12 +588,12 @@ func (mb *MenuBar) RenderDropdownStyled(borderFg, bgColor, hoverFg, hoverBg, nor
 		if len(item.SubItems) > 0 {
 			// Submenu parent: show "►" arrow on right
 			arrow := "►"
-			gap := maxInnerW - len([]rune(label)) - len([]rune(arrow)) - 1
+			gap := maxInnerW - textwidth.String(label) - textwidth.String(arrow) - 1
 			if gap < 1 {
 				gap = 1
 			}
 			content := label + strings.Repeat(" ", gap) + arrow
-			for len([]rune(content)) < maxInnerW {
+			for textwidth.String(content) < maxInnerW {
 				content += " "
 			}
 			if isHover {
@@ -601,23 +602,23 @@ func (mb *MenuBar) RenderDropdownStyled(borderFg, bgColor, hoverFg, hoverBg, nor
 				rows = append(rows, normalStyle.Render(content))
 			}
 		} else if item.Shortcut != "" {
-			gap := maxInnerW - len([]rune(label)) - len(item.Shortcut) - 1
+			gap := maxInnerW - textwidth.String(label) - len(item.Shortcut) - 1
 			if gap < 1 {
 				gap = 1
 			}
 			if isHover {
 				content := label + strings.Repeat(" ", gap) + item.Shortcut
-				for len([]rune(content)) < maxInnerW {
+				for textwidth.String(content) < maxInnerW {
 					content += " "
 				}
 				rows = append(rows, hoverStyle.Render(content))
 			} else {
 				labelPart := label + strings.Repeat(" ", gap)
-				rows = append(rows, normalStyle.Render(labelPart)+shortcutStyle.Render(item.Shortcut+strings.Repeat(" ", maxInnerW-len([]rune(labelPart))-len(item.Shortcut))))
+				rows = append(rows, normalStyle.Render(labelPart)+shortcutStyle.Render(item.Shortcut+strings.Repeat(" ", maxInnerW-textwidth.String(labelPart)-len(item.Shortcut))))
 			}
 		} else {
 			content := label
-			for len([]rune(content)) < maxInnerW {
+			for textwidth.String(content) < maxInnerW {
 				content += " "
 			}
 			if isHover {
@@ -663,7 +664,7 @@ func (mb *MenuBar) dropdownInnerWidth() int {
 		if isSeparator(item) {
 			continue
 		}
-		w := len([]rune(item.Label)) + 2
+		w := textwidth.String(item.Label) + 2
 		if item.Shortcut != "" {
 			w += len(item.Shortcut) + 2
 		}
@@ -689,7 +690,7 @@ func (mb *MenuBar) SubMenuDimensions() (int, int) {
 		if isSeparator(sub) {
 			continue
 		}
-		w := len([]rune(sub.Label)) + 4 // label + padding
+		w := textwidth.String(sub.Label) + 4 // label + padding
 		if w > maxW {
 			maxW = w
 		}
@@ -710,7 +711,7 @@ func (mb *MenuBar) RenderSubMenuStyled(borderFg, bgColor, hoverFg, hoverBg, norm
 		if isSeparator(sub) {
 			continue
 		}
-		w := len([]rune(sub.Label)) + 2
+		w := textwidth.String(sub.Label) + 2
 		if w > maxInnerW {
 			maxInnerW = w
 		}
@@ -740,7 +741,7 @@ func (mb *MenuBar) RenderSubMenuStyled(borderFg, bgColor, hoverFg, hoverBg, norm
 
 		isHover := mb.InSubMenu && i == mb.SubHoverIndex && !sub.Disabled
 		content := " " + sub.Label
-		for len([]rune(content)) < maxInnerW {
+		for textwidth.String(content) < maxInnerW {
 			content += " "
 		}
 		if isHover {
@@ -782,7 +783,7 @@ func (mb *MenuBar) RightZones(totalWidth int) []RightSideZone {
 	// Without enough room, Render puts the widgets right after the menu labels.
 	labelsW := 0
 	for _, m := range mb.Menus {
-		labelsW += len([]rune(m.Label)) + 2
+		labelsW += textwidth.String(m.Label) + 2
 	}
 	return mb.WidgetBar.RenderZones(max(totalWidth, labelsW+mb.WidgetBar.DisplayWidth()))
 }

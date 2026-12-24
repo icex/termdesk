@@ -8,7 +8,7 @@ import (
 	"sync"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/mattn/go-runewidth"
+	"github.com/icex/termdesk/internal/textwidth"
 )
 
 // hostEmojiWide is true when the host terminal renders emoji-capable characters
@@ -568,33 +568,27 @@ func BufferToString(buf *Buffer) string {
 				firstCell = false
 			}
 
-			// Control characters, lone combining marks and wide characters cut by
-			// the right edge would displace the rest of the frame.
+			// The rest of the row is displaced if a cell is not as wide as the
+			// host terminal will draw it.
 			var displayW int
 			if cell.Content != "" {
-				displayW = runewidth.StringWidth(cell.Content)
+				displayW = textwidth.String(cell.Content)
 			} else {
-				displayW = runewidth.RuneWidth(cell.Char)
+				displayW = textwidth.Rune(cell.Char)
 			}
+			advance := max(int(cell.Width), displayW, 1)
 			switch {
-			case displayW == 0 || x+displayW > buf.Width:
+			case displayW == 0, x+advance > buf.Width, cell.Width > 1 && buf.Cells[y][x+1].Width != 0:
+				// A control character, a lone combining mark, or half of a wide
+				// character, with the rest beyond the edge or under another window.
 				sb.WriteByte(' ')
-				displayW = 1
+				advance = 1
 			case cell.Content != "":
 				sb.WriteString(cell.Content)
 			default:
 				sb.WriteRune(cell.Char)
 			}
 
-			// Advance by the larger of cell.Width and the actual host-terminal
-			// display width. The VT emulator may underreport width for emoji.
-			advance := int(cell.Width)
-			if advance < 1 {
-				advance = 1
-			}
-			if displayW > advance {
-				advance = displayW
-			}
 			// When the host terminal renders emoji-capable characters as 2 cells
 			// (detected at startup via TERMDESK_EMOJI_WIDTH probe), compensate
 			// for the VT emulator reporting Width=1 due to PTY chunk splitting

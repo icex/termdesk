@@ -47,7 +47,7 @@ func (d DockItem) HasOwnIndicator() bool {
 
 // DockCell represents a single cell in the dock render output with styling info.
 type DockCell struct {
-	Char      rune
+	Text      string // one character, "" = second column of a wide one
 	Accent    bool   // true = use accent color (hovered item)
 	Special   bool   // true = use a distinct style (launcher/expose buttons)
 	Minimized bool   // true = minimized window item

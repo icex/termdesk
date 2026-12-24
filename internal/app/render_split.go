@@ -5,6 +5,7 @@ import (
 
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/internal/terminal"
+	"github.com/icex/termdesk/internal/textwidth"
 	"github.com/icex/termdesk/internal/window"
 )
 
@@ -62,37 +63,16 @@ func renderSplitWindow(buf *Buffer, w *window.Window, theme config.Theme,
 				maxScroll = copySnap.ScrollbackLen()
 			}
 			indicator := fmt.Sprintf(" [↑ %d/%d] ", paneScroll, maxScroll)
-			indicatorRunes := []rune(indicator)
-			indicatorW := len(indicatorRunes)
-			indY := p.Rect.Bottom() - 1
-			indX := p.Rect.X + (p.Rect.Width-indicatorW)/2
-			indFg, indBg := c.ActiveBorderFg, c.ActiveBorderBg
-			for i, ch := range indicatorRunes {
-				x := indX + i
-				if x >= p.Rect.X && x < p.Rect.Right() &&
-					x >= 0 && x < buf.Width && indY >= 0 && indY < buf.Height {
-					buf.SetCell(x, indY, ch, indFg, indBg, 0)
-				}
-			}
+			indicator = textwidth.Truncate(indicator, p.Rect.Width, "")
+			indX := p.Rect.X + (p.Rect.Width-textwidth.String(indicator))/2
+			buf.SetText(indX, p.Rect.Bottom()-1, indicator, c.ActiveBorderFg, c.ActiveBorderBg, 0)
 		}
 
 		// Cursor for focused pane only
 		isFocused := w.Focused && p.TermID == w.FocusedPane
 		if isFocused && showCursor && !term.IsCursorHidden() && paneScroll == 0 {
 			cx, cy := term.CursorPosition()
-			sx := p.Rect.X + cx
-			sy := p.Rect.Y + cy
-			if sx >= p.Rect.X && sx < p.Rect.Right() &&
-				sy >= p.Rect.Y && sy < p.Rect.Bottom() &&
-				sx >= 0 && sx < buf.Width && sy >= 0 && sy < buf.Height {
-				cell := &buf.Cells[sy][sx]
-				if cell.Width == 0 {
-					cell.Char = ' '
-					cell.Width = 1
-				}
-				cell.Fg = c.AccentFg
-				cell.Bg = c.AccentColor
-			}
+			highlightCursor(buf, p.Rect, cx, cy, theme)
 		}
 
 		// Dim unfocused panes slightly
@@ -179,11 +159,11 @@ func renderPaneBadge(buf *Buffer, w *window.Window, theme config.Theme) {
 		titleBg = c.ActiveTitleBg
 	}
 
-	closeW := runeLen(theme.CloseButton)
-	minW := runeLen(theme.MinButton)
-	maxW := runeLen(theme.MaxButton)
-	snapLW := runeLen(theme.SnapLeftButton)
-	snapRW := runeLen(theme.SnapRightButton)
+	closeW := textwidth.String(theme.CloseButton)
+	minW := textwidth.String(theme.MinButton)
+	maxW := textwidth.String(theme.MaxButton)
+	snapLW := textwidth.String(theme.SnapLeftButton)
+	snapRW := textwidth.String(theme.SnapRightButton)
 
 	borderInset := 1
 	if w.IsMaximized() {
@@ -198,8 +178,7 @@ func renderPaneBadge(buf *Buffer, w *window.Window, theme config.Theme) {
 
 	paneCount := w.SplitRoot.PaneCount()
 	paneBadge := fmt.Sprintf(" [%d] %s", paneCount, string(theme.BorderVertical))
-	paneBadgeW := len([]rune(paneBadge))
-	badgeX := leftmostBtnX - paneBadgeW
+	badgeX := leftmostBtnX - textwidth.String(paneBadge)
 
-	buf.SetStringC(badgeX, titleRow, paneBadge, c.SubtleFg, titleBg)
+	buf.SetText(badgeX, titleRow, paneBadge, c.SubtleFg, titleBg, 0)
 }

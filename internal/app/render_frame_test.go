@@ -2076,20 +2076,6 @@ func TestRenderDock_SeparatorStyling(t *testing.T) {
 	}
 }
 
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 // --- windowRenderCache.matches tests ---
 
 func TestWindowRenderCacheMatchesNilCache(t *testing.T) {

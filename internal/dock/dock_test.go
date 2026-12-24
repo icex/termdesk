@@ -337,7 +337,7 @@ func TestActiveCellOnlyForMatchingWindow(t *testing.T) {
 	win2End := win2Start + d.itemWidth(win2Idx)
 
 	for x := win1Start; x < win1End && x < len(cells); x++ {
-		if cells[x].Char != ' ' && !cells[x].Active {
+		if cells[x].Text != " " && !cells[x].Active {
 			t.Errorf("cell at %d in win-1 span should be active", x)
 			break
 		}
@@ -673,10 +673,10 @@ func TestIconsOnlyHoverCoversFullBlock(t *testing.T) {
 		t.Errorf("hover accent width = %d, want %d (first=%d last=%d)", accentWidth, expectedWidth, firstAccent, lastAccent)
 	}
 	// Verify: space, icon (continuation), space
-	if cells[firstAccent].Char != ' ' {
-		t.Errorf("first accent cell should be space, got %q", cells[firstAccent].Char)
+	if cells[firstAccent].Text != " " {
+		t.Errorf("first accent cell should be space, got %q", cells[firstAccent].Text)
 	}
-	if cells[lastAccent].Char != ' ' {
-		t.Errorf("last accent cell should be space, got %q", cells[lastAccent].Char)
+	if cells[lastAccent].Text != " " {
+		t.Errorf("last accent cell should be space, got %q", cells[lastAccent].Text)
 	}
 }

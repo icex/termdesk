@@ -6,6 +6,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/icex/termdesk/internal/config"
+	"github.com/icex/termdesk/internal/textwidth"
 )
 
 // RenderModal draws a scrollable modal overlay centered on the buffer.
@@ -26,35 +27,32 @@ func RenderModal(buf *Buffer, modal *ModalOverlay, theme config.Theme) {
 	}
 
 	// Calculate stable dimensions across all tabs
-	maxLineW := runeLen(modal.Title)
+	maxLineW := textwidth.String(modal.Title)
 	if hasTabBar {
 		// Ensure width fits all tab labels on one line
 		tabBarW := 0
 		for i := range modal.Tabs {
-			tabBarW += runeLen(modal.TabLabel(i)) + 2 // label + padding
+			tabBarW += textwidth.String(modal.TabLabel(i)) + 2 // label + padding
 		}
 		if tabBarW > maxLineW {
 			maxLineW = tabBarW
 		}
 		for _, tab := range modal.Tabs {
 			for _, line := range tab.Lines {
-				if w := runeLen(line); w > maxLineW {
+				if w := textwidth.String(line); w > maxLineW {
 					maxLineW = w
 				}
 			}
 		}
 	} else {
 		for _, line := range lines {
-			if w := runeLen(line); w > maxLineW {
+			if w := textwidth.String(line); w > maxLineW {
 				maxLineW = w
 			}
 		}
 	}
 	hPad := 3 // horizontal padding each side
-	innerW := maxLineW + 2*hPad
-	if innerW > buf.Width-6 {
-		innerW = buf.Width - 6
-	}
+	innerW := min(maxLineW+2*hPad, buf.Width-6)
 
 	maxTabLines := len(lines)
 	if hasTabBar {
@@ -162,11 +160,7 @@ func RenderModal(buf *Buffer, modal *ModalOverlay, theme config.Theme) {
 	for i := 0; i < visibleLines; i++ {
 		lineIdx := modal.ScrollY + i
 		if lineIdx < len(lines) {
-			line := lines[lineIdx]
-			lineRunes := []rune(line)
-			if len(lineRunes) > textW {
-				line = string(lineRunes[:textW])
-			}
+			line := textwidth.Truncate(lines[lineIdx], textW, "")
 			contentLines = append(contentLines, contentStyle.Render(line))
 		} else {
 			contentLines = append(contentLines, contentStyle.Render(""))

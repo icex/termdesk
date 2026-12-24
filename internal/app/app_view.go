@@ -157,7 +157,7 @@ func (m Model) View() tea.View {
 			}
 			renderCopyOverlaysCore(buf, cr, m.quakeTerminal, quakeSel, quakeScroll, m.theme)
 			if m.copySearchActive {
-				renderQuakeCopySearchBar(buf, m.theme, m.width, m.copySearchQuery, m.copySearchDir, m.copySearchMatchIdx, m.copySearchMatchCount)
+				renderCopySearchBarInRect(buf, geometry.Rect{Width: m.width, Height: 1}, m.theme, m.copySearchQuery, m.copySearchDir, m.copySearchMatchIdx, m.copySearchMatchCount)
 			}
 		}
 	}
@@ -224,13 +224,7 @@ func (m Model) View() tea.View {
 	if m.showResizeIndicator && !m.lastWindowSizeAt.IsZero() && time.Since(m.lastWindowSizeAt) < 2*time.Second {
 		sizeStr := fmt.Sprintf(" %dx%d ", m.width, m.height)
 		c := m.theme.C()
-		x := 1
-		y := 1
-		for i, ch := range sizeStr {
-			if x+i < buf.Width && y < buf.Height {
-				buf.SetCell(x+i, y, ch, c.AccentFg, c.AccentColor, 0)
-			}
-		}
+		buf.SetText(1, 1, sizeStr, c.AccentFg, c.AccentColor, 0)
 	}
 	// Performance overlay — drawn on top of everything, just before ANSI conversion.
 	renderPerfOverlay(buf, m.perf, m.theme)

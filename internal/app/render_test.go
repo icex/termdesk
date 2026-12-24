@@ -5,10 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mattn/go-runewidth"
-
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/internal/terminal"
+	"github.com/icex/termdesk/internal/textwidth"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
 )
@@ -52,9 +51,9 @@ func TestBufferSetOutOfBounds(t *testing.T) {
 	buf.Set(0, 5, 'X', "", "")
 }
 
-func TestBufferSetString(t *testing.T) {
+func TestBufferSetTextClips(t *testing.T) {
 	buf := NewBuffer(10, 5, "#000000")
-	buf.SetString(2, 1, "Hello", "#FFF", "#000")
+	buf.SetText(2, 1, "Hello", nil, nil, 0)
 	for i, ch := range "Hello" {
 		if buf.Cells[1][2+i].Char != ch {
 			t.Errorf("cell[1][%d] = %q, want %q", 2+i, buf.Cells[1][2+i].Char, ch)
@@ -64,7 +63,7 @@ func TestBufferSetString(t *testing.T) {
 
 func TestBufferSetStringClip(t *testing.T) {
 	buf := NewBuffer(5, 1, "#000000")
-	buf.SetString(3, 0, "Hello", "#FFF", "#000")
+	buf.SetText(3, 0, "Hello", nil, nil, 0)
 	// Only "He" should fit (positions 3 and 4)
 	if buf.Cells[0][3].Char != 'H' {
 		t.Error("expected H at (3,0)")
@@ -497,59 +496,6 @@ func TestRenderTerminalContentWithScrollback(t *testing.T) {
 
 // --- trimRunes tests ---
 
-func TestTrimRunesShortString(t *testing.T) {
-	// String shorter than max — return unchanged
-	if got := trimRunes("abc", 10); got != "abc" {
-		t.Errorf("trimRunes(\"abc\", 10) = %q, want \"abc\"", got)
-	}
-}
-
-func TestTrimRunesExactMax(t *testing.T) {
-	// String exactly at max — return unchanged
-	if got := trimRunes("abcde", 5); got != "abcde" {
-		t.Errorf("trimRunes(\"abcde\", 5) = %q, want \"abcde\"", got)
-	}
-}
-
-func TestTrimRunesTruncated(t *testing.T) {
-	// String longer than max — truncated with ellipsis
-	got := trimRunes("abcdefgh", 5)
-	if len([]rune(got)) > 5 {
-		t.Errorf("trimRunes result %q exceeds max 5 runes", got)
-	}
-	if !strings.Contains(got, "\u2026") && !strings.Contains(got, "...") {
-		t.Errorf("trimRunes result %q should contain ellipsis", got)
-	}
-}
-
-func TestTrimRunesMaxZero(t *testing.T) {
-	if got := trimRunes("abc", 0); got != "" {
-		t.Errorf("trimRunes(\"abc\", 0) = %q, want empty", got)
-	}
-}
-
-func TestTrimRunesMaxNegative(t *testing.T) {
-	if got := trimRunes("abc", -1); got != "" {
-		t.Errorf("trimRunes(\"abc\", -1) = %q, want empty", got)
-	}
-}
-
-func TestTrimRunesMaxOne(t *testing.T) {
-	got := trimRunes("abcdefgh", 1)
-	if got == "" {
-		t.Error("trimRunes with max=1 should return ellipsis, not empty")
-	}
-}
-
-func TestTrimRunesUnicode(t *testing.T) {
-	// Unicode string
-	got := trimRunes("\u4e16\u754c\u4f60\u597d\u554a", 3)
-	runeCount := len([]rune(got))
-	if runeCount > 3 {
-		t.Errorf("trimRunes unicode result has %d runes, max 3", runeCount)
-	}
-}
-
 // --- CopySnapshot tests ---
 
 func TestCopySnapshotScrollbackLineNilSnapshot(t *testing.T) {
@@ -948,7 +894,7 @@ func TestE2E_EmojiAlignmentThroughPTY(t *testing.T) {
 				found = true
 				break
 			}
-			w := runewidth.RuneWidth(r)
+			w := textwidth.Rune(r)
 			if w < 1 {
 				w = 1
 			}

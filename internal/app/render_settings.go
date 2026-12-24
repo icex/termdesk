@@ -2,11 +2,11 @@ package app
 
 import (
 	"strings"
-	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/internal/settings"
+	"github.com/icex/termdesk/internal/textwidth"
 )
 
 // RenderSettingsPanel draws the settings modal centered on the buffer.
@@ -113,7 +113,7 @@ func RenderSettingsPanel(buf *Buffer, panel *settings.Panel, theme config.Theme)
 
 		label := item.Label
 		// Pad label to align values on the right
-		labelW := innerW - 8 - utf8.RuneCountInString(valStr)
+		labelW := innerW - 8 - textwidth.String(valStr)
 		if labelW < 10 {
 			labelW = 10
 		}
@@ -121,7 +121,7 @@ func RenderSettingsPanel(buf *Buffer, panel *settings.Panel, theme config.Theme)
 		if len(labelRunes) > labelW {
 			label = string(labelRunes[:labelW-1]) + "…"
 		}
-		for utf8.RuneCountInString(label) < labelW {
+		for textwidth.String(label) < labelW {
 			label += " "
 		}
 

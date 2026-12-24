@@ -4,19 +4,18 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/icex/termdesk/internal/config"
+	"github.com/icex/termdesk/internal/textwidth"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
 )
-
 
 // renderExposeSearchBar draws the search/filter bar near the top of the exposé view.
 func renderExposeSearchBar(buf *Buffer, theme config.Theme, filter string, wa geometry.Rect) {
 	c := theme.C()
 	text := " \u2315 " + filter + "\u2588 " // ⌕ filter█
-	textW := utf8.RuneCountInString(text)
+	textW := textwidth.String(text)
 	barW := textW + 2 // 1 padding each side
 	if barW < 20 {
 		barW = 20
@@ -32,15 +31,7 @@ func renderExposeSearchBar(buf *Buffer, theme config.Theme, filter string, wa ge
 		}
 	}
 	// Draw text centered within bar
-	textX := barX + (barW-textW)/2
-	col := 0
-	for _, ch := range text {
-		bx := textX + col
-		if bx >= 0 && bx < buf.Width && barY >= 0 && barY < buf.Height {
-			buf.Cells[barY][bx] = Cell{Char: ch, Fg: c.AccentFg, Bg: c.AccentColor, Width: 1}
-		}
-		col++
-	}
+	buf.SetText(barX+(barW-textW)/2, barY, text, c.AccentFg, c.AccentColor, 0)
 }
 
 // renderExposeMiniWindow draws a single mini window preview at the given position.
@@ -93,58 +84,13 @@ func renderExposeMiniWindow(buf *Buffer, theme config.Theme, w *window.Window, x
 	fgColor := hexToColor(titleFg)
 	bgColor := hexToColor(contentBg)
 
-	title := w.Title
-	titleRunes := []rune(title)
-
-	if focused {
-		// Focused window: show title centered (no number)
-		if len(titleRunes) > innerW {
-			if innerW > 3 {
-				title = string(titleRunes[:innerW-3]) + "..."
-			} else if innerW > 0 {
-				title = string(titleRunes[:innerW])
-			} else {
-				title = ""
-			}
-		}
-		if title != "" {
-			titleX := x + 1 + (innerW-runeLen(title))/2
-			titleY := y + 1 + innerH/2
-			col := 0
-			for _, ch := range title {
-				bx := titleX + col
-				if bx >= 0 && bx < buf.Width && titleY >= 0 && titleY < buf.Height {
-					buf.Cells[titleY][bx] = Cell{Char: ch, Fg: fgColor, Bg: bgColor, Attrs: AttrBold, Width: 1}
-				}
-				col++
-			}
-		}
-	} else {
-		// Unfocused thumbnail: show "N: Title" centered
-		label := fmt.Sprintf("%d: %s", winNum, title)
-		labelRunes := []rune(label)
-		if len(labelRunes) > innerW {
-			if innerW > 3 {
-				label = string(labelRunes[:innerW-3]) + "..."
-			} else if innerW > 0 {
-				label = string(labelRunes[:innerW])
-			} else {
-				label = ""
-			}
-		}
-		if label != "" {
-			lx := x + 1 + (innerW-runeLen(label))/2
-			ly := y + 1 + innerH/2
-			col := 0
-			for _, ch := range label {
-				bx := lx + col
-				if bx >= 0 && bx < buf.Width && ly >= 0 && ly < buf.Height {
-					buf.Cells[ly][bx] = Cell{Char: ch, Fg: fgColor, Bg: bgColor, Width: 1}
-				}
-				col++
-			}
-		}
+	// Focused window: only the title. Thumbnails: "N: Title".
+	label, attrs := w.Title, uint8(AttrBold)
+	if !focused {
+		label, attrs = fmt.Sprintf("%d: %s", winNum, w.Title), 0
 	}
+	label = truncateText(label, innerW)
+	buf.SetText(x+1+(innerW-textwidth.String(label))/2, y+1+innerH/2, label, fgColor, bgColor, attrs)
 }
 
 // RenderExpose renders the exposé overview with the focused window centered and larger.
@@ -173,9 +119,9 @@ func RenderExpose(wm *window.Manager, theme config.Theme, filter string) *Buffer
 	}
 	if len(allVisible) == 0 {
 		msg := "No open windows"
-		x := (fullWidth - runeLen(msg)) / 2
+		x := (fullWidth - len(msg)) / 2
 		y := fullHeight / 2
-		buf.SetString(x, y, msg, theme.ActiveTitleFg, theme.DesktopBg)
+		buf.SetText(x, y, msg, hexToColor(theme.ActiveTitleFg), hexToColor(theme.DesktopBg), 0)
 		return buf
 	}
 	sort.Slice(allVisible, func(i, j int) bool { return allVisible[i].ID < allVisible[j].ID })

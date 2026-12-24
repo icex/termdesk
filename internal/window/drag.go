@@ -1,8 +1,7 @@
 package window
 
 import (
-	"unicode/utf8"
-
+	"github.com/icex/termdesk/internal/textwidth"
 	"github.com/icex/termdesk/pkg/geometry"
 )
 
@@ -155,7 +154,7 @@ func HitTest(w *Window, p geometry.Point, closeButtonWidth, maxButtonWidth int) 
 
 // HitTestWithTheme is a convenience that computes button widths from theme strings.
 func HitTestWithTheme(w *Window, p geometry.Point, closeButton, maxButton string) HitZone {
-	return HitTest(w, p, utf8.RuneCountInString(closeButton), utf8.RuneCountInString(maxButton))
+	return HitTest(w, p, textwidth.String(closeButton), textwidth.String(maxButton))
 }
 
 // DragModeForZone returns the appropriate drag mode for a hit zone.

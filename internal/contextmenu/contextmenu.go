@@ -1,6 +1,6 @@
 package contextmenu
 
-import "unicode/utf8"
+import "github.com/icex/termdesk/internal/textwidth"
 
 // KeyBindings holds the keybinding strings needed for context menu shortcuts.
 type KeyBindings struct {
@@ -36,9 +36,9 @@ type Item struct {
 func (m *Menu) InnerWidth() int {
 	maxW := 0
 	for _, item := range m.Items {
-		w := utf8.RuneCountInString(item.Label) + 2 // left padding
+		w := textwidth.String(item.Label) + 2 // left padding
 		if item.Shortcut != "" {
-			w += utf8.RuneCountInString(item.Shortcut) + 2 // gap + shortcut
+			w += textwidth.String(item.Shortcut) + 2 // gap + shortcut
 		}
 		if w > maxW {
 			maxW = w

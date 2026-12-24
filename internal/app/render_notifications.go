@@ -63,8 +63,7 @@ func RenderToasts(buf *Buffer, notifs *notification.Manager, theme config.Theme)
 
 		// Title line
 		titleLine := iconStyle.Render(icon+" ") + titleStyle.Render(toast.Title)
-		// Body line
-		bodyLine := bodyStyle.Render("  " + body)
+		bodyLine := bodyStyle.Render(body)
 
 		innerW := toastW - 2
 		titlePad := lipgloss.NewStyle().
@@ -72,7 +71,8 @@ func RenderToasts(buf *Buffer, notifs *notification.Manager, theme config.Theme)
 			Width(innerW)
 		bodyPad := lipgloss.NewStyle().
 			Background(bgColor).
-			Width(innerW)
+			Width(innerW).
+			PaddingLeft(2)
 
 		inner := titlePad.Render(titleLine) + "\n" + bodyPad.Render(bodyLine)
 
@@ -100,12 +100,8 @@ func RenderNotificationCenter(buf *Buffer, notifs *notification.Manager, theme c
 	}
 
 	items := notifs.HistoryItems()
-	panelW := 45
-	if panelW > buf.Width-4 {
-		panelW = buf.Width - 4
-	}
 	hPad := 2
-	innerW := panelW
+	innerW := min(45, buf.Width-4)
 
 	fgColor := lipgloss.Color(theme.MenuBarFg)
 	bgColor := lipgloss.Color(theme.ActiveBorderBg)
@@ -173,11 +169,7 @@ func RenderNotificationCenter(buf *Buffer, notifs *notification.Manager, theme c
 			if item.Body != "" {
 				preview += ": " + item.Body
 			}
-			preview = strings.ReplaceAll(preview, "\n", "↵")
-			runes := []rune(preview)
-			if len(runes) > textW {
-				preview = string(runes[:textW-1]) + "…"
-			}
+			preview = oneLine(preview, textW)
 
 			readMark := " "
 			if !item.Read {

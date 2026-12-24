@@ -676,17 +676,6 @@ func TestLinuxDistroIconDefault(t *testing.T) {
 	}
 }
 
-// --- DisplayWidth tests ---
-
-func TestDisplayWidth(t *testing.T) {
-	if got := DisplayWidth("hello"); got != 5 {
-		t.Fatalf("DisplayWidth('hello') = %d, want 5", got)
-	}
-	if got := DisplayWidth(""); got != 0 {
-		t.Fatalf("DisplayWidth('') = %d, want 0", got)
-	}
-}
-
 // --- Bar.DisplayWidth test ---
 
 func TestBarDisplayWidth(t *testing.T) {

@@ -2,11 +2,11 @@ package app
 
 import (
 	"strings"
-	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/internal/contextmenu"
+	"github.com/icex/termdesk/internal/textwidth"
 )
 
 // RenderContextMenu draws a right-click context menu at the menu's position.
@@ -52,26 +52,26 @@ func RenderContextMenu(buf *Buffer, menu *contextmenu.Menu, theme config.Theme) 
 		isHover := i == menu.HoverIndex
 
 		if item.Shortcut != "" {
-			gap := innerW - utf8.RuneCountInString(label) - utf8.RuneCountInString(item.Shortcut) - 1
+			gap := innerW - textwidth.String(label) - textwidth.String(item.Shortcut) - 1
 			if gap < 1 {
 				gap = 1
 			}
 			if isHover {
 				content := label + strings.Repeat(" ", gap) + item.Shortcut
-				for utf8.RuneCountInString(content) < innerW {
+				for textwidth.String(content) < innerW {
 					content += " "
 				}
 				lines = append(lines, hoverStyle.Width(innerW).Render(content))
 			} else {
 				labelPart := label + strings.Repeat(" ", gap)
-				scPad := innerW - utf8.RuneCountInString(labelPart) - utf8.RuneCountInString(item.Shortcut)
+				scPad := innerW - textwidth.String(labelPart) - textwidth.String(item.Shortcut)
 				if scPad < 0 {
 					scPad = 0
 				}
 				lines = append(lines, normalStyle.Render(labelPart)+shortcutStyle.Render(item.Shortcut+strings.Repeat(" ", scPad)))
 			}
 		} else {
-			for utf8.RuneCountInString(label) < innerW {
+			for textwidth.String(label) < innerW {
 				label += " "
 			}
 			if isHover {

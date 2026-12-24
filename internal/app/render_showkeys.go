@@ -1,12 +1,11 @@
 package app
 
 import (
-	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 	"github.com/icex/termdesk/internal/config"
+	"github.com/icex/termdesk/internal/textwidth"
 )
 
 // RenderShowKeys draws the recent key press overlay in the bottom-left corner.
@@ -53,7 +52,7 @@ func RenderShowKeys(buf *Buffer, events []showKeyEvent, theme config.Theme) {
 	var lines []string
 	for i := len(events) - 1; i >= 0; i-- {
 		evt := events[i]
-		keyText := trimRunes(evt.Key, 12)
+		keyText := textwidth.Truncate(evt.Key, 12, "…")
 		keyTag := keyStyle.Render(" " + keyText + " ")
 		var line string
 		if evt.Action != "" {
@@ -82,18 +81,4 @@ func RenderShowKeys(buf *Buffer, events []showKeyEvent, theme config.Theme) {
 		startY = 1
 	}
 	stampANSI(buf, startX, startY, rendered, w, h)
-}
-
-func trimRunes(s string, max int) string {
-	if max <= 0 {
-		return ""
-	}
-	if utf8.RuneCountInString(s) <= max {
-		return s
-	}
-	r := []rune(s)
-	if max == 1 {
-		return "…"
-	}
-	return fmt.Sprintf("%s…", string(r[:max-1]))
 }

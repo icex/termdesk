@@ -7,6 +7,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/icex/termdesk/internal/config"
+	"github.com/icex/termdesk/internal/textwidth"
 )
 
 // styledSpacer returns a string of spaces with the given background color.
@@ -14,6 +15,22 @@ import (
 // background (usually black) from bleeding through.
 func styledSpacer(bg color.Color, spaces string) string {
 	return lipgloss.NewStyle().Background(bg).Render(spaces)
+}
+
+// inputField returns the part of an edited text around the cursor that fits
+// into width columns, filled up with spaces, and the column of the cursor.
+func inputField(text []rune, cursor, width int) (string, int) {
+	before := textwidth.TruncateLeft(string(text[:cursor]), width-1, "")
+	field := textwidth.Truncate(before+string(text[cursor:]), width, "")
+	return field + strings.Repeat(" ", width-textwidth.String(field)), textwidth.String(before)
+}
+
+// invertCell shows the cursor of a text field.
+func invertCell(buf *Buffer, x, y int) {
+	if x >= 0 && x < buf.Width && y >= 0 && y < buf.Height {
+		cell := &buf.Cells[y][x]
+		cell.Fg, cell.Bg = cell.Bg, cell.Fg
+	}
 }
 
 // RenderConfirmDialog draws a confirmation dialog centered on the buffer.
@@ -27,7 +44,7 @@ func RenderConfirmDialog(buf *Buffer, dialog *ConfirmDialog, theme config.Theme)
 	borderColor := lipgloss.Color(theme.ActiveBorderFg)
 	contentBg := lipgloss.Color(theme.ActiveBorderBg)
 
-	innerW := runeLen(dialog.Title) + 4
+	innerW := textwidth.String(dialog.Title) + 4
 	if innerW < 26 {
 		innerW = 26
 	}
@@ -120,10 +137,10 @@ func RenderThemePickerDialog(buf *Buffer, dialog *ThemePickerDialog, theme confi
 
 	// Inner width: fits the longest choice label plus padding; enforce a
 	// minimum so the dialog doesn't look cramped.
-	maxW := runeLen(title)
+	maxW := textwidth.String(title)
 	for _, name := range dialog.Choices {
 		label := themePickerLabel(name)
-		if w := runeLen(label); w > maxW {
+		if w := textwidth.String(label); w > maxW {
 			maxW = w
 		}
 	}
@@ -224,8 +241,8 @@ func RenderRenameDialog(buf *Buffer, dialog *RenameDialog, theme config.Theme) {
 	contentBg := lipgloss.Color(theme.ActiveBorderBg)
 
 	innerW := inputFieldW + 4
-	if innerW < runeLen(title)+4 {
-		innerW = runeLen(title) + 4
+	if innerW < textwidth.String(title)+4 {
+		innerW = textwidth.String(title) + 4
 	}
 	if innerW < 26 {
 		innerW = 26
@@ -247,28 +264,14 @@ func RenderRenameDialog(buf *Buffer, dialog *RenameDialog, theme config.Theme) {
 		Width(innerW)
 	sepStr := sepStyle.Render(strings.Repeat("─", innerW))
 
-	// Input field — build visible text slice
-	text := dialog.Text
-	visStart := 0
-	if dialog.Cursor > inputFieldW-1 {
-		visStart = dialog.Cursor - inputFieldW + 1
-	}
-	var inputChars []rune
-	for i := 0; i < inputFieldW; i++ {
-		idx := visStart + i
-		if idx < len(text) {
-			inputChars = append(inputChars, text[idx])
-		} else {
-			inputChars = append(inputChars, ' ')
-		}
-	}
+	field, cursorX := inputField(dialog.Text, dialog.Cursor, inputFieldW)
 	inputPad := 2
 	inputStyle := lipgloss.NewStyle().
 		Foreground(fgColor).
 		Background(contentBg).
 		Width(innerW).
 		PaddingLeft(inputPad)
-	inputStr := inputStyle.Render(string(inputChars))
+	inputStr := inputStyle.Render(field)
 
 	// Buttons — same style as RenderConfirmDialog
 	okText := "  \uf00c  OK    "
@@ -318,15 +321,8 @@ func RenderRenameDialog(buf *Buffer, dialog *RenameDialog, theme config.Theme) {
 	}
 	stampANSI(buf, startX, startY, rendered, w, h)
 
-	// Invert fg/bg at cursor position for the text cursor
-	cursorDisplayPos := dialog.Cursor - visStart
 	// Row inside box: 0=title, 1=sep, 2=input, 3=buttons; +1 for border top
-	cursorBufY := startY + 1 + 2
-	cursorBufX := startX + 1 + inputPad + cursorDisplayPos
-	if cursorBufX >= 0 && cursorBufX < buf.Width && cursorBufY >= 0 && cursorBufY < buf.Height {
-		cell := &buf.Cells[cursorBufY][cursorBufX]
-		cell.Fg, cell.Bg = cell.Bg, cell.Fg
-	}
+	invertCell(buf, startX+1+inputPad+cursorX, startY+1+2)
 }
 
 // RenderBufferNameDialog draws a compact input dialog for naming clipboard buffers.
@@ -344,8 +340,8 @@ func RenderBufferNameDialog(buf *Buffer, dialog *BufferNameDialog, theme config.
 	contentBg := lipgloss.Color(theme.ActiveBorderBg)
 
 	innerW := inputFieldW + 4
-	if innerW < runeLen(title)+4 {
-		innerW = runeLen(title) + 4
+	if innerW < textwidth.String(title)+4 {
+		innerW = textwidth.String(title) + 4
 	}
 	if innerW < 28 {
 		innerW = 28
@@ -365,26 +361,13 @@ func RenderBufferNameDialog(buf *Buffer, dialog *BufferNameDialog, theme config.
 		Width(innerW)
 	sepStr := sepStyle.Render(strings.Repeat("─", innerW))
 
-	text := dialog.Text
-	visStart := 0
-	if dialog.Cursor > inputFieldW-1 {
-		visStart = dialog.Cursor - inputFieldW + 1
-	}
-	var inputChars []rune
-	for i := 0; i < inputFieldW; i++ {
-		idx := visStart + i
-		if idx < len(text) {
-			inputChars = append(inputChars, text[idx])
-		} else {
-			inputChars = append(inputChars, ' ')
-		}
-	}
+	field, cursorX := inputField(dialog.Text, dialog.Cursor, inputFieldW)
 	inputStyle := lipgloss.NewStyle().
 		Foreground(fgColor).
 		Background(contentBg).
 		Width(innerW).
 		PaddingLeft(2)
-	inputStr := inputStyle.Render(string(inputChars))
+	inputStr := inputStyle.Render(field)
 
 	hintStyle := lipgloss.NewStyle().
 		Foreground(fgColor).
@@ -413,6 +396,7 @@ func RenderBufferNameDialog(buf *Buffer, dialog *BufferNameDialog, theme config.
 		startY = 0
 	}
 	stampANSI(buf, startX, startY, rendered, w, h)
+	invertCell(buf, startX+1+2+cursorX, startY+1+2)
 }
 
 // RenderNewWorkspaceDialog renders the new workspace creation dialog with directory browser.
@@ -466,21 +450,8 @@ func RenderNewWorkspaceDialog(buf *Buffer, dialog *NewWorkspaceDialog, theme con
 	if dialog.Cursor == 0 {
 		nameInputStyle = nameInputStyle.Underline(true)
 	}
-	// Build visible name text
-	visStart := 0
-	if dialog.TextCursor > nameFieldW-1 {
-		visStart = dialog.TextCursor - nameFieldW + 1
-	}
-	var nameChars []rune
-	for i := 0; i < nameFieldW; i++ {
-		idx := visStart + i
-		if idx < len(dialog.Name) {
-			nameChars = append(nameChars, dialog.Name[idx])
-		} else {
-			nameChars = append(nameChars, ' ')
-		}
-	}
-	nameInputStr := nameInputStyle.Render(string(nameChars))
+	nameField, nameCursorX := inputField(dialog.Name, dialog.TextCursor, nameFieldW)
+	nameInputStr := nameInputStyle.Render(nameField)
 
 	// Directory browser label with current path
 	pathLabelStyle := lipgloss.NewStyle().
@@ -500,9 +471,7 @@ func RenderNewWorkspaceDialog(buf *Buffer, dialog *NewWorkspaceDialog, theme con
 		PaddingLeft(3)
 	dirDisplay := dialog.DirPath
 	maxPathW := innerW - 4
-	if len([]rune(dirDisplay)) > maxPathW {
-		dirDisplay = "…" + string([]rune(dirDisplay)[len([]rune(dirDisplay))-maxPathW+1:])
-	}
+	dirDisplay = textwidth.TruncateLeft(dirDisplay, maxPathW, "…")
 	pathDisplayStr := pathDisplayStyle.Render(dirDisplay)
 
 	// Directory listing
@@ -531,9 +500,7 @@ func RenderNewWorkspaceDialog(buf *Buffer, dialog *NewWorkspaceDialog, theme con
 
 		display := icon + entryName
 		maxEntryW := innerW - 6
-		if len([]rune(display)) > maxEntryW {
-			display = string([]rune(display)[:maxEntryW-1]) + "…"
-		}
+		display = textwidth.Truncate(display, maxEntryW, "…")
 
 		rowStyle := lipgloss.NewStyle().
 			Background(contentBg).
@@ -620,19 +587,7 @@ func RenderNewWorkspaceDialog(buf *Buffer, dialog *NewWorkspaceDialog, theme con
 
 	// Draw text cursor in name field
 	if dialog.Cursor == 0 {
-		nameVisStart := 0
-		if dialog.TextCursor > nameFieldW-1 {
-			nameVisStart = dialog.TextCursor - nameFieldW + 1
-		}
-		cursorDisplayPos := dialog.TextCursor - nameVisStart
-
 		// Row inside box: 0=title, 1=sep, 2=nameLabel, 3=nameInput; +1 for border top
-		cursorBufY := startY + 1 + 3
-		cursorBufX := startX + 1 + 2 + cursorDisplayPos // border + padding
-
-		if cursorBufX >= 0 && cursorBufX < buf.Width && cursorBufY >= 0 && cursorBufY < buf.Height {
-			cell := &buf.Cells[cursorBufY][cursorBufX]
-			cell.Fg, cell.Bg = cell.Bg, cell.Fg
-		}
+		invertCell(buf, startX+1+2+nameCursorX, startY+1+3)
 	}
 }

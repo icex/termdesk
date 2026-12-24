@@ -15,6 +15,7 @@ import (
 	"github.com/icex/termdesk/internal/notification"
 	"github.com/icex/termdesk/internal/settings"
 	"github.com/icex/termdesk/internal/terminal"
+	"github.com/icex/termdesk/internal/textwidth"
 	"github.com/icex/termdesk/internal/tour"
 	"github.com/icex/termdesk/internal/widget"
 	"github.com/icex/termdesk/internal/window"
@@ -299,25 +300,25 @@ func (mo *ModalOverlay) Bounds(screenW, screenH int) ModalBounds {
 	hasTabBar := mo.Tabs != nil && len(mo.Tabs) > 0
 
 	// Calculate stable dimensions (same as RenderModal)
-	maxLineW := runeLen(mo.Title)
+	maxLineW := textwidth.String(mo.Title)
 	if hasTabBar {
 		tabBarW := 0
 		for i := range mo.Tabs {
-			tabBarW += runeLen(mo.TabLabel(i)) + 2
+			tabBarW += textwidth.String(mo.TabLabel(i)) + 2
 		}
 		if tabBarW > maxLineW {
 			maxLineW = tabBarW
 		}
 		for _, tab := range mo.Tabs {
 			for _, line := range tab.Lines {
-				if w := runeLen(line); w > maxLineW {
+				if w := textwidth.String(line); w > maxLineW {
 					maxLineW = w
 				}
 			}
 		}
 	} else {
 		for _, line := range mo.Lines {
-			if w := runeLen(line); w > maxLineW {
+			if w := textwidth.String(line); w > maxLineW {
 				maxLineW = w
 			}
 		}
@@ -390,7 +391,7 @@ func (mo *ModalOverlay) TabAtX(relX int) int {
 	}
 	x := 0
 	for i := range mo.Tabs {
-		tabW := runeLen(mo.TabLabel(i)) + 2
+		tabW := textwidth.String(mo.TabLabel(i)) + 2
 		if relX >= x && relX < x+tabW {
 			return i
 		}

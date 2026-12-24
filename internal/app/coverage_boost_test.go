@@ -10,11 +10,11 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/internal/contextmenu"
 	"github.com/icex/termdesk/internal/settings"
 	"github.com/icex/termdesk/internal/terminal"
+	"github.com/icex/termdesk/internal/textwidth"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
 )
@@ -3558,7 +3558,7 @@ func TestHandleMouseClickConfirmDialogYes(t *testing.T) {
 	}
 
 	// Compute dialog center and click "Yes" button
-	innerW := runeLen("Close?") + 4
+	innerW := textwidth.String("Close?") + 4
 	if innerW < 26 {
 		innerW = 26
 	}
@@ -3586,7 +3586,7 @@ func TestHandleMouseClickConfirmDialogNo(t *testing.T) {
 	}
 
 	// Click "No" button (right half)
-	innerW := runeLen("Close?") + 4
+	innerW := textwidth.String("Close?") + 4
 	if innerW < 26 {
 		innerW = 26
 	}
@@ -5068,54 +5068,6 @@ func TestRenderQuakeTerminalAnimH1(t *testing.T) {
 	theme := config.GetTheme("Modern")
 	renderQuakeTerminal(buf, term, theme, 1, 80, 0, nil)
 	// Should just render the border at row 0
-}
-
-func TestRenderQuakeCopySearchBarBasic(t *testing.T) {
-	buf := NewBuffer(80, 24, "#000000")
-	theme := config.GetTheme("Modern")
-
-	renderQuakeCopySearchBar(buf, theme, 80, "hello", 1, 0, 3)
-	s := BufferToString(buf)
-	if !strings.Contains(s, "/") {
-		t.Error("expected forward search prefix '/' in search bar")
-	}
-}
-
-func TestRenderQuakeCopySearchBarReverse(t *testing.T) {
-	buf := NewBuffer(80, 24, "#000000")
-	theme := config.GetTheme("Modern")
-
-	renderQuakeCopySearchBar(buf, theme, 80, "world", -1, 1, 5)
-	s := BufferToString(buf)
-	if !strings.Contains(s, "?") {
-		t.Error("expected reverse search prefix '?' in search bar")
-	}
-}
-
-func TestRenderQuakeCopySearchBarEmptyQuery(t *testing.T) {
-	buf := NewBuffer(80, 24, "#000000")
-	theme := config.GetTheme("Modern")
-
-	renderQuakeCopySearchBar(buf, theme, 80, "", 1, 0, 0)
-	// Should not show [0/0] count for empty query
-}
-
-func TestRenderQuakeCopySearchBarNoMatches(t *testing.T) {
-	buf := NewBuffer(80, 24, "#000000")
-	theme := config.GetTheme("Modern")
-
-	renderQuakeCopySearchBar(buf, theme, 80, "xyz", 1, 0, 0)
-	s := BufferToString(buf)
-	if !strings.Contains(s, "0/0") {
-		t.Error("expected [0/0] for no matches")
-	}
-}
-
-func TestRenderQuakeCopySearchBarZeroWidth(t *testing.T) {
-	buf := NewBuffer(80, 24, "#000000")
-	theme := config.GetTheme("Modern")
-	// Zero width should be no-op
-	renderQuakeCopySearchBar(buf, theme, 0, "test", 1, 0, 1)
 }
 
 // ══════════════════════════════════════════════

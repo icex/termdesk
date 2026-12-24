@@ -1,11 +1,11 @@
 package app
 
 import (
-"strings"
+	"strings"
 
-"charm.land/lipgloss/v2"
-"github.com/icex/termdesk/internal/clipboard"
-"github.com/icex/termdesk/internal/config"
+	"charm.land/lipgloss/v2"
+	"github.com/icex/termdesk/internal/clipboard"
+	"github.com/icex/termdesk/internal/config"
 )
 
 // RenderClipboardHistory draws the clipboard history overlay centered on the buffer.
@@ -17,12 +17,8 @@ func RenderClipboardHistory(buf *Buffer, clip *clipboard.Clipboard, theme config
 	items := clip.HistoryItems()
 
 	// Dimensions
-	maxW := 50
-	if maxW > buf.Width-6 {
-		maxW = buf.Width - 6
-	}
 	hPad := 3
-	innerW := maxW
+	innerW := min(50, buf.Width-6)
 
 	// Theme colors
 	fgColor := lipgloss.Color(theme.MenuBarFg)
@@ -66,11 +62,7 @@ func RenderClipboardHistory(buf *Buffer, clip *clipboard.Clipboard, theme config
 		itemLines = append(itemLines, emptyStyle.Render("No clipboard entries"))
 	} else {
 		for i, item := range items {
-			preview := strings.ReplaceAll(item, "\n", "↵")
-			runes := []rune(preview)
-			if len(runes) > textW-4 {
-				preview = string(runes[:textW-5]) + "…"
-			}
+			preview := oneLine(item, textW-4)
 
 			var lineStyle lipgloss.Style
 			if i == clip.SelectedIdx {

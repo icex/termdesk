@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/icex/termdesk/internal/contextmenu"
+	"github.com/icex/termdesk/internal/textwidth"
 	"github.com/icex/termdesk/internal/widget"
 	"github.com/icex/termdesk/pkg/geometry"
-
-	tea "charm.land/bubbletea/v2"
 )
 
 // completeAnimations sends enough ticks to settle all spring animations.
@@ -1175,7 +1175,7 @@ func TestTabAtXSecondTab(t *testing.T) {
 	}
 	// First tab "1·A" = 3 runes + 2 padding = 5 chars
 	// Second tab starts at x=5
-	firstTabW := runeLen(mo.TabLabel(0)) + 2
+	firstTabW := textwidth.String(mo.TabLabel(0)) + 2
 	if idx := mo.TabAtX(firstTabW); idx != 1 {
 		t.Errorf("TabAtX(%d) = %d, want 1 (second tab)", firstTabW, idx)
 	}

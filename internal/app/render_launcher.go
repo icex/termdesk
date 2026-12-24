@@ -6,6 +6,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/internal/launcher"
+	"github.com/icex/termdesk/internal/textwidth"
 )
 
 // RenderLauncher draws the launcher overlay centered on the buffer.
@@ -55,17 +56,14 @@ func RenderLauncher(buf *Buffer, l *launcher.Launcher, theme config.Theme) {
 	// Search bar
 	cursor := "█"
 	queryDisplay := l.Query + cursor
-	runes := []rune(queryDisplay)
 	textW := innerW - hPad - 4 // account for padding + prompt icon
-	if len(runes) > textW {
-		runes = runes[len(runes)-textW:]
-	}
+	queryDisplay = textwidth.TruncateLeft(queryDisplay, textW, "")
 	searchStyle := lipgloss.NewStyle().
 		Foreground(fgColor).
 		Background(bgColor).
 		Width(innerW).
 		PaddingLeft(hPad)
-	searchStr := searchStyle.Render(" " + string(runes))
+	searchStr := searchStyle.Render(" " + queryDisplay)
 
 	// Results
 	maxResults := min(8, len(l.Results))
@@ -91,10 +89,7 @@ func RenderLauncher(buf *Buffer, l *launcher.Launcher, theme config.Theme) {
 			star = "★ "
 		}
 		label := star + icon + " " + entry.Name
-		rn := []rune(label)
-		if len(rn) > textResultW {
-			label = string(rn[:textResultW-1]) + "…"
-		}
+		label = textwidth.Truncate(label, textResultW, "…")
 
 		var lineStyle lipgloss.Style
 		if i == l.SelectedIdx {
@@ -120,11 +115,7 @@ func RenderLauncher(buf *Buffer, l *launcher.Launcher, theme config.Theme) {
 	// Suggestions
 	var suggStr string
 	if len(l.Suggestions) > 0 {
-		suggText := "Suggestions: " + strings.Join(l.Suggestions, ", ")
-		rn := []rune(suggText)
-		if len(rn) > innerW-2*hPad {
-			suggText = string(rn[:innerW-2*hPad-1]) + "…"
-		}
+		suggText := textwidth.Truncate("Suggestions: "+strings.Join(l.Suggestions, ", "), innerW-2*hPad, "…")
 		suggStyle := lipgloss.NewStyle().
 			Foreground(subtleFg).
 			Background(bgColor).

@@ -193,22 +193,6 @@ func TestHexToColorMissingHash(t *testing.T) {
 
 // ── runeLen tests ──
 
-func TestRuneLen(t *testing.T) {
-	if got := runeLen("hello"); got != 5 {
-		t.Errorf("runeLen(hello) = %d, want 5", got)
-	}
-	if got := runeLen("日本語"); got != 3 {
-		t.Errorf("runeLen(日本語) = %d, want 3", got)
-	}
-	if got := runeLen(""); got != 0 {
-		t.Errorf("runeLen(\"\") = %d, want 0", got)
-	}
-	// Nerd font icon (multi-byte UTF-8 but one rune)
-	if got := runeLen("\uf120"); got != 1 {
-		t.Errorf("runeLen(\\uf120) = %d, want 1", got)
-	}
-}
-
 // ── showPattern tests ──
 
 func TestShowPatternZero(t *testing.T) {
@@ -427,11 +411,11 @@ func TestBufferSetCellOutOfBounds(t *testing.T) {
 
 // ── SetStringC tests ──
 
-func TestBufferSetStringC(t *testing.T) {
+func TestBufferSetText(t *testing.T) {
 	buf := NewBuffer(10, 3, "#000000")
 	fg := color.RGBA{R: 255, A: 255}
 	bg := color.RGBA{G: 255, A: 255}
-	buf.SetStringC(1, 0, "Hi", fg, bg)
+	buf.SetText(1, 0, "Hi", fg, bg, 0)
 
 	if buf.Cells[0][1].Char != 'H' {
 		t.Error("expected 'H' at (1,0)")
@@ -549,7 +533,7 @@ func TestStampANSIText(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			buf := NewBuffer(6, 2, "")
-			buf.SetString(0, 0, "######", "", "")
+			buf.SetText(0, 0, "######", nil, nil, 0)
 			stampANSI(buf, 0, 0, tt.in, 6, 2)
 			if got := bufferRow(buf, 0) + "|" + bufferRow(buf, 1); got != tt.want {
 				t.Errorf("got %q, want %q", got, tt.want)
@@ -599,13 +583,14 @@ func TestClipboardHistoryShowsTextWithTerminalQueries(t *testing.T) {
 func TestBufferToStringKeepsRowsAligned(t *testing.T) {
 	for _, ch := range []rune{0, '\t', '\n', '\r', 0x1b, 0x7f, 0x9b, '\u0301', '\u200b'} {
 		buf := NewBuffer(4, 2, "")
-		buf.SetString(0, 0, "a"+string(ch)+"bc", "", "")
+		buf.SetText(0, 0, "a bc", nil, nil, 0)
+		buf.SetCell(1, 0, ch, nil, nil, 0)
 		if got := ansi.Strip(BufferToString(buf)); got != "a bc\n    " {
 			t.Errorf("%q: got %q", ch, got)
 		}
 	}
 	buf := NewBuffer(4, 1, "")
-	buf.SetString(3, 0, "界", "", "")
+	buf.SetText(3, 0, "界", nil, nil, 0)
 	if got := ansi.Strip(BufferToString(buf)); got != "    " {
 		t.Errorf("wide character at the edge: got %q", got)
 	}
@@ -621,7 +606,7 @@ func TestBorderWidthDoesNotDependOnLocale(t *testing.T) {
 		return
 	}
 	buf := NewBuffer(4, 1, "")
-	buf.SetString(0, 0, "┌──┐", "", "")
+	buf.SetText(0, 0, "┌──┐", nil, nil, 0)
 	if got := ansi.Strip(BufferToString(buf)); got != "┌──┐" {
 		t.Errorf("got %q", got)
 	}

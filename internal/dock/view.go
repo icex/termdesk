@@ -4,17 +4,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mattn/go-runewidth"
+	"github.com/icex/termdesk/internal/textwidth"
 )
-
-// TextWidth returns the columns that s takes in the dock, which draws it rune by rune.
-func TextWidth(s string) int {
-	w := 0
-	for _, r := range s {
-		w += runewidth.RuneWidth(r)
-	}
-	return w
-}
 
 // activitySpinner defines the spinner characters for the dock activity indicator.
 // Quarter-circle rotation — widely supported in all Unicode fonts (Geometric Shapes block).
@@ -32,7 +23,7 @@ func (d *Dock) Render(width int) string {
 	var sb strings.Builder
 
 	content := d.renderItems()
-	contentLen := TextWidth(content)
+	contentLen := textwidth.String(content)
 	padding := (width - contentLen) / 2
 	if padding < 0 {
 		padding = 0
@@ -66,7 +57,7 @@ func (d *Dock) RenderCellsWithHover(width int, hoverIdx int) []DockCell {
 	}
 
 	content := d.renderItems()
-	contentLen := TextWidth(content)
+	contentLen := textwidth.String(content)
 	padding := (width - contentLen) / 2
 	if padding < 0 {
 		padding = 0
@@ -88,7 +79,7 @@ func (d *Dock) RenderCellsWithHover(width int, hoverIdx int) []DockCell {
 	// Compute icon width for each item (to colorize icon cells)
 	iconWidths := make([]int, len(d.Items))
 	for i, item := range d.Items {
-		iconWidths[i] = TextWidth(item.Icon)
+		iconWidths[i] = textwidth.String(item.Icon)
 	}
 
 	// Compute extended hover span (includes adjacent separator whitespace)
@@ -115,19 +106,18 @@ func (d *Dock) RenderCellsWithHover(width int, hoverIdx int) []DockCell {
 	col := 0
 	// Left padding
 	for col < padding && col < width {
-		cells[col] = DockCell{Char: ' ', Padding: true}
+		cells[col] = DockCell{Text: " ", Padding: true}
 		col++
 	}
 	// Content characters
-	for _, ch := range content {
+	for text, w := range textwidth.Clusters(content) {
 		if col >= width {
 			break
 		}
-		chW := runewidth.RuneWidth(ch)
-		if chW == 0 {
-			continue // a cell has no room for combining marks
+		if w == 0 {
+			continue // a control character
 		}
-		cell := DockCell{Char: ch}
+		cell := DockCell{Text: text}
 		inSpan := false
 		for _, span := range spans {
 			if col >= span.start && col < span.end {
@@ -170,20 +160,20 @@ func (d *Dock) RenderCellsWithHover(width int, hoverIdx int) []DockCell {
 		if !inSpan && hoverIdx >= 0 && col >= hoverStart && col < hoverEnd {
 			cell.Accent = true
 		}
-		if !inSpan && ch != ' ' {
+		if !inSpan && text != " " {
 			cell.Separator = true
 		}
 		cells[col] = cell
 		col++
-		if chW == 2 && col < width {
-			cell.Char = 0 // covered by the wide character
+		if w == 2 && col < width {
+			cell.Text = "" // covered by the wide character
 			cells[col] = cell
 			col++
 		}
 	}
 	// Right padding
 	for col < width {
-		cells[col] = DockCell{Char: ' ', Padding: true}
+		cells[col] = DockCell{Text: " ", Padding: true}
 		col++
 	}
 
@@ -299,12 +289,12 @@ func (d *Dock) itemWidth(idx int) int {
 	}
 	if item.Icon == "" {
 		// " label " = label + 2
-		return TextWidth(item.Label) + extra + 2
+		return textwidth.String(item.Label) + extra + 2
 	}
 	if d.IconsOnly {
 		// " icon  " = icon + 3
-		return TextWidth(item.Icon) + 3
+		return textwidth.String(item.Icon) + 3
 	}
 	// " icon  label " = icon + 2 (gap) + label + 2 (padding)
-	return TextWidth(item.Icon) + TextWidth(item.Label) + 4 + extra
+	return textwidth.String(item.Icon) + textwidth.String(item.Label) + 4 + extra
 }

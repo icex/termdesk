@@ -10,23 +10,12 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/icex/termdesk/internal/config"
+	"github.com/icex/termdesk/internal/textwidth"
 	"github.com/icex/termdesk/pkg/geometry"
-	"github.com/mattn/go-runewidth"
 )
-
-func init() {
-	// Box-drawing characters take one column in the grid, the emulator and
-	// Lip Gloss. Runewidth would count two in Chinese, Japanese and Korean locales.
-	runewidth.DefaultCondition.EastAsianWidth = false
-}
 
 // bufferPool reuses Buffer allocations across frames.
 var bufferPool = sync.Pool{}
-
-// runeLen returns the number of runes (display columns) in a string.
-func runeLen(s string) int {
-	return utf8.RuneCountInString(s)
-}
 
 // firstRune returns the first rune of a string without allocating a []rune slice.
 // Returns ' ' for empty strings.
@@ -36,6 +25,32 @@ func firstRune(s string) rune {
 	}
 	r, _ := utf8.DecodeRuneInString(s)
 	return r
+}
+
+// truncateText shortens a text to a number of columns, with dots at the end if
+// there is room for them.
+func truncateText(s string, width int) string {
+	tail := "..."
+	if width <= len(tail) {
+		tail = ""
+	}
+	return textwidth.Truncate(s, width, tail)
+}
+
+// oneLine returns the beginning of a text that can be huge and contain anything,
+// such as a copied one, on a single line of at most width columns.
+func oneLine(s string, width int) string {
+	s = ansi.Strip(s[:min(len(s), 4096)])
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n':
+			return '↵'
+		case unicode.IsControl(r):
+			return ' '
+		}
+		return r
+	}, s)
+	return textwidth.Truncate(s, width, "…")
 }
 
 // stripVS16 returns content with U+FE0F (Variation Selector 16) removed when
@@ -78,18 +93,17 @@ func stampANSI(buf *Buffer, x, y int, s string, width, height int) {
 	col, row, last := 0, 0, 0 // last is the column of the previous character
 	for len(s) > 0 && row < height {
 		seq, w, n, next := ansi.DecodeSequence(s, state, p)
+		if w == 1 && n == 1 && n < len(s) && s[n] >= utf8.RuneSelf {
+			// The decoder does not look for marks after an ASCII character.
+			seq, w = ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
+			n = len(seq)
+		}
 		s, state = s[n:], next
 		switch {
 		case w > 0:
 			// A wide character cut in half by an edge leaves its cells blank.
-			if first := at(col, row); first != nil && at(col+w-1, row) != nil {
-				*first = Cell{Char: firstRune(seq), Fg: style.Fg, Bg: style.Bg, Attrs: style.Attrs, Width: int8(w)}
-				if len(seq) > utf8.RuneLen(first.Char) {
-					first.Content = seq
-				}
-				for i := 1; i < w; i++ {
-					*at(col+i, row) = Cell{Char: ' ', Fg: style.Fg, Bg: style.Bg, Attrs: style.Attrs}
-				}
+			if at(col, row) != nil && at(col+w-1, row) != nil {
+				buf.put(x+col, y+row, textCell(seq, w, style.Fg, style.Bg, style.Attrs))
 			}
 			last = col
 			col += w
@@ -117,6 +131,15 @@ type Cell struct {
 	Attrs   uint8       // text attributes (bold, italic, etc.)
 	Width   int8        // display width: 1 = normal, 2 = wide, 0 = continuation
 	Content string      // full grapheme cluster (multi-codepoint emoji); empty = use Char
+}
+
+// textCell returns the first cell of a character that takes w columns.
+func textCell(cluster string, w int, fg, bg color.Color, attrs uint8) Cell {
+	c := Cell{Char: firstRune(cluster), Fg: fg, Bg: bg, Attrs: attrs, Width: int8(w)}
+	if len(cluster) > utf8.RuneLen(c.Char) {
+		c.Content = cluster
+	}
+	return c
 }
 
 // Text attribute constants matching ultraviolet.
@@ -201,12 +224,30 @@ func (b *Buffer) SetCell(x, y int, char rune, fg, bg color.Color, attrs uint8) {
 	}
 }
 
-// SetString writes a string starting at (x, y), clipping at buffer edges.
-func (b *Buffer) SetString(x, y int, s string, fg, bg string) {
-	col := 0
-	for _, ch := range s {
-		b.Set(x+col, y, ch, fg, bg)
-		col++
+// SetText writes a string starting at (x, y), clipped at the edges of the
+// buffer, and returns the column after it.
+func (b *Buffer) SetText(x, y int, s string, fg, bg color.Color, attrs uint8) int {
+	for cluster, w := range textwidth.Clusters(s) {
+		if w > 0 {
+			b.put(x, y, textCell(cluster, w, fg, bg, attrs))
+			x += w
+		}
+	}
+	return x
+}
+
+// put draws a character, clipped at the edges of the buffer. The second column
+// of a wide one gets a cell without a width, which is not drawn unless something
+// covers the first.
+func (b *Buffer) put(x, y int, c Cell) {
+	if y < 0 || y >= b.Height {
+		return
+	}
+	for end := x + int(c.Width); x < end; x++ {
+		if x >= 0 && x < b.Width {
+			b.Cells[y][x] = c
+		}
+		c.Char, c.Content, c.Width = ' ', "", 0
 	}
 }
 
@@ -216,32 +257,6 @@ func (b *Buffer) FillRect(r geometry.Rect, char rune, fg, bg string) {
 		for x := r.X; x < r.Right(); x++ {
 			b.Set(x, y, char, fg, bg)
 		}
-	}
-}
-
-// SetStringC writes a string starting at (x, y) using pre-parsed color.Color values.
-func (b *Buffer) SetStringC(x, y int, s string, fg, bg color.Color) {
-	col := 0
-	for _, ch := range s {
-		b.SetCell(x+col, y, ch, fg, bg, 0) // SetCell sets Width=1
-		w := runewidth.RuneWidth(ch)
-		if w < 1 {
-			w = 1
-		}
-		col += w
-	}
-}
-
-// SetStringCA writes a string starting at (x, y) with pre-parsed colors and attributes.
-func (b *Buffer) SetStringCA(x, y int, s string, fg, bg color.Color, attrs uint8) {
-	col := 0
-	for _, ch := range s {
-		b.SetCell(x+col, y, ch, fg, bg, attrs)
-		w := runewidth.RuneWidth(ch)
-		if w < 1 {
-			w = 1
-		}
-		col += w
 	}
 }
 

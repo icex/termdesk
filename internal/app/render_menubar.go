@@ -6,9 +6,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/internal/menubar"
-	"github.com/icex/termdesk/internal/widget"
-
-	"github.com/mattn/go-runewidth"
+	"github.com/icex/termdesk/internal/textwidth"
 )
 
 
@@ -54,24 +52,7 @@ func RenderMenuBar(buf *Buffer, mb *menubar.MenuBar, theme config.Theme, mode In
 			modeBC = c.AccentColor // accent for normal mode
 		}
 	}
-	barText := mb.Render(effectiveWidth)
-	col := 0
-	for _, ch := range barText {
-		if col >= buf.Width {
-			break
-		}
-		rw := runewidth.RuneWidth(ch)
-		if rw >= 2 {
-			// Wide character: set width on primary cell, continuation on next
-			buf.Cells[0][col] = Cell{Char: ch, Fg: mbFg, Bg: mbBg, Width: int8(rw), Attrs: AttrBold}
-			if col+1 < buf.Width {
-				buf.Cells[0][col+1] = Cell{Char: ' ', Fg: mbFg, Bg: mbBg, Width: 0, Attrs: AttrBold}
-			}
-		} else {
-			buf.SetCell(col, 0, ch, mbFg, mbBg, AttrBold)
-		}
-		col += rw
-	}
+	buf.SetText(0, 0, mb.Render(effectiveWidth), mbFg, mbBg, AttrBold)
 
 	// Highlight open, Tab-focused, or hovered menu label.
 	// Compute menu positions once for both highlight and dropdown rendering.
@@ -88,7 +69,7 @@ func RenderMenuBar(buf *Buffer, mb *menubar.MenuBar, theme config.Theme, mode In
 	}
 	if highlightIdx >= 0 {
 		pos := menuPositions[highlightIdx]
-		labelW := len([]rune(mb.Menus[highlightIdx].Label)) + 2
+		labelW := textwidth.String(mb.Menus[highlightIdx].Label) + 2
 		hlStart := pos
 		if pos > 0 {
 			hlStart = pos - 1
@@ -101,7 +82,7 @@ func RenderMenuBar(buf *Buffer, mb *menubar.MenuBar, theme config.Theme, mode In
 	}
 	if hoverMenuLabel >= 0 && hoverMenuLabel != highlightIdx && hoverMenuLabel < len(mb.Menus) {
 		pos := menuPositions[hoverMenuLabel]
-		labelW := len([]rune(mb.Menus[hoverMenuLabel].Label)) + 2
+		labelW := textwidth.String(mb.Menus[hoverMenuLabel].Label) + 2
 		hlStart := pos
 		if pos > 0 {
 			hlStart = pos - 1
@@ -157,12 +138,7 @@ func RenderMenuBar(buf *Buffer, mb *menubar.MenuBar, theme config.Theme, mode In
 	}
 
 	// Mode badge at the far right (1 space gap after widgets)
-	col = 0
-	for _, ch := range modeLabel {
-		cx := modeX + col
-		buf.SetCell(cx, 0, ch, modeFC, modeBC, 0)
-		col += runewidth.RuneWidth(ch)
-	}
+	buf.SetText(modeX, 0, modeLabel, modeFC, modeBC, 0)
 
 	// Render dropdown if open (reuses menuPositions computed above)
 	if mb.IsOpen() {
@@ -277,7 +253,7 @@ func menuBarLayout(width int, mode InputMode, prefixPending bool) (badge string,
 	if prefixPending {
 		badge = " \uf11c PREFIX   "
 	}
-	badgeX = max(width-widget.DisplayWidth(badge), 0)
+	badgeX = max(width-textwidth.String(badge), 0)
 	return badge, badgeX, max(badgeX-1, 1)
 }
 

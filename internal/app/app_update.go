@@ -390,11 +390,8 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var cmds []tea.Cmd
 		cmds = append(cmds, tea.Raw("\x07"))
 		// Set HasBell on unfocused/minimized windows for visual indicator.
-		fw := m.wm.FocusedWindow()
-		if fw == nil || fw.ID != msg.WindowID {
-			if w := m.wm.WindowByID(msg.WindowID); w != nil {
-				w.HasBell = true
-			}
+		if w, _ := m.anyWindowForTerminal(msg.WindowID); w != nil && !w.Focused {
+			w.HasBell = true
 		}
 		return m, tea.Batch(cmds...)
 
@@ -418,40 +415,38 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.termHasOutput[quakeTermID] = true
 			return m, nil
 		}
+		w, background := m.anyWindowForTerminal(msg.WindowID)
+		if w == nil {
+			return m, nil // the wallpaper, or closed in the meantime
+		}
+		dirty = !background
 		// Track first output for stuck terminal detection
 		if !m.termHasOutput[msg.WindowID] {
 			m.termHasOutput[msg.WindowID] = true
-			// For split pane terminals, look up the parent window
-			if w := m.windowForTerminal(msg.WindowID); w != nil && w.Stuck {
-				w.Stuck = false
-			}
+			w.Stuck = false
 		}
 		// Mark unfocused windows as having notifications and activity
-		// Use windowForTerminal to handle split pane terminals
-		w := m.windowForTerminal(msg.WindowID)
-		if fw := m.wm.FocusedWindow(); fw == nil || (w != nil && fw.ID != w.ID) {
-			if w != nil {
-				changed := false
-				if !w.HasNotification {
-					w.HasNotification = true
-					changed = true
+		if !w.Focused {
+			changed := false
+			if !w.HasNotification {
+				w.HasNotification = true
+				changed = true
+			}
+			if !w.HasActivity {
+				w.HasActivity = true
+				changed = true
+			}
+			// If it's not visible and notification state didn't change, skip redraw.
+			if !changed {
+				if !w.Visible || w.Minimized {
+					dirty = false
+					return m, nil
 				}
-				if !w.HasActivity {
-					w.HasActivity = true
-					changed = true
-				}
-				// If it's not visible and notification state didn't change, skip redraw.
-				if !changed {
-					if !w.Visible || w.Minimized {
-						dirty = false
-						return m, nil
-					}
-					wa := m.wm.WorkArea()
-					frameRect := geometry.Rect{X: 0, Y: 0, Width: wa.Width, Height: wa.Height + wa.Y + m.wm.ReservedBottom()}
-					if !w.Rect.Overlaps(frameRect) {
-						dirty = false
-						return m, nil
-					}
+				wa := m.wm.WorkArea()
+				frameRect := geometry.Rect{X: 0, Y: 0, Width: wa.Width, Height: wa.Height + wa.Y + m.wm.ReservedBottom()}
+				if !w.Rect.Overlaps(frameRect) {
+					dirty = false
+					return m, nil
 				}
 			}
 		}

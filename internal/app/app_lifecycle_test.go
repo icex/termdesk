@@ -666,3 +666,39 @@ func TestNewWorkspaceInActiveOneKeepsItsWindows(t *testing.T) {
 	}
 	d.waitAnswer(w.ID)
 }
+
+func TestOutputAndBellInBackgroundWorkspace(t *testing.T) {
+	d := newLiveDesk(t)
+	d.inWorkspace()
+	single, split := d.openWindow("/bin/sh"), d.openWindow("/bin/sh")
+	pane := d.split()
+	focused := d.openWindow("/bin/sh")
+	d.switchTo(t.TempDir())
+	redraws := d.m.cache.updateGen
+	for _, id := range []string{single.ID, pane, focused.ID} {
+		d.update(PtyOutputMsg{WindowID: id})
+	}
+	if d.m.cache.updateGen != redraws {
+		t.Error("output that is not on the screen redraws the screen")
+	}
+	for _, id := range []string{single.ID, pane, focused.ID} {
+		d.update(BellMsg{WindowID: id})
+	}
+	if !single.HasActivity || !single.HasBell {
+		t.Errorf("window not marked: activity %v, bell %v", single.HasActivity, single.HasBell)
+	}
+	if !split.HasActivity || !split.HasBell {
+		t.Errorf("split window not marked: activity %v, bell %v", split.HasActivity, split.HasBell)
+	}
+	if focused.HasActivity || focused.HasBell {
+		t.Error("the window that will be in use again is marked")
+	}
+
+	redraws = d.m.cache.updateGen
+	d.update(PtyOutputMsg{WindowID: wallpaperTermID})
+	if d.m.cache.updateGen == redraws {
+		t.Error("the wallpaper is not redrawn")
+	}
+	d.update(PtyOutputMsg{WindowID: "closed"})
+	d.checkForgotten("closed")
+}

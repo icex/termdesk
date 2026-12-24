@@ -321,10 +321,28 @@ func (m *Model) totalTerminalCount() int {
 // windowForTerminal finds the window that owns a terminal (by terminal ID).
 // For unsplit windows, termID == windowID. For split panes, searches the split tree.
 func (m *Model) windowForTerminal(termID string) *window.Window {
-	if w := m.wm.WindowByID(termID); w != nil {
+	return findTerminalWindow(m.wm, termID)
+}
+
+// anyWindowForTerminal is windowForTerminal for all open workspaces. It also
+// tells whether the window is in a background workspace.
+func (m *Model) anyWindowForTerminal(termID string) (w *window.Window, background bool) {
+	if w := m.windowForTerminal(termID); w != nil {
+		return w, false
+	}
+	for _, bg := range m.backgroundWorkspaces {
+		if w := findTerminalWindow(bg.wm, termID); w != nil {
+			return w, true
+		}
+	}
+	return nil, false
+}
+
+func findTerminalWindow(wm *window.Manager, termID string) *window.Window {
+	if w := wm.WindowByID(termID); w != nil {
 		return w
 	}
-	for _, w := range m.wm.Windows() {
+	for _, w := range wm.Windows() {
 		if w.IsSplit() && w.SplitRoot.FindLeaf(termID) != nil {
 			return w
 		}

@@ -190,6 +190,40 @@ func TestAttachTellsDetachFromEnd(t *testing.T) {
 	})
 }
 
+// A client is told to stop at a logout or when its terminal is closed.
+func TestSignalledClientDetaches(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
+		t.Run(sig.String(), func(t *testing.T) {
+			ln := listenAs(t, "work")
+			c := startAttach(t, "work")
+			acceptTyping(t, ln, c)
+			c.cmd.Process.Signal(sig)
+			c.waitExit(t, `[detached from session "work", which is still running]`)
+		})
+	}
+}
+
+// A terminal that takes no more output blocks the client while it cleans up.
+func TestRepeatedSignalEndsStuckClient(t *testing.T) {
+	ln := listenAs(t, "work")
+	c := startAttach(t, "work")
+	conn := acceptTyping(t, ln, c)
+	c.mu.Lock() // stops reading from the terminal
+	defer c.mu.Unlock()
+	conn.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
+	for WriteMsg(conn, MsgOutput, make([]byte, 1<<16)) == nil {
+	}
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); {
+		c.cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-c.exited:
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	t.Fatal("client cannot be ended")
+}
+
 // Connecting replaces the client that is attached, so do not do it for a
 // client that cannot show anything.
 func TestAttachWithoutTerminalDoesNotConnect(t *testing.T) {

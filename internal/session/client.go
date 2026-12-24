@@ -23,6 +23,12 @@ func Attach(name string) error {
 		return err
 	}
 
+	// At a logout, or when the terminal is closed, detach as usual instead of
+	// leaving the terminal in the modes of the app.
+	sigStop := make(chan os.Signal, 1)
+	signal.Notify(sigStop, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigStop)
+
 	// Put terminal in raw mode. Do this first: connecting replaces the attached
 	// client, and without a terminal this one could not take its place.
 	fd := os.Stdin.Fd()
@@ -81,7 +87,11 @@ func Attach(name string) error {
 		done <- clientWriteLoop(os.Stdin, conn)
 	}()
 
-	err = <-done
+	select {
+	case err = <-done:
+	case <-sigStop:
+		signal.Stop(sigStop) // a second signal ends a client that is stuck
+	}
 
 	// Close connection first to stop both goroutines — prevents the read
 	// goroutine from writing more ANSI data to stdout after our reset.

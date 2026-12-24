@@ -16,7 +16,7 @@ import (
 // PtySession wraps a pseudo-terminal.
 type PtySession struct {
 	file       *os.File
-	cmd        *exec.Cmd
+	proc       *os.Process
 	cellPixelW uint16 // cell width in pixels (for TIOCGWINSZ pixel dimensions)
 	cellPixelH uint16 // cell height in pixels (for TIOCGWINSZ pixel dimensions)
 }
@@ -54,7 +54,20 @@ func NewPtySession(command string, args []string, rows, cols, cellPixelW, cellPi
 		return nil, err
 	}
 
-	return &PtySession{file: pollable(f), cmd: cmd, cellPixelW: cellPixelW, cellPixelH: cellPixelH}, nil
+	return &PtySession{file: pollable(f), proc: cmd.Process, cellPixelW: cellPixelW, cellPixelH: cellPixelH}, nil
+}
+
+// adoptPty takes over the terminal of a child process from the build that this
+// one replaced. It leaves the descriptor alone if that is no terminal.
+func adoptPty(fd, pid int, cellPixelW, cellPixelH uint16) (*PtySession, error) {
+	if _, err := unix.IoctlGetWinsize(fd, unix.TIOCGWINSZ); err != nil {
+		return nil, fmt.Errorf("descriptor %d is no terminal: %w", fd, err)
+	}
+	p := &PtySession{file: pollable(os.NewFile(uintptr(fd), "/dev/ptmx")), cellPixelW: cellPixelW, cellPixelH: cellPixelH}
+	if pid > 0 {
+		p.proc, _ = os.FindProcess(pid)
+	}
+	return p, nil
 }
 
 // pollable reopens f in non-blocking mode, so that Close interrupts a pending
@@ -87,6 +100,11 @@ func (p *PtySession) Write(data []byte) (int, error) {
 	return p.file.Write(data)
 }
 
+// SetDeadline makes reads and writes fail from t on, also pending ones.
+func (p *PtySession) SetDeadline(t time.Time) error {
+	return p.file.SetDeadline(t)
+}
+
 // Resize changes the PTY window size, including pixel dimensions.
 func (p *PtySession) Resize(rows, cols uint16) error {
 	return pty.Setsize(p.file, &pty.Winsize{
@@ -102,9 +120,9 @@ func (p *PtySession) Resize(rows, cols uint16) error {
 // if it ignores that. Shells and editors exit within milliseconds.
 func (p *PtySession) Close() error {
 	_ = p.file.Close()
-	if p.cmd.Process != nil {
-		kill := time.AfterFunc(250*time.Millisecond, func() { _ = p.cmd.Process.Kill() })
-		_, _ = p.cmd.Process.Wait()
+	if p.proc != nil {
+		kill := time.AfterFunc(250*time.Millisecond, func() { _ = p.proc.Kill() })
+		_, _ = p.proc.Wait()
 		kill.Stop()
 	}
 	return nil
@@ -112,16 +130,16 @@ func (p *PtySession) Close() error {
 
 // Signal sends a signal to the PTY process (e.g. SIGUSR1 for state dump).
 func (p *PtySession) Signal(sig os.Signal) error {
-	if p.cmd != nil && p.cmd.Process != nil {
-		return p.cmd.Process.Signal(sig)
+	if p.proc != nil {
+		return p.proc.Signal(sig)
 	}
 	return fmt.Errorf("no process")
 }
 
 // Pid returns the PTY child process ID, or 0 if unavailable.
 func (p *PtySession) Pid() int {
-	if p.cmd != nil && p.cmd.Process != nil {
-		return p.cmd.Process.Pid
+	if p.proc != nil {
+		return p.proc.Pid
 	}
 	return 0
 }

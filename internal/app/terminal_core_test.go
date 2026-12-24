@@ -32,6 +32,7 @@ func (p *printer) Close() error                   { return nil }
 func (p *printer) Signal(os.Signal) error         { return nil }
 func (p *printer) Pid() int                       { return 0 }
 func (p *printer) Fd() uintptr                    { return 0 }
+func (p *printer) SetDeadline(time.Time) error    { return nil }
 
 func (p *printer) print(text string) {
 	p.output.WriteString(strings.ReplaceAll(text, "\n", "\r\n"))

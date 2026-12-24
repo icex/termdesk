@@ -15,8 +15,8 @@ const Version = 1
 
 // Terminal is a terminal and the program in it.
 type Terminal struct {
-	Fd  int // of the PTY, or -1 if the program has ended
-	Pid int
+	Fd  int // of the PTY
+	Pid int // of the program, which may have ended
 
 	Cols, Rows int
 	Emulator   Emulator

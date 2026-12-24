@@ -1891,6 +1891,7 @@ func (m *mockPty) Close() error                   { m.closed = true; return nil 
 func (m *mockPty) Signal(sig os.Signal) error     { return nil }
 func (m *mockPty) Pid() int                       { return 99999 }
 func (m *mockPty) Fd() uintptr                    { return 0 }
+func (m *mockPty) SetDeadline(time.Time) error    { return nil }
 
 func TestNewWithDeps(t *testing.T) {
 	emu := cvt.NewSafeEmulator(80, 24)

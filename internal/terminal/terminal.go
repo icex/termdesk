@@ -3,6 +3,7 @@ package terminal
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"image/color"
 	"io"
@@ -82,6 +83,11 @@ type Terminal struct {
 	done            chan struct{}
 	inputDone       chan struct{} // closed when inputForwardLoop exits
 	emuWriteDone    chan struct{} // closed when emuWriteLoop exits
+
+	readTurn    chan struct{} // ReadOnce takes the token in it, and so does Pause
+	unprocessed atomic.Int64  // bytes on the way to the emulator
+	unwritten   atomic.Int64  // pieces of input in writeCh, or being written
+	unsent      []byte        // input that a pause kept from being written
 
 	// Scrollback ring buffer — lines that scrolled off the top of the screen.
 	// Uses circular indexing for O(1) append without copying.
@@ -257,11 +263,13 @@ func prepareTerminal(pty Pty, emu Emulator, cols, rows int) *Terminal {
 		writeCh:      make(chan []byte, 256),
 		emuCh:        make(chan []byte, emuQueueLen),
 		done:         make(chan struct{}),
+		readTurn:     make(chan struct{}, 1),
 		inputDone:    make(chan struct{}),
 		emuWriteDone: make(chan struct{}),
 		scrollCap:    defaultScrollbackCap,
 		scrollWidth:  cols,
 	}
+	t.readTurn <- struct{}{}
 
 	if native, ok := emu.(*cvt.SafeEmulator); ok {
 		vtfix.Install(native, vtfix.Options{
@@ -465,17 +473,28 @@ func (t *Terminal) ReadPtyLoop() error {
 //
 // While the emulator is behind, ReadOnce blocks, and with it the program that
 // prints. It returns an error only after the emulator has processed all output.
+// While the terminal is paused, it blocks too.
 func (t *Terminal) ReadOnce(buf []byte) (int, error) {
+	select {
+	case <-t.readTurn:
+		defer func() { t.readTurn <- struct{}{} }()
+	case <-t.done:
+		return 0, io.EOF
+	}
 	n, err := t.pty.Read(buf)
 	if t.IsClosed() {
 		return 0, io.EOF
 	}
 	if n > 0 {
+		t.unprocessed.Add(int64(n))
 		select {
 		case t.emuCh <- bytes.Clone(buf[:n]):
 		case <-t.done:
 			return n, io.EOF
 		}
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return n, nil // the next call waits for Resume
 	}
 	if err != nil {
 		t.endOnce.Do(func() { close(t.emuCh) })
@@ -1008,6 +1027,7 @@ func (t *Terminal) emuWriteLoop() {
 			})
 			t.mu.Unlock()
 		}
+		t.unprocessed.Add(-int64(len(data)))
 	}
 }
 
@@ -1471,10 +1491,12 @@ func (t *Terminal) WriteInput(data []byte) {
 	// Copy data to avoid races — caller may reuse the slice.
 	buf := make([]byte, len(data))
 	copy(buf, data)
+	t.unwritten.Add(1)
 	select {
 	case t.writeCh <- buf:
 	default:
 		// Channel full — drop input to avoid blocking the UI.
+		t.unwritten.Add(-1)
 	}
 	t.mu.Unlock()
 }
@@ -1484,11 +1506,18 @@ func (t *Terminal) writeLoop() {
 	for data := range t.writeCh {
 		t.mu.Lock()
 		closed := t.closed
+		data = append(t.unsent, data...)
+		t.unsent = nil
 		t.mu.Unlock()
 		if closed {
 			return
 		}
-		t.pty.Write(data)
+		if n, err := t.pty.Write(data); errors.Is(err, os.ErrDeadlineExceeded) {
+			t.mu.Lock()
+			t.unsent = data[n:]
+			t.mu.Unlock()
+		}
+		t.unwritten.Add(-1)
 	}
 }
 

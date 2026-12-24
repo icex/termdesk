@@ -61,6 +61,7 @@ func (p *scriptedPty) Close() error                   { p.once.Do(func() { close
 func (p *scriptedPty) Signal(os.Signal) error         { return nil }
 func (p *scriptedPty) Pid() int                       { return 0 }
 func (p *scriptedPty) Fd() uintptr                    { return 0 }
+func (p *scriptedPty) SetDeadline(time.Time) error    { return nil }
 
 // readUntilEnd is the loop the app runs for every terminal.
 func readUntilEnd(tr *Terminal) error {

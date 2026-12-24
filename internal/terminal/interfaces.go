@@ -4,6 +4,7 @@ import (
 	"image/color"
 	"io"
 	"os"
+	"time"
 
 	"charm.land/cvt"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -13,6 +14,7 @@ import (
 type Pty interface {
 	Read(buf []byte) (int, error)
 	Write(data []byte) (int, error)
+	SetDeadline(t time.Time) error
 	Resize(rows, cols uint16) error
 	Close() error
 	Signal(sig os.Signal) error

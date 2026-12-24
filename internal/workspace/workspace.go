@@ -58,6 +58,8 @@ type WindowState struct {
 	BufferContent string // compressed asynchronously by SaveWorkspace
 	ID            string
 	Title         string
+	DefaultTitle  string // shown while the program sets none; empty in old files
+	TitleLocked   bool   // the user renamed the window
 	Command       string
 	Args          []string // command arguments
 	WorkDir       string   // working directory
@@ -400,6 +402,12 @@ func serializeWorkspace(state WorkspaceState) string {
 		sb.WriteString("[[window]]\n")
 		sb.WriteString(fmt.Sprintf("id = \"%s\"\n", w.ID))
 		sb.WriteString(fmt.Sprintf("title = \"%s\"\n", escapeString(w.Title)))
+		if w.DefaultTitle != "" && w.DefaultTitle != w.Title {
+			sb.WriteString(fmt.Sprintf("default_title = \"%s\"\n", escapeString(w.DefaultTitle)))
+		}
+		if w.TitleLocked {
+			sb.WriteString("title_locked = true\n")
+		}
 		sb.WriteString(fmt.Sprintf("command = \"%s\"\n", escapeString(w.Command)))
 		if len(w.Args) > 0 {
 			sb.WriteString("args = [")
@@ -554,6 +562,10 @@ func parseWorkspace(state *WorkspaceState, content string) {
 				currentWindow.ID = unescapeString(extractQuotedValue(val))
 			case "title":
 				currentWindow.Title = unescapeString(extractQuotedValue(val))
+			case "default_title":
+				currentWindow.DefaultTitle = unescapeString(extractQuotedValue(val))
+			case "title_locked":
+				currentWindow.TitleLocked = (val == "true")
 			case "command":
 				currentWindow.Command = unescapeString(extractQuotedValue(val))
 			case "args":

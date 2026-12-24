@@ -410,6 +410,8 @@ func (m *Model) updateDockRunning() {
 		if term, ok := m.terminals[w.ID]; ok {
 			if vtTitle := sanitizeTitle(term.Title()); vtTitle != "" && !isLocalShellTitle(vtTitle) {
 				w.Title = vtTitle
+			} else if w.DefaultTitle != "" {
+				w.Title = w.DefaultTitle // the program that set the title has ended
 			}
 		}
 	}

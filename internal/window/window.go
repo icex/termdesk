@@ -34,6 +34,7 @@ type Window struct {
 	Args            []string // command arguments
 	WorkDir         string   // working directory for this terminal
 	TitleBarHeight  int      // rows for the title bar (default 1)
+	DefaultTitle    string   // shown while the program has not set a title of its own
 	TitleLocked     bool     // true when user has renamed this window (VT title won't override)
 	Icon            string   // Nerd Font icon for title bar (e.g. "\uf120")
 	IconColor       string   // hex color for the icon (e.g. "#61AFEF")
@@ -91,13 +92,14 @@ func ParseSnapEdge(s string) SnapEdge {
 // NewWindow creates a window with sensible defaults.
 func NewWindow(id, title string, rect geometry.Rect, content tea.Model) *Window {
 	return &Window{
-		ID:        id,
-		Title:     title,
-		Rect:      rect,
-		Visible:   true,
-		Resizable: true,
-		Draggable: true,
-		Content:   content,
+		ID:           id,
+		Title:        title,
+		DefaultTitle: title,
+		Rect:         rect,
+		Visible:      true,
+		Resizable:    true,
+		Draggable:    true,
+		Content:      content,
 	}
 }
 

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -153,6 +154,8 @@ func (m *Model) captureWorkspaceState() workspace.WorkspaceState {
 		ws := workspace.WindowState{
 			ID:            w.ID,
 			Title:         w.Title,
+			DefaultTitle:  w.DefaultTitle,
+			TitleLocked:   w.TitleLocked,
 			Command:       cmd,
 			Args:          args,
 			WorkDir:       workDir,
@@ -279,6 +282,8 @@ func (m *Model) restoreWorkspace(state *workspace.WorkspaceState, projectDir str
 		}
 
 		win := window.NewWindow(ws.ID, ws.Title, rect, nil)
+		win.DefaultTitle = cmp.Or(ws.DefaultTitle, ws.Title)
+		win.TitleLocked = ws.TitleLocked
 		win.Command = ws.Command
 		win.Args = ws.Args
 		win.WorkDir = ws.WorkDir

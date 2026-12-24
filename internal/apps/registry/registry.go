@@ -1,9 +1,11 @@
 package registry
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/icex/termdesk/internal/appmanifest"
@@ -90,7 +92,8 @@ func BuildRegistry(exePath string) []RegistryEntry {
 	}
 
 	// 4. Discovered manifest apps (termdesk-*)
-	for cmdName, m := range manifests {
+	for _, cmdName := range slices.Sorted(maps.Keys(manifests)) {
+		m := manifests[cmdName]
 		// Resolve to full path next to exePath
 		fullPath := filepath.Join(filepath.Dir(exePath), cmdName)
 		if _, err := os.Stat(fullPath); err != nil {

@@ -3,6 +3,8 @@ package registry
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -235,6 +237,27 @@ func TestBuildRegistryBinaryNotFound(t *testing.T) {
 	for _, e := range entries {
 		if e.Command == "termdesk-ghost" {
 			t.Fatalf("ghost entry should have been skipped (no binary)")
+		}
+	}
+}
+
+func TestBuildRegistryListsBundledAppsInFixedOrder(t *testing.T) {
+	dir := t.TempDir()
+	apps := []string{"termdesk-blockdrop", "termdesk-calc", "termdesk-minesweeper", "termdesk-snake", "termdesk-solitaire"}
+	for _, name := range apps {
+		_ = os.WriteFile(filepath.Join(dir, name), []byte(""), 0o700)
+		_ = os.WriteFile(filepath.Join(dir, name+".toml"), []byte("[app]\nname = \"App\"\n"), 0o600)
+	}
+
+	for range 20 {
+		var got []string
+		for _, e := range BuildRegistry(filepath.Join(dir, "termdesk")) {
+			if strings.HasPrefix(e.Command, "termdesk-") {
+				got = append(got, e.Command)
+			}
+		}
+		if !slices.Equal(got, apps) {
+			t.Fatalf("apps = %v, want %v", got, apps)
 		}
 	}
 }

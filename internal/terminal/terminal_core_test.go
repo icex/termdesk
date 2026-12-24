@@ -250,3 +250,34 @@ func TestLargePasteReachesSlowProgram(t *testing.T) {
 		return strings.Contains(tr.CaptureBufferText(), strings.TrimSpace(string(want)))
 	})
 }
+
+func TestStateAfterResets(t *testing.T) {
+	type state struct{ cursorHidden, mouse, paste, alt, sync bool }
+	const on = "\x1b[?25l\x1b[?1002h\x1b[?2004h\x1b[?2026h"
+	const alt, leaveAlt = "\x1b[?1049h", "\x1b[?1049l"
+	for _, tt := range []struct {
+		name, in string
+		want     state
+	}{
+		{"everything on", alt + on, state{true, true, true, true, true}},
+		{"full reset", on + "\x1bc", state{}},
+		{"full reset of the alternate screen", alt + on + "\x1bc", state{}},
+		{"soft reset", alt + on + "\x1b[!p", state{false, true, true, true, true}},
+		{"cursor hidden on the alternate screen only", alt + on + leaveAlt, state{false, true, true, false, true}},
+		{"cursor hidden before the alternate screen", on + alt + leaveAlt, state{true, true, true, false, true}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tr := newScriptedTerminal(t, &scriptedPty{open: true}, 20, 5)
+			tr.safeEmuWrite([]byte(tt.in))
+			tr.mu.Lock()
+			got := state{tr.cursorHidden, tr.mouseMode != 0, tr.bracketedPaste, tr.altScreen, tr.syncOutput}
+			tr.mu.Unlock()
+			if got != tt.want {
+				t.Errorf("state is %+v, want %+v", got, tt.want)
+			}
+			if emu := tr.emu.(*scrollEmulator); got.cursorHidden != emu.CursorHidden() || got.alt != emu.IsAltScreen() {
+				t.Errorf("state is %+v, but the emulator disagrees", got)
+			}
+		})
+	}
+}

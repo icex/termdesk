@@ -299,6 +299,11 @@ func newTerminal(pty Pty, emu Emulator, cols, rows int) *Terminal {
 					t.mu.Lock()
 					t.bracketedPaste = true
 					t.mu.Unlock()
+				case ansi.ModeTextCursorEnable:
+					// ESC c shows the cursor without calling CursorVisibility.
+					t.mu.Lock()
+					t.cursorHidden = false
+					t.mu.Unlock()
 				}
 			},
 			DisableMode: func(mode ansi.Mode) {

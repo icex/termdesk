@@ -160,7 +160,9 @@ func (m *Model) closePane(w *window.Window, termID string) {
 		if remainingID != w.ID {
 			// Remap: the remaining pane terminal must be keyed by window ID
 			// for compatibility with all existing code paths
-			m.terminals[w.ID] = m.terminals[remainingID]
+			if term := m.terminals[remainingID]; term != nil {
+				m.terminals[w.ID] = term
+			}
 			delete(m.terminals, remainingID)
 			delete(m.termCreatedAt, remainingID)
 			delete(m.termHasOutput, remainingID)

@@ -702,3 +702,18 @@ func TestOutputAndBellInBackgroundWorkspace(t *testing.T) {
 	d.update(PtyOutputMsg{WindowID: "closed"})
 	d.checkForgotten("closed")
 }
+
+// A pane has no terminal if its shell could not be started when it was restored.
+func TestLastPaneWithoutTerminal(t *testing.T) {
+	d := newLiveDesk(t)
+	w := d.openWindow("/bin/sh")
+	pane := d.split()
+	d.m.closeTerminal(pane)
+	w.FocusedPane = w.ID
+	d.prefix(tea.Key{Code: 'x', Text: "x"})
+	d.closeWindow()
+	d.m = completeAnimations(d.m)
+	if len(d.m.wm.Windows()) != 0 {
+		t.Error("the window cannot be closed")
+	}
+}

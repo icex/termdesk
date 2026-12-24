@@ -302,8 +302,9 @@ func (kp *KittyPassthrough) ForwardCommand(
 		return nil
 	}
 
-	// Filter out echoed responses to prevent feedback loops
-	if cmd.Action == KittyActionTransmit && isKittyResponse(cmd.Data) {
+	// Filter out echoed responses to prevent feedback loops. In the middle of
+	// an image it is image data, whatever it looks like.
+	if cmd.Action == KittyActionTransmit && kp.pendingDirect[windowID] == nil && isKittyResponse(cmd.Data) {
 		return nil
 	}
 

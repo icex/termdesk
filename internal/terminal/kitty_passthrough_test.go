@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"bytes"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"slices"
@@ -537,14 +538,42 @@ func TestIsKittyResponse(t *testing.T) {
 		{[]byte("OK"), true},
 		{[]byte("ENOENT:file not found"), true},
 		{[]byte("EINVAL:bad"), true},
+		{[]byte("ENOTSUPPORTED"), true},
 		{[]byte("ABC"), false}, // second byte < 'A' → not uppercase pair
 		{[]byte("raw pixel data"), false},
+		{[]byte("EA\x03\x04pixels"), false},
 	}
 	for _, tt := range tests {
 		got := isKittyResponse(tt.data)
 		if got != tt.want {
 			t.Errorf("isKittyResponse(%q) = %v, want %v", tt.data, got, tt.want)
 		}
+	}
+}
+
+// Any two bytes can start a chunk of an image, also those of an error code.
+func TestImageDataIsNotTakenForReply(t *testing.T) {
+	kp := newTestKP()
+	pixels := bytes.Repeat([]byte("\x01\x02\x03"), 1024)
+	image := slices.Concat(pixels, []byte("EIO:"), pixels[4:], pixels)
+	for i := 0; i < len(image); i += len(pixels) {
+		kp.ForwardCommand(&KittyCommand{
+			Action: KittyActionTransmit, ImageID: 1, Format: KittyFormatRGB, Width: 32, Height: 96,
+			More: i+len(pixels) < len(image), Data: image[i : i+len(pixels)],
+		}, nil, "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, nil)
+	}
+
+	var sent []byte
+	for _, apc := range strings.Split(string(kp.FlushPending()), "\x1b\\") {
+		_, payload, _ := strings.Cut(apc, ";")
+		data, err := base64.StdEncoding.DecodeString(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent = append(sent, data...)
+	}
+	if !bytes.Equal(sent, image) {
+		t.Errorf("%d of %d bytes reached the host", len(sent), len(image))
 	}
 }
 

@@ -162,11 +162,10 @@ func BuildKittyResponse(ok bool, imageID uint32, message string) []byte {
 // isKittyResponse checks if data looks like a kitty graphics protocol response
 // (OK or POSIX error like ENOENT) rather than real image data.
 func isKittyResponse(data []byte) bool {
-	if len(data) == 0 {
-		return false
-	}
 	if string(data) == "OK" {
 		return true
 	}
-	return len(data) >= 2 && data[0] == 'E' && data[1] >= 'A' && data[1] <= 'Z'
+	code, _, _ := bytes.Cut(data, []byte{':'})
+	return len(code) >= 2 && code[0] == 'E' &&
+		!bytes.ContainsFunc(code, func(r rune) bool { return r < 'A' || r > 'Z' })
 }

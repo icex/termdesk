@@ -220,24 +220,27 @@ func TestReadBatteryFromDirCombinesSystemBatteries(t *testing.T) {
 }
 
 func TestCPUMeterReportsCurrentUsage(t *testing.T) {
-	stat := filepath.Join(t.TempDir(), "stat")
-	var cpu cpuMeter
 	// The counters of a machine that has been up for days at 5% load.
+	lines := []string{"cpu  5000000 0 0 95000000 0 0 0 0 0 0"}
+	read := func() cpuTicks {
+		line := lines[0]
+		lines = lines[1:]
+		return parseCPUTicks(line)
+	}
+	var cpu cpuMeter
 	for _, step := range []struct {
 		name, line string
 		want       float64
 	}{
-		{"first read", "cpu  5000000 0 0 95000000 0 0 0 0 0 0", 0},
-		{"all cores busy", "cpu  5000800 0 0 95000000 0 0 0 0 0 0", 100},
-		{"idle", "cpu  5000800 0 0 95000800 0 0 0 0 0 0", 0},
-		{"waiting for the disk", "cpu  5000800 0 0 95000800 800 0 0 0 0 0", 0},
-		{"half busy with a virtual machine", "cpu  5001200 0 0 95001200 800 0 0 0 400 0", 50},
-		{"busy while iowait steps back", "cpu  5002000 0 0 95001200 700 0 0 0 400 0", 100},
+		{"first call reads twice", "cpu  5000100 0 0 95000100 0 0 0 0 0 0", 50},
+		{"all cores busy", "cpu  5000900 0 0 95000100 0 0 0 0 0 0", 100},
+		{"idle", "cpu  5000900 0 0 95000900 0 0 0 0 0 0", 0},
+		{"waiting for the disk", "cpu  5000900 0 0 95000900 800 0 0 0 0 0", 0},
+		{"half busy with a virtual machine", "cpu  5001300 0 0 95001300 800 0 0 0 400 0", 50},
+		{"busy while iowait steps back", "cpu  5002100 0 0 95001300 700 0 0 0 400 0", 100},
 	} {
-		if err := os.WriteFile(stat, []byte(step.line+"\ncpu0 0 0 0 0 0 0 0 0 0 0\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if got := cpu.read(stat); math.Abs(got-step.want) > 0.001 {
+		lines = append(lines, step.line)
+		if got := cpu.usage(read); math.Abs(got-step.want) > 0.001 {
 			t.Errorf("%s: usage=%.3f%%, want %.0f%%", step.name, got, step.want)
 		}
 	}
@@ -245,7 +248,7 @@ func TestCPUMeterReportsCurrentUsage(t *testing.T) {
 
 func TestCPUMeterUnreadableStat(t *testing.T) {
 	var cpu cpuMeter
-	if got := cpu.read(filepath.Join(t.TempDir(), "missing")); got != 0 {
+	if got := cpu.usage(func() cpuTicks { return cpuTicks{} }); got != 0 {
 		t.Fatalf("usage=%v, want 0", got)
 	}
 }

@@ -25,19 +25,19 @@ var systemCPU cpuMeter
 
 // ReadCPUPercent returns the CPU usage since the previous call.
 func ReadCPUPercent() float64 {
-	return systemCPU.read("/proc/stat")
+	return systemCPU.usage(readCPUTicks)
 }
 
-func (c *cpuMeter) read(path string) float64 {
+func (c *cpuMeter) usage(read func() cpuTicks) float64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	now := readCPUTicks(path)
+	now := read()
 	if c.prev.total == 0 && now.total > 0 {
 		// Nothing to compare with yet: measure over a short interval.
 		c.prev = now
 		time.Sleep(200 * time.Millisecond)
-		now = readCPUTicks(path)
+		now = read()
 	}
 	total := now.total - c.prev.total
 	idle := max(now.idle-c.prev.idle, 0) // iowait may decrease, see proc_stat(5)
@@ -48,8 +48,8 @@ func (c *cpuMeter) read(path string) float64 {
 	return (total - idle) / total * 100
 }
 
-func readCPUTicks(path string) cpuTicks {
-	data, err := os.ReadFile(path)
+func readCPUTicks() cpuTicks {
+	data, err := os.ReadFile("/proc/stat")
 	if err != nil {
 		return cpuTicks{}
 	}

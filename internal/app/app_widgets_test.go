@@ -73,7 +73,9 @@ func nextWidgetResult(t *testing.T, results <-chan tea.Msg) tea.Msg {
 
 func TestSlowWidgetsDoNotDelayOthers(t *testing.T) {
 	release := filepath.Join(t.TempDir(), "release")
-	wait := "until [ -e '" + release + "' ]; do sleep 0.02; done; "
+	// The commands also stop when the test process is gone: a failing test
+	// releases nothing.
+	wait := "until [ -e '" + release + "' ] || ! kill -0 $PPID; do sleep 0.02; done; "
 	fakeCommands(t, map[string]string{
 		"df":     "echo Filesystem Size Used Avail Use% Mounted on; echo root 1G 1G 1G 42% /",
 		"docker": wait + "echo c0ffee",

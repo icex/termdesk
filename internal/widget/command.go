@@ -51,11 +51,12 @@ func commandOutput(timeout time.Duration, name string, args ...string) ([]byte, 
 	return out.Bytes(), err
 }
 
-// StopCommands stops every running command. Call it on exit: the commands have
+// StopCommands hangs up every running command. Call it on exit: the commands have
 // their own sessions, so the hangup that ends ours does not reach them.
 func StopCommands() {
 	runningGroups.Range(func(pgid, _ any) bool {
-		_ = syscall.Kill(-pgid.(int), syscall.SIGTERM)
+		// Not SIGTERM, which interactive shells ignore.
+		_ = syscall.Kill(-pgid.(int), syscall.SIGHUP)
 		return true
 	})
 }

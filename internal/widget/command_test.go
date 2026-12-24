@@ -4,7 +4,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -54,10 +56,15 @@ func TestCommandTimeoutLetsCommandCleanUp(t *testing.T) {
 }
 
 func TestStopCommands(t *testing.T) {
+	hangup := make(chan os.Signal, 1)
+	signal.Notify(hangup, syscall.SIGHUP) // as in the app; under nohup commands would ignore it
+	defer signal.Stop(hangup)
+
 	started := filepath.Join(t.TempDir(), "started")
 	result := make(chan error, 1)
 	go func() {
-		_, err := commandOutput(time.Minute, "sh", "-c", `touch "$1"; sleep 5 | cat`, "sh", started)
+		// Interactive shells ignore SIGTERM as well.
+		_, err := commandOutput(time.Minute, "sh", "-c", `trap "" TERM; touch "$1"; sleep 5 | cat`, "sh", started)
 		result <- err
 	}()
 	for deadline := time.Now().Add(5 * time.Second); !exists(started); time.Sleep(10 * time.Millisecond) {

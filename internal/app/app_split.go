@@ -99,11 +99,6 @@ func (m *Model) splitPane(dir window.SplitDir) tea.Cmd {
 	term.SetDefaultColors(fg, bg)
 	m.terminals[newTermID] = term
 	m.termCreatedAt[newTermID] = time.Now()
-	// The kitty callback uses whatever ID was passed to spawnPTYReader as its
-	// geometry key. For split panes that's the pane ID, so we have to seed
-	// the window's geometry under the pane ID too — otherwise the callback
-	// bails at kittyWindowGeom.Load and images silently never render.
-	updateKittyGeom(newTermID, fw)
 	m.spawnPTYReader(newTermID, term)
 
 	// Resize the existing terminal to its new (smaller) pane rect
@@ -163,7 +158,6 @@ func (m *Model) closePane(w *window.Window, termID string) {
 			if term := m.terminals[remainingID]; term != nil {
 				delete(m.terminals, remainingID)
 				m.terminals[w.ID] = term
-				updateKittyGeom(w.ID, w)
 				m.connectTerminal(w.ID, term)
 			}
 			m.closeTerminal(remainingID) // only forgets what is kept for the old ID

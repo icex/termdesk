@@ -85,9 +85,9 @@ func TestKittyAPCSizeLimitAndRecovery(t *testing.T) {
 func TestKittyChunkLimit(t *testing.T) {
 	kp := newTestKP()
 	cmd := &KittyCommand{Action: KittyActionTransmit, Medium: KittyMediumDirect, More: true, Data: bytes.Repeat([]byte("a"), maxKittyImageSize)}
-	kp.ForwardCommand(cmd, nil, "w", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, nil)
+	kp.ForwardCommand(cmd, nil, "w", 78, 22, 0, 0, 0, false, nil)
 	cmd.Data = []byte("one byte too much")
-	kp.ForwardCommand(cmd, nil, "w", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, nil)
+	kp.ForwardCommand(cmd, nil, "w", 78, 22, 0, 0, 0, false, nil)
 	if kp.pendingDirect["w"] != nil {
 		t.Fatal("oversized chunked image retained")
 	}
@@ -97,7 +97,7 @@ func TestKittySeparateTransmitAndPlaceUseSameMappedID(t *testing.T) {
 	for _, win := range []string{"first", "second"} {
 		raw := []byte("a=t,i=42,f=24,s=1,v=1;AAAA")
 		cmd, _ := ParseKittyCommand(raw)
-		kp.ForwardCommand(cmd, raw, win, 0, 0, 80, 24, 1, 1, 0, 0, 0, false, nil)
+		kp.ForwardCommand(cmd, raw, win, 78, 22, 0, 0, 0, false, nil)
 		mapped := kp.findImage(win, 42, 0)
 		if mapped == nil {
 			t.Fatal("transmitted ID not mapped")
@@ -106,7 +106,7 @@ func TestKittySeparateTransmitAndPlaceUseSameMappedID(t *testing.T) {
 		if !bytes.Contains(transmit, []byte("a=t,i=")) {
 			t.Fatal("transmission lost")
 		}
-		kp.ForwardCommand(&KittyCommand{Action: KittyActionPlace, ImageID: 42}, nil, win, 0, 0, 80, 24, 1, 1, 0, 0, 0, false, nil)
+		kp.ForwardCommand(&KittyCommand{Action: KittyActionPlace, ImageID: 42}, nil, win, 78, 22, 0, 0, 0, false, nil)
 		for _, p := range kp.placements[win] {
 			if p.HostImageID != mapped.hostID {
 				t.Fatal("placement used another image ID")
@@ -121,7 +121,7 @@ func TestAllFilesystemGraphicsQueriesAreRejected(t *testing.T) {
 	kp := newTestKP()
 	for _, medium := range []KittyGraphicsMedium{KittyMediumFile, KittyMediumTempFile, KittyMediumSharedMemory} {
 		var reply []byte
-		kp.ForwardCommand(&KittyCommand{Action: KittyActionQuery, Medium: medium}, nil, "w", 0, 0, 0, 0, 0, 0, 0, 0, 0, false, func(b []byte) { reply = b })
+		kp.ForwardCommand(&KittyCommand{Action: KittyActionQuery, Medium: medium}, nil, "w", 0, 0, 0, 0, 0, false, func(b []byte) { reply = b })
 		if !bytes.Contains(reply, []byte("ENOTSUPPORTED")) {
 			t.Fatalf("medium %c accepted", medium)
 		}
@@ -131,7 +131,7 @@ func TestAllFilesystemGraphicsQueriesAreRejected(t *testing.T) {
 func TestKittyDeclaredDimensionsAreBounded(t *testing.T) {
 	kp := newTestKP()
 	var reply []byte
-	kp.ForwardCommand(&KittyCommand{Action: KittyActionTransmitPlace, Medium: KittyMediumDirect, Rows: 1 << 30, Data: []byte("a")}, nil, "w", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, func(b []byte) { reply = b })
+	kp.ForwardCommand(&KittyCommand{Action: KittyActionTransmitPlace, Medium: KittyMediumDirect, Rows: 1 << 30, Data: []byte("a")}, nil, "w", 78, 22, 0, 0, 0, false, func(b []byte) { reply = b })
 	if !bytes.Contains(reply, []byte("EINVAL")) || len(kp.pendingDirect) != 0 || len(kp.FlushPending()) != 0 {
 		t.Fatal("unbounded dimensions accepted")
 	}

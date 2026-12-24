@@ -2690,7 +2690,7 @@ func TestForwardCommandEchoedResponseFiltered(t *testing.T) {
 		Action: KittyActionTransmit,
 		Data:   []byte("OK"),
 	}
-	result := kp.ForwardCommand(cmd, nil, "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, nil)
+	result := kp.ForwardCommand(cmd, nil, "win1", 78, 22, 0, 0, 0, false, nil)
 	if result != nil {
 		t.Error("echoed response should be filtered (return nil)")
 	}
@@ -2709,7 +2709,7 @@ func TestForwardCommandFileMediumEmptyPath(t *testing.T) {
 		Medium: KittyMediumFile,
 		// FilePath is empty
 	}
-	result := kp.ForwardCommand(cmd, nil, "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, nil)
+	result := kp.ForwardCommand(cmd, nil, "win1", 78, 22, 0, 0, 0, false, nil)
 	if result != nil {
 		t.Error("file medium with empty path should return nil")
 	}
@@ -2724,7 +2724,7 @@ func TestForwardCommandShmQueryRejected(t *testing.T) {
 		Medium:  KittyMediumSharedMemory,
 		ImageID: 123,
 	}
-	kp.ForwardCommand(cmd, nil, "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, func(b []byte) {
+	kp.ForwardCommand(cmd, nil, "win1", 78, 22, 0, 0, 0, false, func(b []byte) {
 		ptyResponse = append(ptyResponse, b...)
 	})
 
@@ -2739,7 +2739,7 @@ func TestForwardCommandRejectsFileTransport(t *testing.T) {
 	os.WriteFile(path, []byte("fake-image-data"), 0600)
 	cmd := &KittyCommand{Action: KittyActionTransmitPlace, Medium: KittyMediumTempFile, FilePath: path, Format: KittyFormatPNG}
 	var reply []byte
-	result := kp.ForwardCommand(cmd, nil, "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, func(b []byte) { reply = b })
+	result := kp.ForwardCommand(cmd, nil, "win1", 78, 22, 0, 0, 0, false, func(b []byte) { reply = b })
 	if result != nil || !bytes.Contains(reply, []byte("ENOTSUPPORTED")) {
 		t.Fatal("file transport not rejected")
 	}
@@ -2762,7 +2762,7 @@ func TestForwardCommandDefaultMediumZero(t *testing.T) {
 		Medium:  0, // zero value
 		Data:    []byte{0, 0, 0},
 	}
-	kp.ForwardCommand(cmd, rawData, "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, nil)
+	kp.ForwardCommand(cmd, rawData, "win1", 78, 22, 0, 0, 0, false, nil)
 	// Should forward as direct without error
 	if len(kp.pendingOutput) == 0 {
 		t.Error("expected pending output for direct transmission")
@@ -2782,7 +2782,7 @@ func TestRefreshAllPlacementsManipulatedWindow(t *testing.T) {
 		Width:  100, Height: 200,
 		Data: []byte("fakepng"),
 	}
-	kp.ForwardCommand(cmd, nil, "win1", 5, 2, 80, 24, 1, 1, 0, 0, 0, false, nil)
+	kp.ForwardCommand(cmd, nil, "win1", 78, 22, 0, 0, 0, false, nil)
 	kp.FlushPending()
 
 	// Make visible first
@@ -2829,7 +2829,7 @@ func TestRefreshAllPlacementsAltScreenMismatch(t *testing.T) {
 		Width:  100, Height: 200,
 		Data: []byte("fakepng"),
 	}
-	kp.ForwardCommand(cmd, nil, "win1", 5, 2, 80, 24, 1, 1, 0, 0, 0, false, nil)
+	kp.ForwardCommand(cmd, nil, "win1", 78, 22, 0, 0, 0, false, nil)
 	kp.FlushPending()
 
 	// Make visible first
@@ -2876,7 +2876,7 @@ func TestRefreshAllPlacementsAltScreenPlacementDeleted(t *testing.T) {
 		Width:  100, Height: 200,
 		Data: []byte("fakepng"),
 	}
-	kp.ForwardCommand(cmd, nil, "win1", 5, 2, 80, 24, 1, 1, 0, 0, 0, true, nil)
+	kp.ForwardCommand(cmd, nil, "win1", 78, 22, 0, 0, 0, true, nil)
 	kp.FlushPending()
 
 	// Now window exits alt screen — alt screen placement should be deleted
@@ -2909,7 +2909,7 @@ func TestRefreshAllPlacementsHorizontalClipping(t *testing.T) {
 		Columns: 100, // 100 columns
 		Data:    []byte("fakepng"),
 	}
-	kp.ForwardCommand(cmd, nil, "win1", 5, 2, 80, 24, 1, 1, 0, 0, 0, false, nil)
+	kp.ForwardCommand(cmd, nil, "win1", 78, 22, 0, 0, 0, false, nil)
 	kp.FlushPending()
 
 	// Window only has 50 cols of content — image should be horizontally clipped
@@ -2942,7 +2942,7 @@ func TestRefreshAllPlacementsNegativeHostPosition(t *testing.T) {
 		Width:  100, Height: 200,
 		Data: []byte("fakepng"),
 	}
-	kp.ForwardCommand(cmd, nil, "win1", 5, 2, 80, 24, 1, 1, 0, 0, 0, false, nil)
+	kp.ForwardCommand(cmd, nil, "win1", 78, 22, 0, 0, 0, false, nil)
 	kp.FlushPending()
 
 	// Window at negative position — placement should not be visible
@@ -2974,7 +2974,7 @@ func TestRefreshAllPlacementsDeferredScrollback(t *testing.T) {
 		Width:  100, Height: 200,
 		Data: []byte("fakepng"),
 	}
-	kp.ForwardCommand(cmd, nil, "win1", 5, 2, 80, 24, 1, 1, 0, 0, 0, false, nil)
+	kp.ForwardCommand(cmd, nil, "win1", 78, 22, 0, 0, 0, false, nil)
 	kp.FlushPending()
 
 	// Set ReadyScrollback to a value higher than current scrollback

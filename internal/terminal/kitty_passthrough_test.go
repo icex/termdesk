@@ -44,8 +44,7 @@ func (w *kittyWindow) send(command string) []string {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	w.kp.ForwardCommand(cmd, []byte(command), "win", 0, 0, 82, 22, 0, 0,
-		w.x, w.y, w.info.LinesScrolled, w.info.IsAltScreen, nil)
+	w.kp.ForwardCommand(cmd, []byte(command), "win", 81, 21, w.x, w.y, w.info.LinesScrolled, w.info.IsAltScreen, nil)
 	return w.output()
 }
 
@@ -319,7 +318,7 @@ func TestTransmitPlaceSingleChunk(t *testing.T) {
 		Data:   []byte("fakepng"),
 	}
 	result := kp.ForwardCommand(cmd, nil, "win1",
-		5, 2, 80, 24, 1, 1, 0, 0, 0, false, nil)
+		78, 22, 0, 0, 0, false, nil)
 
 	if result == nil {
 		t.Fatal("expected PlacementResult, got nil")
@@ -362,7 +361,7 @@ func TestTransmitPlaceChunked(t *testing.T) {
 		Data:   []byte("chunk1"),
 	}
 	result1 := kp.ForwardCommand(cmd1, nil, "win1",
-		5, 2, 80, 24, 1, 1, 0, 0, 0, false, nil)
+		78, 22, 0, 0, 0, false, nil)
 	if result1 != nil {
 		t.Error("expected nil result for first chunk (more=true)")
 	}
@@ -374,7 +373,7 @@ func TestTransmitPlaceChunked(t *testing.T) {
 		Data:   []byte("chunk2"),
 	}
 	result2 := kp.ForwardCommand(cmd2, nil, "win1",
-		5, 2, 80, 24, 1, 1, 0, 0, 0, false, nil)
+		78, 22, 0, 0, 0, false, nil)
 	if result2 != nil {
 		t.Error("expected nil result for middle chunk")
 	}
@@ -386,7 +385,7 @@ func TestTransmitPlaceChunked(t *testing.T) {
 		Data:   []byte("chunk3"),
 	}
 	result3 := kp.ForwardCommand(cmd3, nil, "win1",
-		5, 2, 80, 24, 1, 1, 0, 0, 0, false, nil)
+		78, 22, 0, 0, 0, false, nil)
 
 	if result3 == nil {
 		t.Fatal("expected PlacementResult for final chunk, got nil (andPlace lost!)")
@@ -507,7 +506,7 @@ func TestResizeClearsPlacement(t *testing.T) {
 		Data:   []byte("rgb"),
 	}
 	kp.ForwardCommand(cmd, nil, "win1",
-		5, 2, 80, 24, 1, 1, 0, 0, 0, false, nil)
+		78, 22, 0, 0, 0, false, nil)
 
 	if len(kp.placements["win1"]) != 1 {
 		t.Fatalf("expected 1 placement, got %d", len(kp.placements["win1"]))
@@ -543,7 +542,7 @@ func TestTransmitOnlySingleChunkNoPlace(t *testing.T) {
 		Data:    []byte{0, 0, 0},
 	}
 	result := kp.ForwardCommand(cmd, rawData, "win1",
-		5, 2, 80, 24, 1, 1, 0, 0, 0, false, nil)
+		78, 22, 0, 0, 0, false, nil)
 
 	if result != nil {
 		t.Error("expected nil PlacementResult for transmit-only")
@@ -569,7 +568,7 @@ func TestTransmitPlaceCappedRows(t *testing.T) {
 	// But cursor injection should use full imgRows (20), not capped displayRows.
 	// The real terminal advances by the full image height (scrolling if needed).
 	result := kp.ForwardCommand(cmd, nil, "win1",
-		5, 2, 80, 15, 1, 1, 0, 5, 0, false, nil)
+		78, 13, 0, 5, 0, false, nil)
 
 	if result == nil {
 		t.Fatal("expected PlacementResult, got nil")
@@ -608,7 +607,7 @@ func TestRefreshScrollUpdatesPosition(t *testing.T) {
 	}
 	// Window at (5,2), 80x24, content offset (1,1), cursor at (0,5), scrollback=10
 	result := kp.ForwardCommand(cmd, nil, "win1",
-		5, 2, 80, 24, 1, 1, 0, 5, 10, false, nil)
+		78, 22, 0, 5, 10, false, nil)
 	if result == nil {
 		t.Fatal("expected PlacementResult, got nil")
 	}
@@ -691,7 +690,7 @@ func TestRefreshScrollOffTop(t *testing.T) {
 	}
 	// Cursor at row 0, scrollback = 0
 	kp.ForwardCommand(cmd, nil, "win1",
-		5, 2, 80, 24, 1, 1, 0, 0, 0, false, nil)
+		78, 22, 0, 0, 0, false, nil)
 	kp.FlushPending()
 
 	// Initial refresh to show the placement
@@ -755,7 +754,7 @@ func TestTransmitDoesNotIncludePlacementParams(t *testing.T) {
 		Data:    []byte("fakepng"),
 	}
 	kp.ForwardCommand(cmd, nil, "win1",
-		5, 2, 80, 24, 1, 1, 0, 0, 0, false, nil)
+		78, 22, 0, 0, 0, false, nil)
 
 	out := string(kp.pendingOutput)
 	// Find the transmit command (a=t)
@@ -845,7 +844,7 @@ func TestImageDataIsNotTakenForReply(t *testing.T) {
 		kp.ForwardCommand(&KittyCommand{
 			Action: KittyActionTransmit, ImageID: 1, Format: KittyFormatRGB, Width: 32, Height: 96,
 			More: i+len(pixels) < len(image), Data: image[i : i+len(pixels)],
-		}, nil, "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, nil)
+		}, nil, "win1", 78, 22, 0, 0, 0, false, nil)
 	}
 
 	var sent []byte
@@ -1007,7 +1006,7 @@ func TestHasPlacements(t *testing.T) {
 		Width:  100, Height: 200,
 		Data: []byte("fakepng"),
 	}
-	kp.ForwardCommand(cmd, nil, "win1", 5, 2, 80, 24, 1, 1, 0, 0, 0, false, nil)
+	kp.ForwardCommand(cmd, nil, "win1", 78, 22, 0, 0, 0, false, nil)
 	if !kp.HasPlacements() {
 		t.Error("expected placements after transmit+place")
 	}
@@ -1023,7 +1022,7 @@ func TestHideAllPlacements(t *testing.T) {
 		Width:  100, Height: 200,
 		Data: []byte("fakepng"),
 	}
-	kp.ForwardCommand(cmd, nil, "win1", 5, 2, 80, 24, 1, 1, 0, 0, 0, false, nil)
+	kp.ForwardCommand(cmd, nil, "win1", 78, 22, 0, 0, 0, false, nil)
 	kp.FlushPending()
 
 	// Make placement visible first
@@ -1084,7 +1083,7 @@ func TestFilesystemGraphicsTransportCannotAccessLocalPaths(t *testing.T) {
 		os.WriteFile(path, []byte("private marker"), 0600)
 		var reply []byte
 		cmd := &KittyCommand{Action: KittyActionTransmitPlace, Medium: medium, FilePath: path, Format: KittyFormatPNG}
-		result := kp.ForwardCommand(cmd, nil, "w", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, func(b []byte) { reply = b })
+		result := kp.ForwardCommand(cmd, nil, "w", 78, 22, 0, 0, 0, false, func(b []byte) { reply = b })
 		if result != nil || !bytes.Contains(reply, []byte("ENOTSUPPORTED")) || len(kp.FlushPending()) != 0 {
 			t.Fatalf("medium %c accepted", medium)
 		}
@@ -1122,7 +1121,7 @@ func TestForwardCommandDisabled(t *testing.T) {
 	kp.enabled = false
 
 	cmd := &KittyCommand{Action: KittyActionTransmitPlace}
-	result := kp.ForwardCommand(cmd, nil, "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, func(b []byte) {})
+	result := kp.ForwardCommand(cmd, nil, "win1", 78, 22, 0, 0, 0, false, func(b []byte) {})
 	if result != nil {
 		t.Error("expected nil result when disabled")
 	}
@@ -1142,7 +1141,7 @@ func TestForwardCommandDelete(t *testing.T) {
 		Rows:    5,
 		ImageID: 42,
 	}
-	kp.ForwardCommand(placeCmd, nil, "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, func(b []byte) {})
+	kp.ForwardCommand(placeCmd, nil, "win1", 78, 22, 0, 0, 0, false, func(b []byte) {})
 	kp.FlushPending() // clear pending
 
 	// Now delete all
@@ -1150,7 +1149,7 @@ func TestForwardCommandDelete(t *testing.T) {
 		Action: KittyActionDelete,
 		Delete: KittyDeleteAll,
 	}
-	kp.ForwardCommand(delCmd, nil, "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, func(b []byte) {})
+	kp.ForwardCommand(delCmd, nil, "win1", 78, 22, 0, 0, 0, false, func(b []byte) {})
 
 	if kp.HasPlacements() {
 		t.Error("expected no placements after delete all")
@@ -1171,7 +1170,7 @@ func TestForwardCommandDeleteByID(t *testing.T) {
 		Rows:    5,
 		ImageID: 42,
 	}
-	kp.ForwardCommand(placeCmd, nil, "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, func(b []byte) {})
+	kp.ForwardCommand(placeCmd, nil, "win1", 78, 22, 0, 0, 0, false, func(b []byte) {})
 	kp.FlushPending()
 
 	// Delete by ID
@@ -1180,7 +1179,7 @@ func TestForwardCommandDeleteByID(t *testing.T) {
 		Delete:  KittyDeleteByID,
 		ImageID: 42,
 	}
-	kp.ForwardCommand(delCmd, nil, "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, func(b []byte) {})
+	kp.ForwardCommand(delCmd, nil, "win1", 78, 22, 0, 0, 0, false, func(b []byte) {})
 
 	if kp.HasPlacements() {
 		t.Error("expected no placements after delete by ID")
@@ -1202,7 +1201,7 @@ func TestForwardCommandDeleteByIDAndPlacement(t *testing.T) {
 		ImageID:     42,
 		PlacementID: 7,
 	}
-	kp.ForwardCommand(placeCmd, nil, "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, func(b []byte) {})
+	kp.ForwardCommand(placeCmd, nil, "win1", 78, 22, 0, 0, 0, false, func(b []byte) {})
 	kp.FlushPending()
 
 	// Delete by ID and placement
@@ -1212,7 +1211,7 @@ func TestForwardCommandDeleteByIDAndPlacement(t *testing.T) {
 		ImageID:     42,
 		PlacementID: 7,
 	}
-	kp.ForwardCommand(delCmd, nil, "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, func(b []byte) {})
+	kp.ForwardCommand(delCmd, nil, "win1", 78, 22, 0, 0, 0, false, func(b []byte) {})
 
 	out := kp.FlushPending()
 	if !bytes.Contains(out, []byte("a=d,d=I")) {
@@ -1228,7 +1227,7 @@ func TestForwardCommandQuery(t *testing.T) {
 		Action:  KittyActionQuery,
 		ImageID: 99,
 	}
-	kp.ForwardCommand(cmd, []byte("a=q,i=99"), "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, func(b []byte) {
+	kp.ForwardCommand(cmd, []byte("a=q,i=99"), "win1", 78, 22, 0, 0, 0, false, func(b []byte) {
 		ptyResponse = append(ptyResponse, b...)
 	})
 
@@ -1252,7 +1251,7 @@ func TestForwardCommandPlace(t *testing.T) {
 		Data:    []byte("fakepng"),
 		ImageID: 42,
 	}
-	kp.ForwardCommand(txCmd, nil, "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, func(b []byte) {})
+	kp.ForwardCommand(txCmd, nil, "win1", 78, 22, 0, 0, 0, false, func(b []byte) {})
 	kp.FlushPending()
 
 	// Now place it
@@ -1262,7 +1261,7 @@ func TestForwardCommandPlace(t *testing.T) {
 		Columns: 10,
 		Rows:    5,
 	}
-	result := kp.ForwardCommand(placeCmd, nil, "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, func(b []byte) {})
+	result := kp.ForwardCommand(placeCmd, nil, "win1", 78, 22, 0, 0, 0, false, func(b []byte) {})
 	// Place should create a placement and return PlacementResult
 	if !kp.HasPlacements() {
 		t.Error("expected placements after place")
@@ -1288,7 +1287,7 @@ func TestForwardCommandPlaceWithSourceRect(t *testing.T) {
 		SourceHeight: 60,
 		ZIndex:       3,
 	}
-	result := kp.ForwardCommand(cmd, nil, "win1", 5, 3, 80, 24, 1, 1, 2, 1, 100, false, func(b []byte) {})
+	result := kp.ForwardCommand(cmd, nil, "win1", 78, 22, 2, 1, 100, false, func(b []byte) {})
 
 	// TransmitPlace creates a deferred (Hidden) placement
 	if !kp.HasPlacements() {
@@ -1328,7 +1327,7 @@ func TestForwardCommandPlaceWithSourceRect(t *testing.T) {
 func TestClearScreenKeepsOtherScreen(t *testing.T) {
 	kp := newTestKP()
 	send := func(cmd *KittyCommand, alt bool) {
-		kp.ForwardCommand(cmd, nil, "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, alt, nil)
+		kp.ForwardCommand(cmd, nil, "win1", 78, 22, 0, 0, 0, alt, nil)
 	}
 	send(&KittyCommand{Action: KittyActionTransmitPlace, Format: KittyFormatPNG, Data: []byte("png"), ImageID: 1, Columns: 4, Rows: 2}, false)
 	send(&KittyCommand{Action: KittyActionTransmit, Format: KittyFormatPNG, Data: []byte("png"), ImageID: 2}, true)
@@ -1364,7 +1363,7 @@ func TestClearWindow(t *testing.T) {
 		Rows:    5,
 		ImageID: 42,
 	}
-	kp.ForwardCommand(cmd, nil, "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, false, func(b []byte) {})
+	kp.ForwardCommand(cmd, nil, "win1", 78, 22, 0, 0, 0, false, func(b []byte) {})
 	kp.FlushPending()
 
 	// Clear the window

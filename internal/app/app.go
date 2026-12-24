@@ -97,26 +97,26 @@ type Model struct {
 	actionMap          map[string]string // key string → action name (reverse lookup)
 	prefixPending      bool              // true when prefix key pressed, waiting for action
 	// Cursor is rendered natively via tea.Cursor — no manual blink tracking needed.
-	scrollOffset            int                             // scrollback offset in Copy mode (0 = live)
-	copyCursorX             int                             // copy mode cursor column (always visible in copy mode)
-	copyCursorY             int                             // copy mode cursor absolute line (0=oldest scrollback)
-	copyCount               int                             // numeric prefix for copy mode actions
-	copyLastKey             string                          // last key in copy mode (for sequences like gg)
-	copySearchActive        bool                            // copy mode search prompt active
-	copySearchQuery         string                          // current copy mode search query
-	copySearchDir           int                             // search direction: 1 forward, -1 backward
-	copySearchFrom          int                             // line of the cursor when the search was opened
-	copySearchMatchCount    int                             // total search matches in buffer
-	copySearchMatchIdx      int                             // current match index (0-based)
-	copySnapshot            *CopySnapshot                   // frozen terminal snapshot for copy mode
-	copyReturnMode          InputMode                       // mode in which copy mode was started
-	selActive               bool                            // selection in progress
-	selDragging             bool                            // mouse drag selection in progress
-	selStart                geometry.Point                  // selection start (X=col, Y=absLine)
-	selEnd                  geometry.Point                  // selection end (X=col, Y=absLine)
-	pendingSelActive        bool                            // press in non-mouse-mode terminal awaiting first motion to start a selection
-	pendingSelTermID        string                          // terminal ID where the press happened (windowID, paneID, or quakeTermID)
-	pendingSelX             int                             // screen position of the press
+	scrollOffset            int            // scrollback offset in Copy mode (0 = live)
+	copyCursorX             int            // copy mode cursor column (always visible in copy mode)
+	copyCursorY             int            // copy mode cursor absolute line (0=oldest scrollback)
+	copyCount               int            // numeric prefix for copy mode actions
+	copyLastKey             string         // last key in copy mode (for sequences like gg)
+	copySearchActive        bool           // copy mode search prompt active
+	copySearchQuery         string         // current copy mode search query
+	copySearchDir           int            // search direction: 1 forward, -1 backward
+	copySearchFrom          int            // line of the cursor when the search was opened
+	copySearchMatchCount    int            // total search matches in buffer
+	copySearchMatchIdx      int            // current match index (0-based)
+	copySnapshot            *CopySnapshot  // frozen terminal snapshot for copy mode
+	copyReturnMode          InputMode      // mode in which copy mode was started
+	selActive               bool           // selection in progress
+	selDragging             bool           // mouse drag selection in progress
+	selStart                geometry.Point // selection start (X=col, Y=absLine)
+	selEnd                  geometry.Point // selection end (X=col, Y=absLine)
+	pendingSelActive        bool           // press in non-mouse-mode terminal awaiting first motion to start a selection
+	pendingSelTermID        string         // terminal ID where the press happened (windowID, paneID, or quakeTermID)
+	pendingSelX             int            // screen position of the press
 	pendingSelY             int
 	mouseTermID             string                          // terminal whose program got the last press, and gets the drag and the release
 	cache                   *renderCache                    // shared view cache (survives value-receiver copies)
@@ -216,8 +216,16 @@ type imagePendingBuf struct {
 // drag, animation, scroll) and prevents flooding by deduplicating refresh
 // requests. Shared pointer — survives BT v2 value copies.
 type imageSuppressionState struct {
-	hidden         bool // images are currently hidden (drag/animation/scroll)
-	refreshPending bool // an ImageRefreshMsg is already queued
+	hidden         bool                     // images are currently hidden (drag/animation/scroll)
+	refreshPending bool                     // an ImageRefreshMsg is already queued
+	drawn          bool                     // pixels of sixel/iTerm2 images may be on the screen
+	positions      map[string]imagePosition // at the last refresh, by terminal ID
+}
+
+// imagePosition is the state of a terminal that decides where its images are.
+type imagePosition struct {
+	linesScrolled int
+	altScreen     bool
 }
 
 // ConfirmDialog represents a confirmation dialog overlay.

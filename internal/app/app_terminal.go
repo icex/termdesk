@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,36 +23,6 @@ import (
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
 )
-
-// kittyWindowGeom caches window geometry for goroutine-safe access from
-// the onKittyGraphics callback. Updated from the BT main loop; read from
-// emuWriteLoop goroutine. Keyed by window ID.
-var kittyWindowGeom sync.Map // map[string]*kittyGeomSnapshot
-
-type kittyGeomSnapshot struct {
-	windowX, windowY         int
-	windowWidth, windowH     int
-	contentOffX, contentOffY int
-}
-
-// updateKittyGeom snapshots a window's geometry for the kitty callback.
-// Must be called from the BT main goroutine (e.g. during rendering or after resize).
-func updateKittyGeom(windowID string, w *window.Window) {
-	cr := w.ContentRect()
-	kittyWindowGeom.Store(windowID, &kittyGeomSnapshot{
-		windowX:     w.Rect.X,
-		windowY:     w.Rect.Y,
-		windowWidth: w.Rect.Width,
-		windowH:     w.Rect.Height,
-		contentOffX: cr.X - w.Rect.X,
-		contentOffY: cr.Y - w.Rect.Y,
-	})
-}
-
-// removeKittyGeom removes cached geometry for a closed window.
-func removeKittyGeom(windowID string) {
-	kittyWindowGeom.Delete(windowID)
-}
 
 // kittyDbg is a temporary debug logger for Kitty graphics integration.
 func kittyDbg(format string, args ...any) { logging.Debug(format, args...) }
@@ -339,8 +310,6 @@ func (m *Model) createTerminalWindow(opts TerminalWindowOpts) tea.Cmd {
 
 	m.terminals[id] = term
 	m.termCreatedAt[id] = time.Now()
-	// Seed kitty geometry cache so the callback has valid data immediately.
-	updateKittyGeom(id, win)
 	m.spawnPTYReader(id, term)
 
 	if m.defaultTerminalMode {
@@ -576,7 +545,7 @@ func (m *Model) connectTerminal(windowID string, term *terminal.Terminal) {
 			// without blocking the emulator on a child that stopped reading.
 			if cmd.Action == terminal.KittyActionQuery {
 				kp.ForwardCommand(cmd, rawData, windowID,
-					0, 0, 0, 0, 0, 0, 0, 0, 0, false,
+					0, 0, 0, 0, 0, false,
 					func(data []byte) {
 						kittyDbg("query response via QueueResponse (%d bytes): %q", len(data), data)
 						term.QueueResponse(data)
@@ -589,21 +558,12 @@ func (m *Model) connectTerminal(windowID string, term *terminal.Terminal) {
 				return nil
 			}
 
-			// Read cached window geometry — safe from any goroutine.
-			// The snapshot is updated by the BT main loop during rendering.
-			geomVal, ok := kittyWindowGeom.Load(windowID)
-			if !ok {
-				return nil
-			}
-			geom := geomVal.(*kittyGeomSnapshot)
 			cx, cy := term.CursorPosition()
 			linesScrolled := term.LinesScrolled()
 			isAlt := term.IsAltScreen()
 
 			result := kp.ForwardCommand(cmd, rawData, windowID,
-				geom.windowX, geom.windowY, geom.windowWidth, geom.windowH,
-				geom.contentOffX, geom.contentOffY,
-				cx, cy, linesScrolled, isAlt,
+				term.Width(), term.Height(), cx, cy, linesScrolled, isAlt,
 				func(data []byte) { term.WriteInput(data) },
 			)
 
@@ -631,7 +591,12 @@ func (m *Model) connectTerminal(windowID string, term *terminal.Terminal) {
 			if estimatedCellRows == 0 {
 				ip.ForwardRawSequence(rawData)
 				if out := ip.FlushPending(); len(out) > 0 {
-					go safeSend(p, ImageFlushMsg{Data: out})
+					msg := ImageFlushMsg{Data: out}
+					if format == terminal.ImageFormatSixel {
+						msg.WindowID = windowID
+						msg.X, msg.Y = term.CursorPosition()
+					}
+					go safeSend(p, msg)
 				}
 				return 0
 			}
@@ -1190,7 +1155,7 @@ func (m *Model) closeTerminal(windowID string) {
 			delete(m.paneRedirect, paneID)
 		}
 	}
-	removeKittyGeom(windowID)
+	delete(m.imageState.positions, windowID)
 	// Clean up Kitty graphics placements for this window.
 	if m.kittyPass != nil {
 		m.kittyPass.ClearWindow(windowID)
@@ -1321,9 +1286,59 @@ func (m *Model) pruneStaleKittyOnly() {
 	}
 }
 
-// refreshKittyPlacements updates image positions based on current window/scroll state.
-// Called from Update() on PtyOutputMsg, AnimationTickMsg, WindowSizeMsg, and drag
-// release — any event that can change window positions or scroll state.
+// imageArea is where the terminal of a window or pane is on the screen.
+type imageArea struct {
+	term         *terminal.Terminal
+	window       *window.Window
+	rect         geometry.Rect
+	visible      bool // and not covered by another window: images are drawn over them
+	scrollOffset int
+}
+
+// imageAreas returns the areas of all terminals in windows. Images are placed
+// and clipped by them.
+func (m *Model) imageAreas() map[string]imageArea {
+	areas := make(map[string]imageArea)
+	windows := m.wm.Windows() // back to front
+	for i, w := range windows {
+		ids := []string{w.ID}
+		if w.IsSplit() {
+			ids = w.SplitRoot.AllTermIDs()
+		}
+		for _, id := range ids {
+			term := m.terminals[id]
+			if term == nil {
+				continue
+			}
+			a := imageArea{term: term, window: w, rect: m.paneRectForTerm(w, id)}
+			a.visible = w.Visible && !w.Minimized &&
+				!slices.ContainsFunc(windows[i+1:], func(above *window.Window) bool {
+					return above.Visible && !above.Minimized && a.rect.Overlaps(above.Rect)
+				})
+			if w.Focused && m.inputMode == ModeCopy {
+				a.scrollOffset = m.scrollOffset
+			}
+			areas[id] = a
+			m.imageState.positions[id] = a.position()
+		}
+	}
+	return areas
+}
+
+// position changes when output moves the images in the terminal.
+func (a imageArea) position() imagePosition {
+	return imagePosition{a.term.LinesScrolled(), a.term.IsAltScreen()}
+}
+
+// outputMovedImages reports whether the images of a terminal have to be drawn in
+// another place since the last refresh.
+func (m *Model) outputMovedImages(termID string) bool {
+	term := m.terminals[termID]
+	return term != nil && m.imageState.positions[termID] != imageArea{term: term}.position()
+}
+
+// refreshKittyPlacements moves the images to where the windows and the text are
+// now. It sends nothing for those that are in the right place.
 func (m *Model) refreshKittyPlacements() {
 	if m.kittyPass == nil {
 		return
@@ -1339,35 +1354,6 @@ func (m *Model) refreshKittyPlacements() {
 		return
 	}
 
-	dragWindowID := ""
-	if m.drag.Active {
-		dragWindowID = m.drag.WindowID
-	}
-	focusedID := ""
-	if fw := m.wm.FocusedWindow(); fw != nil {
-		focusedID = fw.ID
-	}
-
-	// Build z-order index for occlusion checking (Kitty z=10 covers everything).
-	allWindows := m.wm.Windows() // back-to-front
-	windowZIndex := make(map[string]int, len(allWindows))
-	for i, w := range allWindows {
-		windowZIndex[w.ID] = i
-	}
-
-	// Update kitty geometry cache for all windows so the onKittyGraphics
-	// callback (running in emuWriteLoop goroutine) has fresh data. Split
-	// panes register their callback keyed by pane ID, so seed each pane
-	// under the owning window's geometry too.
-	for _, w := range allWindows {
-		updateKittyGeom(w.ID, w)
-		if w.IsSplit() && w.SplitRoot != nil {
-			for _, paneID := range w.SplitRoot.AllTermIDs() {
-				updateKittyGeom(paneID, w)
-			}
-		}
-	}
-
 	// Prune placements whose underlying terminal cells have been overwritten
 	// with non-space text. This catches tools like yazi that switch from
 	// image preview to text preview without emitting an explicit Kitty
@@ -1378,49 +1364,22 @@ func (m *Model) refreshKittyPlacements() {
 
 	m.kittyPass.RefreshAllPlacements(func() map[string]*terminal.KittyWindowInfo {
 		infos := make(map[string]*terminal.KittyWindowInfo)
-		for id, term := range m.terminals {
-			w := m.wm.WindowByID(id)
-			if w == nil {
-				continue
-			}
-			cr := w.ContentRect()
-			visible := w.Visible && !w.Minimized
-
-			// Occlusion: hide Kitty images when another window is on top.
-			// Kitty renders at z=10 (above all text), so images would
-			// cover overlapping windows without this check.
-			if visible {
-				myZ := windowZIndex[id]
-				for j := myZ + 1; j < len(allWindows); j++ {
-					w2 := allWindows[j]
-					if !w2.Visible || w2.Minimized {
-						continue
-					}
-					if cr.Overlaps(w2.Rect) {
-						visible = false
-						break
-					}
-				}
-			}
-
-			scrollOff := 0
-			if id == focusedID && m.inputMode == ModeCopy {
-				scrollOff = m.scrollOffset
-			}
+		for id, a := range m.imageAreas() {
+			w := a.window
 			infos[id] = &terminal.KittyWindowInfo{
 				WindowX:       w.Rect.X,
 				WindowY:       w.Rect.Y,
-				ContentOffX:   cr.X - w.Rect.X,
-				ContentOffY:   cr.Y - w.Rect.Y,
-				ContentWidth:  cr.Width,
-				ContentHeight: cr.Height,
+				ContentOffX:   a.rect.X - w.Rect.X,
+				ContentOffY:   a.rect.Y - w.Rect.Y,
+				ContentWidth:  a.rect.Width,
+				ContentHeight: a.rect.Height,
 				Width:         w.Rect.Width,
 				Height:        w.Rect.Height,
-				Visible:       visible,
-				LinesScrolled: term.LinesScrolled(),
-				ScrollOffset:  scrollOff,
-				IsManipulated: id == dragWindowID || m.hasActiveAnimation(id),
-				IsAltScreen:   term.IsAltScreen(),
+				Visible:       a.visible,
+				LinesScrolled: a.term.LinesScrolled(),
+				ScrollOffset:  a.scrollOffset,
+				IsManipulated: m.drag.Active && w.ID == m.drag.WindowID || m.hasActiveAnimation(w.ID),
+				IsAltScreen:   a.term.IsAltScreen(),
 			}
 		}
 		return infos
@@ -1443,61 +1402,21 @@ func (m *Model) refreshImagePlacements() {
 		return
 	}
 
-	focusedID := ""
-	if fw := m.wm.FocusedWindow(); fw != nil {
-		focusedID = fw.ID
-	}
-
-	// Build z-order index for occlusion checking.
-	// Windows() returns back-to-front — higher index = on top.
-	allWindows := m.wm.Windows()
-	windowZIndex := make(map[string]int, len(allWindows))
-	for i, w := range allWindows {
-		windowZIndex[w.ID] = i
-	}
-
 	m.imagePass.RefreshAllImages(m.height, func() map[string]*terminal.ImageWindowInfo {
 		infos := make(map[string]*terminal.ImageWindowInfo)
-		for id, term := range m.terminals {
-			w := m.wm.WindowByID(id)
-			if w == nil {
-				continue
-			}
-			cr := w.ContentRect()
-			visible := w.Visible && !w.Minimized
-
-			// Occlusion check: if any visible window ABOVE this one
-			// overlaps its content area, mark as not visible. Prevents
-			// sixel from rendering on top of overlapping windows.
-			if visible {
-				myZ := windowZIndex[id]
-				for j := myZ + 1; j < len(allWindows); j++ {
-					w2 := allWindows[j]
-					if !w2.Visible || w2.Minimized {
-						continue
-					}
-					if cr.Overlaps(w2.Rect) {
-						visible = false
-						break
-					}
-				}
-			}
-
-			scrollOff := 0
-			if id == focusedID && m.inputMode == ModeCopy {
-				scrollOff = m.scrollOffset
-			}
+		for id, a := range m.imageAreas() {
+			w := a.window
 			infos[id] = &terminal.ImageWindowInfo{
 				WindowX:       w.Rect.X,
 				WindowY:       w.Rect.Y,
-				ContentOffX:   cr.X - w.Rect.X,
-				ContentOffY:   cr.Y - w.Rect.Y,
-				ContentWidth:  cr.Width,
-				ContentHeight: cr.Height,
-				Visible:       visible,
-				LinesScrolled: term.LinesScrolled(),
-				ScrollOffset:  scrollOff,
-				IsAltScreen:   term.IsAltScreen(),
+				ContentOffX:   a.rect.X - w.Rect.X,
+				ContentOffY:   a.rect.Y - w.Rect.Y,
+				ContentWidth:  a.rect.Width,
+				ContentHeight: a.rect.Height,
+				Visible:       a.visible,
+				LinesScrolled: a.term.LinesScrolled(),
+				ScrollOffset:  a.scrollOffset,
+				IsAltScreen:   a.term.IsAltScreen(),
 			}
 		}
 		return infos

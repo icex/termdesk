@@ -250,10 +250,10 @@ func (d *liveDesk) checkForgotten(ids ...string) {
 		_, output := d.m.termHasOutput[id]
 		_, buffer := d.m.windowBuffers[id]
 		_, redirect := d.m.paneRedirect[id]
-		_, geometry := kittyWindowGeom.Load(id)
-		if terminal || created || output || buffer || redirect || geometry {
-			d.t.Errorf("kept for %s: terminal %v, creation time %v, output flag %v, buffer %v, redirect %v, geometry %v",
-				id, terminal, created, output, buffer, redirect, geometry)
+		_, position := d.m.imageState.positions[id]
+		if terminal || created || output || buffer || redirect || position {
+			d.t.Errorf("kept for %s: terminal %v, creation time %v, output flag %v, buffer %v, redirect %v, image position %v",
+				id, terminal, created, output, buffer, redirect, position)
 		}
 	}
 }

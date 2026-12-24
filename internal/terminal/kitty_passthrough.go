@@ -267,8 +267,7 @@ func (kp *KittyPassthrough) ForwardCommand(
 	cmd *KittyCommand,
 	rawData []byte,
 	windowID string,
-	windowX, windowY, windowWidth, windowHeight int,
-	contentOffX, contentOffY int,
+	cols, rows int, // size of the terminal
 	cursorX, cursorY int,
 	linesScrolled int,
 	isAltScreen bool,
@@ -326,16 +325,14 @@ func (kp *KittyPassthrough) ForwardCommand(
 		if cmd.Action == KittyActionTransmit {
 			return nil
 		}
-		return kp.place(cmd, img, windowID, windowWidth, windowHeight,
-			contentOffX, contentOffY, cursorX, cursorY, linesScrolled, isAltScreen)
+		return kp.place(cmd, img, windowID, cols, rows, cursorX, cursorY, linesScrolled, isAltScreen)
 
 	case KittyActionPlace:
 		img := kp.findImage(windowID, cmd.ImageID, cmd.ImageNumber)
 		if img == nil {
 			return nil
 		}
-		return kp.place(cmd, img, windowID, windowWidth, windowHeight,
-			contentOffX, contentOffY, cursorX, cursorY, linesScrolled, isAltScreen)
+		return kp.place(cmd, img, windowID, cols, rows, cursorX, cursorY, linesScrolled, isAltScreen)
 
 	case KittyActionDelete:
 		kp.forwardDelete(cmd, windowID, cursorX, cursorY, linesScrolled, isAltScreen)
@@ -466,8 +463,7 @@ func sourceSize(offset, rect, size int) int {
 // place records a placement at the cursor of the program.
 func (kp *KittyPassthrough) place(
 	cmd *KittyCommand, img *kittyImage, windowID string,
-	windowWidth, windowHeight int,
-	contentOffX, contentOffY, cursorX, cursorY, linesScrolled int,
+	cols, rows, cursorX, cursorY, linesScrolled int,
 	isAltScreen bool,
 ) *PlacementResult {
 	imgCols, imgRows := kp.placementSize(cmd, img)
@@ -478,16 +474,12 @@ func (kp *KittyPassthrough) place(
 	// Cap to content area remaining from cursor position.
 	// Without this, images placed near the bottom/right of a window overflow
 	// the window borders, covering dock/menubar/other windows.
-	// Use actual content offsets instead of hardcoded -2 to handle varying
-	// title bar heights across themes.
-	contentWidth := windowWidth - contentOffX - 1   // left offset + right border
-	contentHeight := windowHeight - contentOffY - 1 // top offset + bottom border
 	displayCols := imgCols
 	displayRows := imgRows
-	if remainingCols := contentWidth - cursorX; displayCols > remainingCols && remainingCols > 0 {
+	if remainingCols := cols - cursorX; displayCols > remainingCols && remainingCols > 0 {
 		displayCols = remainingCols
 	}
-	if remainingRows := contentHeight - cursorY; displayRows > remainingRows && remainingRows > 0 {
+	if remainingRows := rows - cursorY; displayRows > remainingRows && remainingRows > 0 {
 		displayRows = remainingRows
 	}
 
@@ -503,7 +495,7 @@ func (kp *KittyPassthrough) place(
 	// Cursor injection feeds imgRows newlines; each one that hits the
 	// bottom row causes a scroll. If cursor is at row Y with content
 	// height H, the number of scrolls is max(0, Y + imgRows - H + 1).
-	expectedScrolls := cursorY + imgRows - contentHeight + 1
+	expectedScrolls := cursorY + imgRows - rows + 1
 	if expectedScrolls < 0 {
 		expectedScrolls = 0
 	}

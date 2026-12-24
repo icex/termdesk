@@ -13,6 +13,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 
 	"github.com/icex/termdesk/internal/terminal"
+	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
 )
 
@@ -214,4 +215,32 @@ func TestImagesScrollWithFullHistory(t *testing.T) {
 	}
 	s.run("seq 1 30")
 	h.expect("after more output")
+}
+
+func TestImagesInSplitPanes(t *testing.T) {
+	for graphics, image := range map[string]string{
+		"kitty": show("red", "c=4,r=2"),
+		"sixel": `printf '\033Pq"1;1;40;40#0;2;100;0;0#0!40~-!40~-!40~-!40~-!40~-!40~-!40N\033\\'; `,
+	} {
+		t.Run(graphics, func(t *testing.T) {
+			h := newImageHost(t, graphics)
+			h.open(10, 5, 62, 12)
+			var pane geometry.Rect
+			right := &hostedShell{h: h}
+			h.do(func(m *Model) tea.Cmd {
+				m.splitPane(window.SplitHorizontal)
+				w := m.wm.FocusedWindow()
+				right.term = m.terminals[w.FocusedPane]
+				pane = m.paneRectForTerm(w, w.FocusedPane)
+				return nil
+			})
+			right.run(image + "echo; echo done")
+			h.waitFor("the output", func() bool { return strings.Contains(right.term.Render(), "done") })
+			h.waitFor("the image", func() bool { return len(h.images()) == 1 })
+			img := h.screen.Images()[0].Bounds
+			if img.Min.X != pane.X || img.Min.Y < pane.Y || img.Max.Y > pane.Bottom() {
+				t.Errorf("image at %v, pane is %v", img, pane)
+			}
+		})
+	}
 }

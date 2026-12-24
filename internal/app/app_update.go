@@ -31,6 +31,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.perf != nil && m.perf.enabled {
 		updateStart = time.Now()
 	}
+	layout := ""
+	if m.imageState.drawn {
+		layout = m.windowLayoutKey()
+	}
 	retModel, retCmd := m.handleUpdate(msg)
 
 	// CRITICAL: Use retModel (post-handleUpdate state) for overlay checks.
@@ -98,7 +102,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		default:
 			// Normal (visible) state — handle per-event refresh.
-			switch msg.(type) {
+			switch msg := msg.(type) {
 			case ImageRefreshMsg:
 				// Deferred refresh arrived. Refresh both protocols.
 				ret.imageState.refreshPending = false
@@ -109,14 +113,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					ret.refreshImagePlacements()
 				}
 			case PtyOutputMsg:
-				// Terminal output can't move windows, so skip full
-				// refresh (re-emitting images every frame would paint
-				// then overwrite — flicker). But output CAN overwrite
-				// cells under a stale placement (yazi switching from
-				// image to text preview), so run the cheap prune-only
-				// path: cell scan + optional delete emit, no re-place.
+				// Refresh only if the output has scrolled: drawing sixel and
+				// iTerm2 images again for every frame would flicker. But output
+				// can overwrite cells under a stale placement (yazi switching
+				// from image to text preview), so look for those every time.
 				if hasKitty {
 					ret.pruneStaleKittyOnly()
+				}
+				if ret.outputMovedImages(msg.WindowID) && !ret.imageState.refreshPending {
+					ret.imageState.refreshPending = true
+					retCmd = appendCmd(retCmd, func() tea.Msg { return ImageRefreshMsg{} })
 				}
 			case tea.RawMsg, CursorBlinkMsg, SystemStatsMsg, CleanupMsg,
 				CustomWidgetResultMsg, BuiltinWidgetDataMsg,
@@ -157,8 +163,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 
+	// Bubble Tea leaves out cells that have not changed, so the pixels of images,
+	// which it does not know about, stay behind when their window moves. Repaint
+	// everything and put the images back after that frame.
+	if layout != "" && ret.windowLayoutKey() != layout {
+		ret.imageState.drawn = false
+		retCmd = appendCmd(retCmd, tea.ClearScreen)
+		retCmd = appendCmd(retCmd, tea.Tick(50*time.Millisecond, func(time.Time) tea.Msg { return ImageRefreshMsg{} }))
+	}
+
 	// Flush pending sixel/iTerm2 image data through the same pipeline.
 	if ret.imagePending != nil && len(ret.imagePending.data) > 0 {
+		ret.imageState.drawn = true
 		raw := tea.Raw(keepCursor(ret.imagePending.data))
 		ret.imagePending.data = nil // release backing array (can be multi-MB for images)
 		if retCmd != nil {
@@ -171,6 +187,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		ret.perf.recordUpdate(time.Since(updateStart))
 	}
 	return ret, retCmd
+}
+
+// windowLayoutKey tells which windows are shown and where, back to front.
+func (m Model) windowLayoutKey() string {
+	var b strings.Builder
+	for _, w := range m.wm.Windows() {
+		if w.Visible && !w.Minimized {
+			fmt.Fprintf(&b, "%s%v ", w.ID, w.Rect)
+		}
+	}
+	return b.String() + "."
 }
 
 // keepCursor returns raw output that leaves the cursor where it is: Bubble Tea
@@ -353,6 +380,10 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ImageFlushMsg:
 		// Queue sixel/iTerm2 image data for flushing via tea.Raw() wrapper.
 		if len(msg.Data) > 0 {
+			if w := m.windowForTerminal(msg.WindowID); w != nil {
+				r := m.paneRectForTerm(w, msg.WindowID)
+				m.imagePending.data = fmt.Appendf(m.imagePending.data, "\x1b[%d;%dH", r.Y+msg.Y+1, r.X+msg.X+1)
+			}
 			m.imagePending.data = append(m.imagePending.data, msg.Data...)
 		}
 		return m, nil

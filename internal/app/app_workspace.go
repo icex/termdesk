@@ -305,14 +305,6 @@ func (m *Model) restoreWorkspace(state *workspace.WorkspaceState, projectDir str
 		}
 
 		m.wm.AddWindow(win)
-		// Seed kitty geometry cache so the onKittyGraphics callback can look
-		// up this window as soon as PTY output starts arriving. Without this,
-		// image tools (kitten icat / chafa --format=kitty) run inside a
-		// restored window fire their APC callback but bail out at
-		// kittyWindowGeom.Load — so bytes are intercepted but never forwarded
-		// to the host terminal and the cursor moves down into blank space.
-		updateKittyGeom(win.ID, win)
-
 		shell := os.Getenv("SHELL")
 		if shell == "" {
 			shell = "/bin/sh"
@@ -368,8 +360,6 @@ func (m *Model) restoreWorkspace(state *workspace.WorkspaceState, projectDir str
 				paneTerm.SetDefaultColors(pfg, pbg)
 				m.terminals[pr.TermID] = paneTerm
 				m.termCreatedAt[pr.TermID] = time.Now()
-				// Kitty callback uses the pane ID as its geometry key.
-				updateKittyGeom(pr.TermID, win)
 
 				// Restore buffer
 				if pd.BufferFile != "" {

@@ -154,7 +154,7 @@ func New() Model {
 		kittyPending:          &kittyPendingBuf{},
 		imagePass:             terminal.NewImagePassthrough(cellPxW, cellPxH),
 		imagePending:          &imagePendingBuf{},
-		imageState:            &imageSuppressionState{},
+		imageState:            &imageSuppressionState{positions: make(map[string]imagePosition)},
 		perf:                  newPerfTracker(),
 		wallpaperMode:         userCfg.WallpaperMode,
 		wallpaperColor:        userCfg.WallpaperColor,

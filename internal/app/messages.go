@@ -63,6 +63,10 @@ type KittyFlushMsg struct {
 // directly to the host terminal via tea.Raw(), bypassing BT's rendering.
 type ImageFlushMsg struct {
 	Data []byte
+	// WindowID and X, Y are the terminal and the cell in it where a sixel image
+	// of unknown size starts. Empty if Data moves the cursor itself.
+	WindowID string
+	X, Y     int
 }
 
 // BellMsg signals that a terminal rang the bell (BEL character).

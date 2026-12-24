@@ -5,6 +5,7 @@ type Adapter interface {
 	Attach(name string) error
 	ListSessions() ([]SessionInfo, error)
 	SessionExists(name string) bool
+	KillSession(name string) (int, error)
 	NewServer(name string, cols, rows int, opts ServerOptions) (*Server, error)
 	SocketDir() string
 	EnsureSocketDir() error
@@ -28,6 +29,10 @@ func (defaultAdapter) ListSessions() ([]SessionInfo, error) {
 
 func (defaultAdapter) SessionExists(name string) bool {
 	return SessionExists(name)
+}
+
+func (defaultAdapter) KillSession(name string) (int, error) {
+	return KillSession(name)
 }
 
 func (defaultAdapter) NewServer(name string, cols, rows int, opts ServerOptions) (*Server, error) {

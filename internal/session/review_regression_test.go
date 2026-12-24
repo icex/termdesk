@@ -20,7 +20,7 @@ func TestListAndExistsDoNotConnectToAttachedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	os.WriteFile(PidPath("review"), []byte(fmt.Sprint(os.Getpid())), 0600)
+	os.WriteFile(PidPath("review"), []byte(fmt.Sprint(serverProcess(t, "review"))), 0600)
 	accepted := make(chan net.Conn, 1)
 	go func() {
 		conn, err := listener.Accept()
@@ -95,7 +95,7 @@ func TestDuplicateServerCannotReplaceRunningSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	os.WriteFile(PidPath("existing"), []byte(fmt.Sprint(os.Getpid())), 0600)
+	os.WriteFile(PidPath("existing"), []byte(fmt.Sprint(serverProcess(t, "existing"))), 0600)
 	_, err = NewServer("existing", 80, 24, ServerOptions{AppCommand: "/bin/true"})
 	if err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatal("existing server replaced")

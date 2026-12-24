@@ -89,7 +89,7 @@ func TestAdapterListSessionsWithActive(t *testing.T) {
 	defer ln.Close()
 
 	pidPath := filepath.Join(sockDir, "adtest.pid")
-	os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())), 0o600)
+	os.WriteFile(pidPath, []byte(strconv.Itoa(serverProcess(t, "adtest"))), 0o600)
 
 	a := NewAdapter()
 	sessions, err := a.ListSessions()
@@ -119,7 +119,7 @@ func TestAdapterSessionExistsActive(t *testing.T) {
 	defer ln.Close()
 
 	pidPath := filepath.Join(sockDir, "exists-test.pid")
-	os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())), 0o600)
+	os.WriteFile(pidPath, []byte(strconv.Itoa(serverProcess(t, "exists-test"))), 0o600)
 
 	a := NewAdapter()
 	if !a.SessionExists("exists-test") {

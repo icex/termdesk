@@ -125,7 +125,9 @@ Everything that `View()` calls must cope with a screen of one cell
 - TLV framing: `I` input, `O` output, `R` resize, `D` detach, `S` redraw.
 - Detach via prefix+d → server writes OSC `\x1b]666;detach\x07`.
 - Don't strip `SSH_TTY` — BT v2 sync output (mode 2026) needs it to wrap through the PTY proxy.
-- Liveness checks inspect PID/socket metadata and never attach. Capability probes
+- Liveness checks inspect PID/socket metadata and never attach. PIDs get reused,
+  so the process must also have been started with `--server NAME`; when its
+  arguments cannot be read, the session counts as alive. Capability probes
   use poll with bounded timeouts, including inherited blocking TTYs.
 - Client picks one of two read loops at attach time based on a DECRQM probe
   (`probeSync2026()`):

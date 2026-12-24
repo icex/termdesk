@@ -2,11 +2,15 @@ package session
 
 import (
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 )
 
 // shortTempDir creates a short temp directory under /tmp suitable for Unix
@@ -20,6 +24,34 @@ func shortTempDir(t *testing.T) string {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	return dir
+}
+
+// TestMain lets the test binary stand in for a session server, which is
+// recognized by its arguments. It ends with the test that started it at the
+// latest, when its standard input is closed.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "--server" {
+		io.Copy(io.Discard, os.Stdin)
+		return
+	}
+	os.Exit(m.Run())
+}
+
+// serverProcess starts a process with the arguments of a session server.
+func serverProcess(t *testing.T, name string) int {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "--server", name)
+	if _, err := cmd.StdinPipe(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+	})
+	return cmd.Process.Pid
 }
 
 // writeSessionFiles creates the socket of a session that nobody listens on
@@ -177,9 +209,9 @@ func TestListSessionsWithActiveSessions(t *testing.T) {
 	}
 	defer ln.Close()
 
-	// Write a PID file with the current process PID (known alive).
+	pid := serverProcess(t, "mysession")
 	pidPath := filepath.Join(sockDir, "mysession.pid")
-	os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())), 0o600)
+	os.WriteFile(pidPath, []byte(strconv.Itoa(pid)), 0o600)
 
 	sessions, err := ListSessions()
 	if err != nil {
@@ -191,8 +223,8 @@ func TestListSessionsWithActiveSessions(t *testing.T) {
 	if sessions[0].Name != "mysession" {
 		t.Errorf("session name = %q, want %q", sessions[0].Name, "mysession")
 	}
-	if sessions[0].Pid != os.Getpid() {
-		t.Errorf("session pid = %d, want %d", sessions[0].Pid, os.Getpid())
+	if sessions[0].Pid != pid {
+		t.Errorf("session pid = %d, want %d", sessions[0].Pid, pid)
 	}
 	if sessions[0].Sock != sockPath {
 		t.Errorf("session sock = %q, want %q", sessions[0].Sock, sockPath)
@@ -291,7 +323,7 @@ func TestSessionExistsActive(t *testing.T) {
 	defer ln.Close()
 
 	pidPath := filepath.Join(sockDir, "active.pid")
-	os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())), 0o600)
+	os.WriteFile(pidPath, []byte(strconv.Itoa(serverProcess(t, "active"))), 0o600)
 
 	if !SessionExists("active") {
 		t.Error("SessionExists should return true for an active session")
@@ -441,6 +473,101 @@ func TestSessionExistsCleansStaleSocket(t *testing.T) {
 	}
 }
 
+// After a hard kill the files stay, and any process may get the pid later.
+func TestReusedPidIsNotTheSession(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", shortTempDir(t))
+	other := exec.Command("sleep", "60")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() {
+		other.Wait()
+		close(exited)
+	}()
+	defer other.Process.Kill()
+
+	writeSessionFiles(t, "work", other.Process.Pid)
+	if pid, err := KillSession("work"); err == nil {
+		t.Errorf("killed pid %d, which is not the session", pid)
+	}
+	select {
+	case <-exited:
+		t.Error("killing the session ended an unrelated process")
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	if SessionExists("work") {
+		t.Error("unrelated process taken for the session")
+	}
+	writeSessionFiles(t, "work", other.Process.Pid)
+	if sessions, err := ListSessions(); err != nil || len(sessions) != 0 {
+		t.Errorf("ListSessions = %v, %v, want none", sessions, err)
+	}
+	writeSessionFiles(t, "work", other.Process.Pid)
+	srv, err := NewServer("work", 80, 24, ServerOptions{AppCommand: "/bin/cat"})
+	if err != nil {
+		t.Fatalf("cannot start the session again: %v", err)
+	}
+	srv.cmd.Process.Kill()
+	srv.cleanup()
+}
+
+func TestKillSessionEndsItsServer(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", shortTempDir(t))
+	want := serverProcess(t, "my work")
+	// Kill does not need the socket: it is the way out if that is gone.
+	EnsureSocketDir()
+	os.WriteFile(PidPath("my work"), []byte(strconv.Itoa(want)), 0o600)
+	if pid, err := KillSession("my work"); err != nil || pid != want {
+		t.Fatalf("KillSession = %d, %v, want %d", pid, err, want)
+	}
+}
+
+func TestMayServe(t *testing.T) {
+	tests := []struct {
+		args, name string
+		want       bool
+	}{
+		{"/usr/local/bin/termdesk --server work", "work", true},
+		{"/home/me/my --server tools/td-old --server work", "work", true},
+		{"termdesk --server my work", "mywork", true}, // files use the sanitized name
+		{"termdesk --server", DefaultSession, true},
+		{"", "work", true}, // unreadable
+		// Not what termdesk passes, but not proof of another session either.
+		{"termdesk --server work --log-level debug", "work", true},
+		{`termdesk --server gr\M-C\M-6\M-C\M^_e`, "gre", true}, // ps in the C locale
+
+		{"termdesk --server other", "work", false},
+		{"termdesk --server", "work", false},
+		{"termdesk --app", "work", false},
+		{"proxy --server-port 80", "work", false},
+		{"sleep 60", "work", false},
+	}
+	for _, tt := range tests {
+		if got := mayServe(tt.args, tt.name); got != tt.want {
+			t.Errorf("mayServe(%q, %q) = %v, want %v", tt.args, tt.name, got, tt.want)
+		}
+	}
+}
+
+// Systems without /proc ask ps, which must not cut long lines off.
+func TestProcessArgsFromPs(t *testing.T) {
+	if _, err := exec.LookPath("ps"); err != nil {
+		t.Skip("ps is not installed")
+	}
+	t.Setenv("COLUMNS", "20")
+	name := strings.Repeat("long-name-", 30)
+	pid := serverProcess(t, name)
+	want := os.Args[0] + " --server " + name
+	if got := psArgs(pid); got != want {
+		t.Errorf("psArgs = %q, want %q", got, want)
+	}
+	if got := processArgs(pid); got != want {
+		t.Errorf("processArgs = %q, want %q", got, want)
+	}
+}
+
 // A server listens before it writes its pid file. Looking for it in between
 // must not take its socket away.
 func TestStartingServerKeepsItsSocket(t *testing.T) {
@@ -460,7 +587,7 @@ func TestStartingServerKeepsItsSocket(t *testing.T) {
 // The pid file of a server that has lost its socket is still needed to end it.
 func TestServerWithoutSocketKeepsItsPidFile(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", shortTempDir(t))
-	pid := os.Getpid()
+	pid := serverProcess(t, "lost")
 	writeSessionFiles(t, "lost", pid)
 	os.Remove(SocketPath("lost"))
 	if SessionExists("lost") {
@@ -510,7 +637,7 @@ func TestListSessionsMultipleSessions(t *testing.T) {
 		listeners = append(listeners, ln)
 
 		pidPath := filepath.Join(sockDir, name+".pid")
-		os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())), 0o600)
+		os.WriteFile(pidPath, []byte(strconv.Itoa(serverProcess(t, name))), 0o600)
 	}
 	defer func() {
 		for _, ln := range listeners {
@@ -552,7 +679,7 @@ func TestListSessionsMixedStaleAndActive(t *testing.T) {
 		t.Fatalf("net.Listen: %v", err)
 	}
 	defer ln.Close()
-	os.WriteFile(filepath.Join(sockDir, "active.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
+	os.WriteFile(filepath.Join(sockDir, "active.pid"), []byte(strconv.Itoa(serverProcess(t, "active"))), 0o600)
 
 	// One stale session (dead process).
 	staleSock := filepath.Join(sockDir, "stale.sock")

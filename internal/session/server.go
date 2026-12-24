@@ -72,7 +72,7 @@ func NewServer(name string, cols, rows int, opts ServerOptions) (*Server, error)
 	}
 	var s *Server
 	err := fileutil.WithLock(SocketPath(name), func() error {
-		if pid := readPid(PidPath(name)); pid > 0 && processAlive(pid) && socketPresent(SocketPath(name)) {
+		if serverPid(name) > 0 && socketPresent(SocketPath(name)) {
 			return fmt.Errorf("session %q already exists", name)
 		}
 		var err error

@@ -1,9 +1,11 @@
 package session
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -140,6 +142,18 @@ func SessionExists(name string) bool {
 	return validateSocketDir() == nil && runningServer(name) > 0
 }
 
+// KillSession asks the server of a named session to end and returns its pid.
+func KillSession(name string) (int, error) {
+	pid := serverPid(name)
+	if pid == 0 {
+		return 0, fmt.Errorf("session %q not found", name)
+	}
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		return 0, fmt.Errorf("cannot kill session %q (pid %d): %w", name, pid, err)
+	}
+	return pid, nil
+}
+
 // runningServer returns the pid of a session's server, or 0 if the session is
 // not running. It removes what a killed server has left behind.
 func runningServer(name string) int {
@@ -162,12 +176,44 @@ func runningServer(name string) int {
 }
 
 // serverPid returns the pid of a session's server, or 0 if it is not running.
+// After a hard kill the pid in the file may belong to any other process.
 func serverPid(name string) int {
 	pid := readPid(PidPath(name))
-	if pid <= 0 || !processAlive(pid) {
+	if pid <= 0 || !processAlive(pid) || !mayServe(processArgs(pid), name) {
 		return 0
 	}
 	return pid
+}
+
+// mayServe reports whether a process with these arguments can be the server of
+// a session, which runs as "termdesk --server NAME". Only arguments that
+// certainly belong to something else rule it out.
+func mayServe(args, name string) bool {
+	if args == "" {
+		return true // unreadable
+	}
+	_, other, found := strings.Cut(args+" ", " --server ")
+	if !found {
+		return false
+	}
+	other = cmp.Or(strings.TrimSpace(other), DefaultSession)
+	clean := sanitizeSessionName(other)
+	return clean == sanitizeSessionName(name) || clean != other
+}
+
+// processArgs returns the command line of a process, or "" if it is unknown.
+func processArgs(pid int) string {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	if err != nil {
+		return psArgs(pid) // macOS has no /proc
+	}
+	return strings.TrimSpace(strings.ReplaceAll(string(data), "\x00", " "))
+}
+
+func psArgs(pid int) string {
+	// Without -ww, ps cuts the line off at the width of the terminal.
+	out, _ := exec.Command("ps", "-ww", "-o", "args=", "-p", strconv.Itoa(pid)).Output()
+	return strings.TrimSpace(string(out))
 }
 
 func readPid(path string) int {

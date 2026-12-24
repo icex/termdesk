@@ -394,19 +394,9 @@ func listSessions(sess session.Adapter) {
 
 // killSession sends SIGTERM to the server process for a named session.
 func killSession(sess session.Adapter, name string) {
-	pidPath := sess.PidPath(name)
-	data, err := os.ReadFile(pidPath)
+	pid, err := sess.KillSession(name)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "session %q not found\n", name)
-		os.Exit(1)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil || pid <= 0 {
-		fmt.Fprintf(os.Stderr, "invalid pid for session %q\n", name)
-		os.Exit(1)
-	}
-	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
-		fmt.Fprintf(os.Stderr, "cannot kill session %q (pid %d): %v\n", name, pid, err)
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	fmt.Printf("Killed session %q (pid %d)\n", name, pid)

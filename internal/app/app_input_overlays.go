@@ -1001,8 +1001,11 @@ func (m Model) handleLauncherKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 		entry := m.launcher.SelectedEntry()
 		m.launcher.RecordQuery(query)
 		m.launcher.Hide()
-		// Query has args (spaces) → run as literal command line
-		if strings.Contains(strings.TrimSpace(query), " ") {
+		// Query has args (spaces) → run as literal command line, unless it
+		// spells the name of the selected app ("System Monitor").
+		typed := strings.ToLower(strings.TrimSpace(query))
+		isName := entry != nil && strings.HasPrefix(strings.ToLower(entry.Name), typed)
+		if strings.Contains(typed, " ") && !isName {
 			return m.launchCommandLine(query)
 		}
 		if entry != nil && entry.Source == "registry" {

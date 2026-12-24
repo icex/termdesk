@@ -45,16 +45,22 @@ func typeText(m Model, text string) Model {
 func TestLauncherEnterRunsTypedText(t *testing.T) {
 	tests := []struct {
 		typed string
+		tab   bool   // complete with Tab before Enter
 		want  string // program and arguments of the window that opens
 	}{
 		{typed: "top", want: "top"},
 		{typed: "ls -la", want: "ls -la"},
+		{typed: "sys", tab: true, want: "htop"}, // completes to "System Monitor"
+		{typed: "system mon", want: "htop"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.typed, func(t *testing.T) {
 			m := openLauncher(t, "htop", "ls", "lscp", "systemctl", "top")
 			m.launcher.RecentApps = []string{"htop"}
 			m = typeText(m, tt.typed)
+			if tt.tab {
+				m = press(m, tea.Key{Code: tea.KeyTab})
+			}
 			query := m.launcher.Query
 			m = press(m, tea.Key{Code: tea.KeyEnter})
 

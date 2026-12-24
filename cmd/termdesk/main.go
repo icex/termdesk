@@ -350,14 +350,25 @@ func createAndAttach(sess session.Adapter, name string) {
 		fmt.Fprintf(os.Stderr, "cannot start server: %v\n", err)
 		os.Exit(1)
 	}
-	cmd.Process.Release() // don't wait for it
+	// Notice if the server fails to start, and reap it when it ends: a zombie
+	// would still look alive.
+	exited := make(chan struct{})
+	go func() {
+		cmd.Wait()
+		close(exited)
+	}()
 
 	// Wait for server to be ready
-	for i := 0; i < 50; i++ {
-		if sess.SessionExists(name) {
-			break
+	deadline := time.After(10 * time.Second)
+wait:
+	for !sess.SessionExists(name) {
+		select {
+		case <-exited:
+			break wait
+		case <-deadline:
+			break wait
+		case <-time.After(20 * time.Millisecond):
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
 
 	if !sess.SessionExists(name) {

@@ -833,6 +833,10 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.term != nil && msg.term.IsClosed() {
 			return m, nil
 		}
+		if bg := m.backgroundWorkspaceOf(msg.term); bg != nil {
+			bg.closed = append(bg.closed, msg)
+			return m, nil
+		}
 		// Resolve pane ID redirects from split-to-single reverts.
 		// When a split reverts to single terminal, the surviving terminal's
 		// PTY reader goroutine still has the old pane ID. Redirect it to

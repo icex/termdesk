@@ -571,6 +571,9 @@ func (m *Model) loadSelectedWorkspace() tea.Cmd {
 // stashCurrentWorkspace saves the current workspace state to disk and stashes
 // the window manager + terminals in backgroundWorkspaces so processes stay alive.
 func (m *Model) stashCurrentWorkspace() {
+	if m.inputMode == ModeCopy || m.copySnapshot != nil {
+		m.exitCopyMode()
+	}
 	currentProjectDir := m.workspaceProjectDir()
 
 	// Save workspace state to disk
@@ -593,9 +596,10 @@ func (m *Model) stashCurrentWorkspace() {
 	wsPath := m.activeWorkspacePath
 	if wsPath != "" {
 		m.backgroundWorkspaces[wsPath] = &backgroundWorkspace{
-			wm:          m.wm,
-			saveBlocked: m.workspaceSaveBlocked,
-			terminals:   m.terminals,
+			wm:           m.wm,
+			saveBlocked:  m.workspaceSaveBlocked,
+			terminals:    m.terminals,
+			paneRedirect: m.paneRedirect,
 		}
 	} else {
 		// No active path means global workspace — close terminals
@@ -603,6 +607,22 @@ func (m *Model) stashCurrentWorkspace() {
 			term.Close()
 		}
 	}
+}
+
+// backgroundWorkspaceOf returns the background workspace that a terminal runs in,
+// or nil. IDs do not tell: a copied workspace file has the same ones.
+func (m *Model) backgroundWorkspaceOf(term *terminal.Terminal) *backgroundWorkspace {
+	if term == nil {
+		return nil
+	}
+	for _, bg := range m.backgroundWorkspaces {
+		for _, t := range bg.terminals {
+			if t == term {
+				return bg
+			}
+		}
+	}
+	return nil
 }
 
 // switchToWorkspace handles the full workspace switch:
@@ -631,6 +651,7 @@ func (m *Model) switchToWorkspace(workspacePath string) tea.Cmd {
 		}
 
 	}
+	var cmd tea.Cmd
 	// Check if target workspace is already in background (previously opened)
 	if bg, ok := m.backgroundWorkspaces[workspacePath]; ok {
 		// Restore from background — processes are still alive
@@ -638,6 +659,10 @@ func (m *Model) switchToWorkspace(workspacePath string) tea.Cmd {
 		m.workspaceSaveBlocked = bg.saveBlocked
 		m.wm = bg.wm
 		m.terminals = bg.terminals
+		m.paneRedirect = bg.paneRedirect
+		for _, msg := range bg.closed {
+			cmd = appendCmd(cmd, func() tea.Msg { return msg })
+		}
 		m.wm.SetBounds(m.width, m.height)
 		m.updateDockReserved()
 		m.wm.ClampAllWindows()
@@ -666,6 +691,7 @@ func (m *Model) switchToWorkspace(workspacePath string) tea.Cmd {
 	}
 
 	m.updateDockReserved()
+	m.syncFocusInputMode()
 
 	// Update project config if this directory has one
 	newConfig, _ := config.FindProjectConfig(projectDir)
@@ -680,10 +706,10 @@ func (m *Model) switchToWorkspace(workspacePath string) tea.Cmd {
 	// Trigger auto-start for the project (dedup skips already-running commands)
 	if m.projectConfig != nil && len(m.projectConfig.AutoStart) > 0 {
 		m.autoStartTriggered = true
-		return m.runProjectAutoStart()
+		return appendCmd(cmd, m.runProjectAutoStart())
 	}
 
-	return nil
+	return cmd
 }
 
 // recordWorkspaceAccess adds a workspace to the access history in user config.
@@ -780,6 +806,8 @@ func (m *Model) createNewWorkspace(name, path string) {
 	m.wm.SetBounds(m.width, m.height)
 	m.wm.SetReserved(1, 1)
 	m.terminals = make(map[string]*terminal.Terminal)
+	m.paneRedirect = make(map[string]string)
+	m.syncFocusInputMode()
 
 	// Switch to new workspace directory
 	if err := os.Chdir(absPath); err != nil {

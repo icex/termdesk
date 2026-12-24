@@ -11,6 +11,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/icex/termdesk/internal/fileutil"
 	"github.com/icex/termdesk/internal/terminal"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/internal/workspace"
@@ -22,10 +23,16 @@ type msgCollector struct{ ch chan tea.Msg }
 
 func (c msgCollector) Init() tea.Cmd { return nil }
 func (c msgCollector) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if run, ok := msg.(runMsg); ok {
+		return c, run.cmd
+	}
 	c.ch <- msg
 	return c, nil
 }
 func (c msgCollector) View() tea.View { return tea.NewView("") }
+
+// runMsg makes the stand-in program run a command and collect its messages.
+type runMsg struct{ cmd tea.Cmd }
 
 // liveDesk is a desktop with real shells whose messages reach the model.
 type liveDesk struct {
@@ -185,6 +192,41 @@ func (d *liveDesk) savedWindow() workspace.WindowState {
 		d.t.Fatalf("%d windows would be saved, want 1", len(windows))
 	}
 	return windows[0]
+}
+
+// inWorkspace makes a new directory the active workspace.
+func (d *liveDesk) inWorkspace() string {
+	d.t.Helper()
+	dir := d.t.TempDir()
+	d.t.Chdir(dir)
+	d.m.activeWorkspacePath = workspace.GetWorkspacePath(dir)
+	return dir
+}
+
+// switchTo opens the workspace in dir and waits until the old one is saved.
+func (d *liveDesk) switchTo(dir string) {
+	d.t.Helper()
+	old, start := d.m.workspaceProjectDir(), time.Now()
+	d.m.progRef.p.Send(runMsg{d.m.switchToWorkspace(workspace.GetWorkspacePath(dir))})
+	waitSaved(d.t, old, start)
+}
+
+// waitSaved waits for the end of a workspace save that began after start.
+func waitSaved(t *testing.T, dir string, start time.Time) {
+	t.Helper()
+	path := workspace.GetWorkspacePath(dir)
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		saved := false
+		_ = fileutil.WithLock(path, func() error { // held until the save is complete
+			state, err := workspace.LoadWorkspace(dir)
+			saved = err == nil && state != nil && !state.SavedAt.Before(start)
+			return nil
+		})
+		if saved {
+			return
+		}
+	}
+	t.Fatalf("workspace %s was not saved", path)
 }
 
 // closeWindow closes the focused window from the keyboard.
@@ -425,4 +467,102 @@ func TestClosingSplitWindowClosesAllPanes(t *testing.T) {
 			d.waitAnswer(other.ID)
 		})
 	}
+}
+
+func TestProgramEndsInBackgroundWorkspace(t *testing.T) {
+	d := newLiveDesk(t)
+	first, second := d.inWorkspace(), t.TempDir()
+	w := d.openWindow("/bin/sh")
+	d.m.terminals[w.ID].WriteInput([]byte("exit"))
+	term := d.m.terminals[w.ID]
+	d.switchTo(second)
+	other := d.openWindow("/bin/sh")
+	term.WriteInput([]byte("\r"))
+	d.waitClosed(w.ID)
+	d.waitAnswer(other.ID)
+
+	d.switchTo(first)
+	d.waitFor("the window to be marked as exited", func() bool { return w.Exited })
+	d.press(tea.Key{Code: 'r', Text: "r"})
+	d.waitAnswer(w.ID)
+}
+
+func TestPaneEndsInBackgroundWorkspace(t *testing.T) {
+	d := newLiveDesk(t)
+	first, second := d.inWorkspace(), t.TempDir()
+	w := d.openWindow("/bin/sh")
+	pane := d.split()
+	term := d.m.terminals[pane]
+	d.switchTo(second)
+	term.WriteInput([]byte("exit\r"))
+	d.waitClosed(pane)
+
+	d.switchTo(first)
+	d.waitFor("the dead pane to go away", func() bool { return !w.IsSplit() })
+	d.waitAnswer(w.ID)
+}
+
+// Copies of a workspace file have windows with the same IDs.
+func TestProgramEndsNextToItsCopy(t *testing.T) {
+	d := newLiveDesk(t)
+	d.inWorkspace()
+	w := d.openWindow("/bin/sh")
+	term, second := d.m.terminals[w.ID], t.TempDir()
+	if err := workspace.SaveWorkspace(d.m.captureWorkspaceState(), second); err != nil {
+		t.Fatal(err)
+	}
+	d.switchTo(second)
+	term.WriteInput([]byte("exit\r"))
+	d.waitClosed(w.ID)
+
+	if d.m.wm.WindowByID(w.ID).Exited {
+		t.Error("the window with the same ID in the active workspace is marked as exited")
+	}
+	d.waitAnswer(w.ID)
+}
+
+func TestLastPaneEndsAfterWorkspaceSwitch(t *testing.T) {
+	d := newLiveDesk(t)
+	first, second := d.inWorkspace(), t.TempDir()
+	w := d.openWindow("/bin/sh")
+	pane := d.split()
+	w.FocusedPane = w.ID
+	d.prefix(tea.Key{Code: 'x', Text: "x"})
+	d.waitClosed(w.ID)
+	d.switchTo(second)
+	d.switchTo(first)
+
+	d.typeLine(w.ID, "exit")
+	d.waitClosed(pane)
+	if !w.Exited {
+		t.Error("the window still looks alive")
+	}
+}
+
+func TestInputModeAfterWorkspaceSwitch(t *testing.T) {
+	d := newLiveDesk(t)
+	first, second, third := d.inWorkspace(), t.TempDir(), t.TempDir()
+	d.openWindow("/bin/sh")
+	check := func(when string, want InputMode) {
+		t.Helper()
+		if d.m.inputMode != want || d.m.copySnapshot != nil {
+			t.Errorf("%s: input mode %v (copying: %v), want %v", when, d.m.inputMode, d.m.copySnapshot != nil, want)
+		}
+	}
+	check("with a shell", ModeTerminal)
+	d.switchTo(second)
+	check("in an empty workspace", ModeNormal)
+	d.switchTo(first)
+	check("back at the shell", ModeTerminal)
+
+	d.m.enterCopyModeForFocusedWindow()
+	d.switchTo(second)
+	check("after copy mode, in an empty workspace", ModeNormal)
+	d.switchTo(first)
+	check("after copy mode, back at the shell", ModeTerminal)
+
+	start := time.Now()
+	d.m.createNewWorkspace("new", third)
+	waitSaved(t, first, start)
+	check("in a new workspace", ModeNormal)
 }

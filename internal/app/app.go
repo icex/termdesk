@@ -41,9 +41,11 @@ type renderCache struct {
 // backgroundWorkspace holds a stashed workspace's window manager and terminals
 // so processes stay alive when switching between workspaces.
 type backgroundWorkspace struct {
-	saveBlocked bool
-	wm          *window.Manager
-	terminals   map[string]*terminal.Terminal
+	saveBlocked  bool
+	wm           *window.Manager
+	terminals    map[string]*terminal.Terminal
+	paneRedirect map[string]string
+	closed       []PtyClosedMsg // terminals that ended meanwhile, handled on resume
 }
 
 // Model is the root model for the termdesk application.

@@ -104,10 +104,10 @@ Everything that `View()` calls must cope with a screen of one cell
   terminal goes away, `syncCopyMode()` leaves copy mode and restores the mode it
   was started in.
 - `default_terminal_mode` (default on): spawning or focusing a window enters
-  Terminal. Focus paths call `syncFocusInputMode()` (restore, number keys,
-  quick switch, click, Exposé pick, minimize/close auto-focus), which also
-  drops Terminal when nothing is left to type into. Tab / next-window stepping
-  deliberately keeps the current mode so Normal-mode cycling still works.
+  Terminal. Focus paths call `syncFocusInputMode()` (restore, workspace switch,
+  number keys, quick switch, click, Exposé pick, minimize/close auto-focus),
+  which also drops Terminal when nothing is left to type into. Tab / next-window
+  stepping deliberately keeps the current mode so Normal-mode cycling still works.
 
 ### Keys, mouse and overlays
 
@@ -251,6 +251,8 @@ clients should negotiate direct transmission. Images and partial APCs are bounde
 - Project auto-start: `.termdesk.toml` with `[[autostart]]` and `[[dock]]` sections.
 - Auto-start dedupes by command name and fires in a separate Update cycle
   (`AutoStartMsg`) after workspace restore.
+- Switching keeps the old workspace running in `backgroundWorkspaces`. A
+  `PtyClosedMsg` of one of its terminals is kept there and replayed on resume.
 
 ## Gotchas collected the hard way
 

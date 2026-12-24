@@ -814,6 +814,9 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case PtyClosedMsg:
 		// Wallpaper terminal — auto-restart if still in program mode.
 		if msg.WindowID == wallpaperTermID {
+			if msg.term != nil && m.wallpaperTerminal != nil && msg.term != m.wallpaperTerminal {
+				return m, nil // the program that this one replaced
+			}
 			m.closeWallpaperTerminal()
 			if m.wallpaperMode == "program" && m.wallpaperProgram != "" {
 				return m, tea.Tick(time.Second, func(time.Time) tea.Msg { return WallpaperRestartMsg{} })

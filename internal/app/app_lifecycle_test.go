@@ -270,3 +270,19 @@ func TestWindowWithoutItsProgramIsAShell(t *testing.T) {
 	d.m.signalAppsForCapture() // terminates a shell
 	d.waitAnswer(w.ID)
 }
+
+func TestNewWallpaperProgramOutlivesTheOldOne(t *testing.T) {
+	d := newLiveDesk(t)
+	d.m.wallpaperMode = "program"
+	d.m.wallpaperProgram = "/bin/cat"
+	d.m.launchWallpaperTerminal()
+	d.m.wallpaperLastLaunch = time.Time{} // a while ago
+	d.m.wallpaperProgram = "/bin/cat -u"
+	d.m.launchWallpaperTerminal()
+	current := d.m.wallpaperTerminal
+	d.waitClosed(wallpaperTermID)
+
+	if d.m.wallpaperTerminal != current || current.IsClosed() {
+		t.Error("the end of the old wallpaper program closed the new one")
+	}
+}

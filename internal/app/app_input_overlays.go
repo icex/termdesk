@@ -1091,7 +1091,7 @@ func (m Model) handleContextMenuKey(key string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) handleSettingsKey(key string) (tea.Model, tea.Cmd) {
+func (m Model) handleSettingsKey(msg tea.KeyPressMsg, key string) (tea.Model, tea.Cmd) {
 	// Text editing mode: most keys go to text buffer
 	if m.settings.TextEditing {
 		apply := false
@@ -1110,10 +1110,7 @@ func (m Model) handleSettingsKey(key string) (tea.Model, tea.Cmd) {
 		case "right":
 			m.settings.TextMoveCursor(1)
 		default:
-			// Insert printable characters (single rune or pasted string)
-			if len(key) == 1 || (len(key) > 1 && !strings.HasPrefix(key, "ctrl+") && !strings.HasPrefix(key, "alt+") && !strings.HasPrefix(key, "shift+") && key != "tab" && key != "shift+tab" && key != "up" && key != "down") {
-				m.settings.TextInsert(key)
-			}
+			m.settings.TextInsert(msg.Text)
 		}
 		if apply {
 			m.applySettings()

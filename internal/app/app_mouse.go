@@ -781,7 +781,7 @@ func (m Model) handleMouseMotion(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 			if relY == settings.TabRow && relX >= 0 && relX < innerW {
 				m.settings.HoverTab = m.settings.TabAtX(relX, innerW)
 			}
-			if idx := m.settings.ItemAtY(relY); idx >= 0 {
+			if idx := m.settings.ItemAtY(relY); idx >= 0 && !m.settings.TextEditing {
 				m.settings.SetItem(idx)
 			}
 		}

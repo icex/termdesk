@@ -1227,7 +1227,7 @@ func TestSettingsKeyEscCloses(t *testing.T) {
 	m := setupReadyModel()
 	m.settings.Show()
 
-	updated, _ := m.handleSettingsKey("esc")
+	updated, _ := m.handleSettingsKey(tea.KeyPressMsg{}, "esc")
 	model := updated.(Model)
 
 	if model.settings.Visible {
@@ -1239,7 +1239,7 @@ func TestSettingsKeyCommaCloses(t *testing.T) {
 	m := setupReadyModel()
 	m.settings.Show()
 
-	updated, _ := m.handleSettingsKey(",")
+	updated, _ := m.handleSettingsKey(tea.KeyPressMsg{}, ",")
 	model := updated.(Model)
 
 	if model.settings.Visible {
@@ -1251,7 +1251,7 @@ func TestSettingsKeyTabNextTab(t *testing.T) {
 	m := setupReadyModel()
 	m.settings.Show()
 
-	updated, _ := m.handleSettingsKey("tab")
+	updated, _ := m.handleSettingsKey(tea.KeyPressMsg{}, "tab")
 	model := updated.(Model)
 
 	if model.settings.ActiveTab != 1 {
@@ -1264,7 +1264,7 @@ func TestSettingsKeyShiftTabPrevTab(t *testing.T) {
 	m.settings.Show()
 	m.settings.NextTab() // move to tab 1
 
-	updated, _ := m.handleSettingsKey("shift+tab")
+	updated, _ := m.handleSettingsKey(tea.KeyPressMsg{}, "shift+tab")
 	model := updated.(Model)
 
 	if model.settings.ActiveTab != 0 {
@@ -1276,7 +1276,7 @@ func TestSettingsKeyDownMovesItem(t *testing.T) {
 	m := setupReadyModel()
 	m.settings.Show()
 
-	updated, _ := m.handleSettingsKey("down")
+	updated, _ := m.handleSettingsKey(tea.KeyPressMsg{}, "down")
 	model := updated.(Model)
 
 	if model.settings.ActiveItem != 1 {
@@ -1289,7 +1289,7 @@ func TestSettingsKeyUpMovesItem(t *testing.T) {
 	m.settings.Show()
 	m.settings.NextItem() // move to item 1
 
-	updated, _ := m.handleSettingsKey("up")
+	updated, _ := m.handleSettingsKey(tea.KeyPressMsg{}, "up")
 	model := updated.(Model)
 
 	if model.settings.ActiveItem != 0 {
@@ -1301,7 +1301,7 @@ func TestSettingsKeyJMovesItem(t *testing.T) {
 	m := setupReadyModel()
 	m.settings.Show()
 
-	updated, _ := m.handleSettingsKey("j")
+	updated, _ := m.handleSettingsKey(tea.KeyPressMsg{}, "j")
 	model := updated.(Model)
 
 	if model.settings.ActiveItem != 1 {
@@ -1314,7 +1314,7 @@ func TestSettingsKeyKMovesItem(t *testing.T) {
 	m.settings.Show()
 	m.settings.NextItem()
 
-	updated, _ := m.handleSettingsKey("k")
+	updated, _ := m.handleSettingsKey(tea.KeyPressMsg{}, "k")
 	model := updated.(Model)
 
 	if model.settings.ActiveItem != 0 {
@@ -1334,7 +1334,7 @@ func TestSettingsKeyEnterTogglesBoolean(t *testing.T) {
 	}
 	origVal := item.BoolVal
 
-	updated, _ := m.handleSettingsKey("enter")
+	updated, _ := m.handleSettingsKey(tea.KeyPressMsg{}, "enter")
 	model := updated.(Model)
 
 	newItem := model.settings.CurrentItem()
@@ -1351,7 +1351,7 @@ func TestSettingsKeySpaceTogglesBoolean(t *testing.T) {
 	item := m.settings.CurrentItem()
 	origVal := item.BoolVal
 
-	updated, _ := m.handleSettingsKey("space")
+	updated, _ := m.handleSettingsKey(tea.KeyPressMsg{}, "space")
 	model := updated.(Model)
 
 	newItem := model.settings.CurrentItem()
@@ -1372,7 +1372,7 @@ func TestSettingsKeyEnterOnChoiceNoop(t *testing.T) {
 	}
 	origVal := item.StrVal
 
-	updated, _ := m.handleSettingsKey("enter")
+	updated, _ := m.handleSettingsKey(tea.KeyPressMsg{}, "enter")
 	model := updated.(Model)
 
 	newItem := model.settings.CurrentItem()
@@ -1390,7 +1390,7 @@ func TestSettingsKeyRightCyclesChoice(t *testing.T) {
 	item := m.settings.CurrentItem()
 	origVal := item.StrVal
 
-	updated, _ := m.handleSettingsKey("right")
+	updated, _ := m.handleSettingsKey(tea.KeyPressMsg{}, "right")
 	model := updated.(Model)
 
 	newItem := model.settings.CurrentItem()
@@ -1407,7 +1407,7 @@ func TestSettingsKeyLeftCyclesChoice(t *testing.T) {
 	item := m.settings.CurrentItem()
 	origVal := item.StrVal
 
-	updated, _ := m.handleSettingsKey("left")
+	updated, _ := m.handleSettingsKey(tea.KeyPressMsg{}, "left")
 	model := updated.(Model)
 
 	newItem := model.settings.CurrentItem()
@@ -1424,7 +1424,7 @@ func TestSettingsKeyHCyclesChoice(t *testing.T) {
 	item := m.settings.CurrentItem()
 	origVal := item.StrVal
 
-	updated, _ := m.handleSettingsKey("h")
+	updated, _ := m.handleSettingsKey(tea.KeyPressMsg{}, "h")
 	model := updated.(Model)
 
 	newItem := model.settings.CurrentItem()
@@ -1441,7 +1441,7 @@ func TestSettingsKeyLCyclesChoice(t *testing.T) {
 	item := m.settings.CurrentItem()
 	origVal := item.StrVal
 
-	updated, _ := m.handleSettingsKey("l")
+	updated, _ := m.handleSettingsKey(tea.KeyPressMsg{}, "l")
 	model := updated.(Model)
 
 	newItem := model.settings.CurrentItem()
@@ -1459,7 +1459,7 @@ func TestSettingsKeyEscAppliesSettings(t *testing.T) {
 	originalAnimOn := m.animationsOn
 	m.settings.Toggle() // flip the value
 
-	updated, _ := m.handleSettingsKey("esc")
+	updated, _ := m.handleSettingsKey(tea.KeyPressMsg{}, "esc")
 	model := updated.(Model)
 
 	// applySettings should have been called, changing animationsOn

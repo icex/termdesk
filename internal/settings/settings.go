@@ -2,6 +2,7 @@ package settings
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/icex/termdesk/internal/config"
@@ -608,6 +609,15 @@ func (p *Panel) ApplyTo(cfg *config.UserConfig) {
 		}
 	}
 	if hasWidgetItems {
-		cfg.EnabledWidgets = widgetEnabled
+		// Keep the configured order; newly enabled widgets go last.
+		ordered := slices.DeleteFunc(slices.Clone(cfg.EnabledWidgets), func(name string) bool {
+			return !slices.Contains(widgetEnabled, name)
+		})
+		for _, name := range widgetEnabled {
+			if !slices.Contains(ordered, name) {
+				ordered = append(ordered, name)
+			}
+		}
+		cfg.EnabledWidgets = ordered
 	}
 }

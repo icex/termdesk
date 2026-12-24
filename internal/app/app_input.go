@@ -505,7 +505,7 @@ func (m Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 
 	if m.settings.Visible {
-		return m.handleSettingsKey(key)
+		return m.handleSettingsKey(msg, key)
 	}
 
 	if m.launcher.Visible {

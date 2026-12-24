@@ -449,7 +449,7 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 		if m.settings.Visible {
 			m.settings.Hide()
 		} else {
-			m.settings.Show()
+			m.showSettings()
 		}
 		if wasTerminal {
 			m.inputMode = ModeNormal
@@ -830,7 +830,7 @@ func (m Model) executeMenuAction(action string) (tea.Model, tea.Cmd) {
 	case "paste":
 		return m, m.requestClipboardPaste()
 	case "settings":
-		m.settings.Show()
+		m.showSettings()
 	case "show_keys":
 		m.showKeys = !m.showKeys
 		if !m.showKeys {
@@ -877,7 +877,8 @@ func (m Model) executeMenuAction(action string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) applySettings() {
+// currentConfig returns the saved config with the options that are in effect.
+func (m *Model) currentConfig() config.UserConfig {
 	// Load full config first to preserve fields not managed by settings panel
 	// (TourCompleted, RecentApps, Favorites, RecentWorkspaces, etc.)
 	cfg := config.LoadUserConfig()
@@ -900,6 +901,19 @@ func (m *Model) applySettings() {
 	cfg.ShowResizeIndicator = m.showResizeIndicator
 	cfg.QuakeHeightPercent = m.quakeHeightPct
 	cfg.Keys = m.keybindings
+	cfg.EnabledWidgets = m.enabledWidgets
+	return cfg
+}
+
+// showSettings opens the panel with the current values: a panel that shows older
+// ones would put them back in effect when it closes.
+func (m *Model) showSettings() {
+	m.settings = settings.New(m.currentConfig(), m.widgetRegistry.All(), m.enabledWidgets)
+	m.settings.Show()
+}
+
+func (m *Model) applySettings() {
+	cfg := m.currentConfig()
 
 	// Apply settings panel overrides
 	m.settings.ApplyTo(&cfg)
@@ -1046,6 +1060,11 @@ func (m *Model) updateDockReserved() {
 }
 
 func (m Model) handleSettingsClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
+	if m.settings.TextEditing {
+		m.settings.CommitTextEdit()
+		m.applySettings()
+	}
+
 	bounds := m.settings.Bounds(m.width, m.height)
 	innerW := m.settings.InnerWidth(m.width)
 

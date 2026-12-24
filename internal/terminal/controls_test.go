@@ -160,3 +160,46 @@ func TestLongSequence(t *testing.T) {
 		t.Errorf("after an endless sequence %q is written in the color %v, want y without color", cell.Content, cell.Style.Fg)
 	}
 }
+
+// Output in another encoding, such as Latin-1, has bytes that announce a longer
+// character in UTF-8. What comes behind them is still text, or a sequence.
+func TestBrokenCharacters(t *testing.T) {
+	type testCase struct{ name, output, want string }
+	tests := []testCase{
+		{"end of a line", "caf\xe9\r\nnext", "caf�\nnext"},
+		{"before a color", "caf\xe9\x1b[31mred", "caf�red"},
+		{"in a word", "r\xe9sum\xe9 ok", "r�sum� ok"},
+		{"two of three bytes", "\xe2\x94\x1b[31mred", "�red"},
+		{"three of four bytes", "\xf0\x9f\x98x", "�x"},
+		{"before a character", "\xe2\x94é│x", "�é│x"},
+		{"before another one", "\xe9\xe8\xf1x", "���x"},
+		{"half of a surrogate pair", "\xed\xa0\x80x", "�x"},
+		{"longer than necessary", "\xc0\x80\xe0\x80\x80x", "��x"},
+		{"last byte 90, the 8-bit DCS", "\xf0\x9f\x90x", "�x"},
+		{"last byte 9B, the 8-bit CSI", "\xe2\x9b31mx", "�31mx"},
+		{"8-bit CSI", "\x9b2Cx", "  x"},
+		{"8-bit CSI and a broken one", "\x9b2C\xe9x", "  �x"},
+		{"in a title", "\x1b]2;caf\xe9\x07x", "x"},
+		{"correct", "é─日x", "é─日 x"}, // the second column is read as a blank
+	}
+	for b := 0xa0; b <= 0xff; b++ {
+		tests = append(tests, testCase{fmt.Sprintf("byte %X", b), "a" + string([]byte{byte(b)}) + "bcd\r\nnext", "a�bcd\nnext"})
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			for cut := range len(tc.output) {
+				term, _ := quietTerminal(10, 5)
+				term.print(tc.output[:cut])
+				term.print(tc.output[cut:])
+				got, title := shown(term), term.Title()
+				term.Close()
+				if got != tc.want {
+					t.Fatalf("%q cut at %d: the screen shows %q, want %q", tc.output, cut, got, tc.want)
+				}
+				if title != "" && title != "caf�" {
+					t.Fatalf("title %q", title)
+				}
+			}
+		})
+	}
+}

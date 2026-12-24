@@ -509,6 +509,7 @@ const maxHeldSequence = 1024
 
 // holdIncomplete adds what the previous read left unfinished to data, and holds
 // back a new unfinished tail. The emulator could not show those bytes yet either.
+// The result is ready for the parser of the emulator.
 // Only called from emuWriteLoop (single goroutine).
 func (t *Terminal) holdIncomplete(data []byte) []byte {
 	if len(t.heldTail) > 0 {
@@ -523,7 +524,7 @@ func (t *Terminal) holdIncomplete(data []byte) []byte {
 		t.heldTail = bytes.Clone(data[len(data)-n:])
 		data = data[:len(data)-n]
 	}
-	return data
+	return vtfix.WholeCharacters(data)
 }
 
 // Starts of the sequences that the scanners look for.

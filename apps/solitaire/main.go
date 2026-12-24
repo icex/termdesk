@@ -671,6 +671,10 @@ func (m *model) reset() {
 
 func (m model) Init() tea.Cmd {
 	cmds := []tea.Cmd{tickCmd(), listenStateDump()}
+	if m.state == stateAutoComplete {
+		// Restored without its planned moves; the first tick plans them again.
+		cmds = append(cmds, scheduleAutoTick(m.gen))
+	}
 	return tea.Batch(cmds...)
 }
 
@@ -2183,7 +2187,7 @@ func (m *model) restoreState(data []byte) {
 	m.cursor = pileID{ptype: pileType(js.CurP), index: js.CurI}
 	m.cursorCard = js.CurC
 	m.started = js.Started
-	if m.started && m.state == statePlaying {
+	if m.started {
 		m.startTime = time.Now().Add(-time.Duration(js.Elapsed) * time.Second)
 	}
 }

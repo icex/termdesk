@@ -3,6 +3,9 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"io"
+	"os"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -698,6 +701,78 @@ func TestStatePersistenceRoundtrip(t *testing.T) {
 	}
 	if len(m2.waste) != len(m.waste) {
 		t.Errorf("waste len: expected %d, got %d", len(m.waste), len(m2.waste))
+	}
+}
+
+// reopen saves the game when termdesk asks for its state and starts a new
+// process's model from what was sent.
+func reopen(t *testing.T, m model) model {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	m.Update(stateDumpMsg{})
+	os.Stdout = stdout
+	w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := strings.TrimPrefix(string(out), "\x1b]667;state-response;")
+	t.Setenv("TERMDESK_APP_STATE", strings.TrimSuffix(state, "\x07"))
+	return newModel()
+}
+
+// firstTick runs the startup commands and returns the first message.
+func firstTick(m model) tea.Msg {
+	msgs := make(chan tea.Msg, 8)
+	for _, cmd := range m.Init()().(tea.BatchMsg) {
+		go func() { msgs <- cmd() }()
+	}
+	return <-msgs
+}
+
+func TestRestoreDuringAutoComplete(t *testing.T) {
+	m := lateGame([]int{3, 2, 1}, nil)
+	m.startAutoComplete()
+	m.stepAutoComplete()
+	m = reopen(t, m)
+
+	tick, ok := firstTick(m).(autoTickMsg)
+	if !ok {
+		t.Fatal("auto-complete does not go on after a restore")
+	}
+	updated, cmd := m.Update(tick)
+	m = playAutoComplete(updated.(model), cmd)
+	if m.state != stateWon || !m.checkWin() {
+		t.Fatalf("state = %d, want a win with every card on the foundations", m.state)
+	}
+	if want := 23*scoreWasteToFound + timedBonus(100); m.score != want {
+		t.Errorf("score = %d, want %d", m.score, want)
+	}
+}
+
+func TestRestoreStuckAutoComplete(t *testing.T) {
+	// Older versions could save a game that was stuck in auto-complete.
+	m := lateGame([]int{1, 2, 3}, nil)
+	m.state = stateAutoComplete
+	m = reopen(t, m)
+
+	tick, ok := firstTick(m).(autoTickMsg)
+	if !ok {
+		t.Fatal("the game stays stuck after a restore")
+	}
+	updated, _ := m.Update(tick)
+	updated, _ = updated.Update(tickMsg{})
+	m = updated.(model)
+	if m.state != statePlaying {
+		t.Errorf("state = %d, want %d", m.state, statePlaying)
+	}
+	if m.elapsed < 100 || m.elapsed > 110 {
+		t.Errorf("elapsed = %d, want the saved 100", m.elapsed)
 	}
 }
 

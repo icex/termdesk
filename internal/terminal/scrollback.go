@@ -15,14 +15,19 @@ type scrollEmulator struct {
 	writeMu sync.Mutex // guards the fields below
 	muted   bool
 	cols    int
+	resized bool // being resized
 }
 
 func newScrollEmulator(native *cvt.SafeEmulator, onScroll func(uv.Line, int)) *scrollEmulator {
 	e := &scrollEmulator{SafeEmulator: native, cols: native.Width()}
 	native.SetScrollbackSink(func(line uv.Line) {
-		if !e.muted {
-			onScroll(line, e.cols)
+		if e.muted {
+			return
 		}
+		if e.resized {
+			line = detachFills(line, e.cols)
+		}
+		onScroll(line, e.cols)
 	})
 	return e
 }
@@ -35,9 +40,23 @@ func (e *scrollEmulator) Write(data []byte) (int, error) {
 func (e *scrollEmulator) Resize(w, h int) {
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
+	attachFills(e.SafeEmulator)
 	// Lines that scroll off during the resize are wrapped at the new width.
-	e.cols = w
+	e.cols, e.resized = w, true
 	e.SafeEmulator.Resize(w, h)
+	e.resized = false
+	raw := e.SafeEmulator.Emulator
+	row := make(uv.Line, raw.Width())
+	for y := range raw.Height() {
+		for x := range row {
+			row[x] = *raw.CellAt(x, y)
+		}
+		for x, c := range detachFills(row, len(row)) {
+			if c != row[x] {
+				e.SetCell(x, y, &c)
+			}
+		}
+	}
 }
 func (t *Terminal) appendScrolledLine(line uv.Line, width int) {
 	l := compactLine(line, width)

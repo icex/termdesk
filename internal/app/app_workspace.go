@@ -114,11 +114,13 @@ func (m *Model) captureWorkspaceState() workspace.WorkspaceState {
 
 	// captureTermState captures command, workdir, and buffer for a single terminal.
 	captureTermState := func(termID string, w *window.Window) (cmd string, args []string, workDir, bufContent string, bufRows, bufCols int) {
-		cmd = w.Command
+		cmd, args = w.Command, w.Args
+		if w.IsSplit() && termID != w.ID {
+			cmd, args = "", nil // only the first pane runs the window's command
+		}
 		if cmd == "" {
 			cmd = shell
 		}
-		args = w.Args
 
 		// If foreground process is vim/nvim but stored command is a shell,
 		// override to launch vim directly on restore (with session file).
@@ -182,14 +184,6 @@ func (m *Model) captureWorkspaceState() workspace.WorkspaceState {
 			paneIDs := w.SplitRoot.AllTermIDs()
 			for _, paneID := range paneIDs {
 				pCmd, pArgs, pWorkDir, pBufContent, pBufRows, pBufCols := captureTermState(paneID, w)
-				// Per-pane command: use the terminal's own ForegroundCommand or shell
-				if term, ok := m.terminals[paneID]; ok {
-					fgCmd := term.ForegroundCommand()
-					if fgCmd != "" && fgCmd != shell {
-						pCmd = fgCmd
-						pArgs = nil
-					}
-				}
 				ws.Panes = append(ws.Panes, workspace.PaneState{
 					TermID:        paneID,
 					Command:       pCmd,
@@ -340,7 +334,10 @@ func (m *Model) restoreWorkspace(state *workspace.WorkspaceState, projectDir str
 				if pd == nil {
 					continue
 				}
-				pCmd := pd.Command
+				pCmd, pArgs := pd.Command, pd.Args
+				if pr.TermID == ws.ID {
+					pCmd, pArgs = ws.Command, ws.Args
+				}
 				if pCmd == "" {
 					pCmd = shell
 				}
@@ -351,16 +348,15 @@ func (m *Model) restoreWorkspace(state *workspace.WorkspaceState, projectDir str
 
 				graphicsEnv := m.graphicsEnv(pr.TermID)
 
-				var paneTerm *terminal.Terminal
-				var pErr error
-				if pCmd == shell {
+				paneTerm, pErr := terminal.New(pCmd, pArgs, pr.Rect.Width, pr.Rect.Height,
+					m.cellPixelW, m.cellPixelH, pWorkDir, graphicsEnv...)
+				if pErr != nil && pr.TermID != ws.ID {
+					// Older versions saved the name of the process that was running in
+					// the shell of the pane, such as "npm run dev".
 					paneTerm, pErr = terminal.NewShell(pr.Rect.Width, pr.Rect.Height,
 						m.cellPixelW, m.cellPixelH, pWorkDir, graphicsEnv...)
-				} else {
-					paneTerm, pErr = terminal.New(pCmd, pd.Args, pr.Rect.Width, pr.Rect.Height,
-						m.cellPixelW, m.cellPixelH, pWorkDir, graphicsEnv...)
 				}
-				if pErr != nil || paneTerm == nil {
+				if pErr != nil {
 					continue
 				}
 				pfg, pbg := m.windowContentDefaults(win)

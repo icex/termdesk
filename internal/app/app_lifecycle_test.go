@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -254,11 +255,7 @@ func TestClosingFirstPaneKeepsTheOthers(t *testing.T) {
 // Only the first pane runs the window's command, the others are shells.
 func TestWindowWithoutItsProgramIsAShell(t *testing.T) {
 	d := newLiveDesk(t)
-	app := filepath.Join(t.TempDir(), "termdesk-fake")
-	if err := os.WriteFile(app, []byte("#!/bin/sh\necho ready\nexec cat\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	w := d.openWindow(app, "--option")
+	w := d.openWindow(script(t, "termdesk-fake", "echo ready; cat"), "--option")
 	d.split()
 	w.FocusedPane = w.ID
 	d.prefix(tea.Key{Code: 'x', Text: "x"})
@@ -284,5 +281,89 @@ func TestNewWallpaperProgramOutlivesTheOldOne(t *testing.T) {
 
 	if d.m.wallpaperTerminal != current || current.IsClosed() {
 		t.Error("the end of the old wallpaper program closed the new one")
+	}
+}
+
+// script creates an executable shell script and returns its path.
+func script(t *testing.T, name, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// Like a window, a pane is saved with the command it was opened with, not with
+// what the user runs in its shell. Only a running vim comes back as vim.
+func TestPanesAreSavedLikeWindows(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the foreground command is read from /proc")
+	}
+	d := newLiveDesk(t)
+	editor := script(t, "nvim", "cat")
+	app := script(t, "app", "echo ready $1; cat")
+	d.openWindow(app, "one")
+	pane := d.split()
+	for _, run := range []struct{ line, process, saved string }{
+		{"sleep 1000", "sleep", "/bin/sh"},
+		{editor, "nvim", "nvim"},
+	} {
+		d.typeLine(pane, run.line)
+		d.waitFor(run.process, func() bool { return d.m.terminals[pane].ForegroundCommand() == run.process })
+		saved := d.savedWindow()
+		if first := saved.Panes[0]; first.Command != app || len(first.Args) != 1 || first.Args[0] != "one" {
+			t.Errorf("pane of the window's command saved as %q %q", first.Command, first.Args)
+		}
+		if second := saved.Panes[1]; second.Command != run.saved || len(second.Args) != 0 {
+			t.Errorf("shell running %s saved as %q %q, want %q", run.process, second.Command, second.Args, run.saved)
+		}
+		d.m.terminals[pane].WriteInput([]byte{3}) // Ctrl+C
+		d.waitFor("the shell", func() bool { return d.m.terminals[pane].ForegroundCommand() == "sh" })
+	}
+}
+
+func TestPaneRunningACommandSurvivesRestart(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the foreground command is read from /proc")
+	}
+	d := newLiveDesk(t)
+	d.openWindow(script(t, "app", "echo ready $1; cat"), "one")
+	pane := d.split()
+	d.typeLine(pane, "sleep 1000")
+	d.waitFor("sleep", func() bool { return d.m.terminals[pane].ForegroundCommand() == "sleep" })
+	dir := t.TempDir()
+	if err := workspace.SaveWorkspace(d.m.captureWorkspaceState(), dir); err != nil {
+		t.Fatal(err)
+	}
+	state, err := workspace.LoadWorkspace(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	d = newLiveDesk(t)
+	d.m.restoreWorkspace(state, "")
+	w := d.m.wm.Windows()[0]
+	d.waitFor("the window's command", func() bool { return strings.Contains(d.screen(w.ID), "ready one") })
+	d.waitAnswer(pane)
+	if !w.IsSplit() || w.SplitRoot.PaneCount() != 2 {
+		t.Error("the split layout was not restored")
+	}
+}
+
+// Older versions saved the name of the process that was running in each pane.
+func TestPanesOfOlderWorkspaceFilesAreRestored(t *testing.T) {
+	d := newLiveDesk(t)
+	tree := &window.SplitNode{Ratio: 0.5, Children: [2]*window.SplitNode{{TermID: "win"}, {TermID: "pane"}}}
+	d.m.restoreWorkspace(&workspace.WorkspaceState{Windows: []workspace.WindowState{{
+		ID: "win", Title: "old", Command: "/bin/sh", X: 1, Y: 1, Width: 100, Height: 30, Resizable: true,
+		SplitTree: window.EncodeSplitTree(tree), FocusedPane: "pane",
+		Panes: []workspace.PaneState{{TermID: "win", Command: "npm run dev"}, {TermID: "pane", Command: "npm run dev"}},
+	}}}, "")
+	for _, id := range []string{"win", "pane"} {
+		if d.m.terminals[id] == nil {
+			t.Fatalf("pane %q has no terminal", id)
+		}
+		d.waitAnswer(id)
 	}
 }

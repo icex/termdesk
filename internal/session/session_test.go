@@ -27,12 +27,21 @@ func shortTempDir(t *testing.T) string {
 }
 
 // TestMain lets the test binary stand in for a session server, which is
-// recognized by its arguments. It ends with the test that started it at the
-// latest, when its standard input is closed.
+// recognized by its arguments, and for a client. The server ends with the test
+// that started it at the latest, when its standard input is closed.
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == "--server" {
-		io.Copy(io.Discard, os.Stdin)
-		return
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "--server":
+			io.Copy(io.Discard, os.Stdin)
+			return
+		case "--attach":
+			if err := Attach(os.Args[2]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		}
 	}
 	os.Exit(m.Run())
 }

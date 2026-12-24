@@ -552,24 +552,6 @@ func TestClientReadLoopLargeData(t *testing.T) {
 	}
 }
 
-func TestAttachConnectionError(t *testing.T) {
-	// Attach should fail when there's no server listening.
-	old := os.Getenv("XDG_RUNTIME_DIR")
-	os.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	defer os.Setenv("XDG_RUNTIME_DIR", old)
-
-	// Ensure the socket directory exists but no server is running.
-	EnsureSocketDir()
-
-	err := Attach("nonexistent-session")
-	if err == nil {
-		t.Error("Attach should return error when no server is listening")
-	}
-	if !strings.Contains(err.Error(), "cannot connect") {
-		t.Errorf("expected 'cannot connect' error, got: %v", err)
-	}
-}
-
 func TestClientReadLoopConcurrentFlush(t *testing.T) {
 	// Test that the buffered writer + flush ticker don't race.
 	tmp := shortTempDir(t)

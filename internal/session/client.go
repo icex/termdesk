@@ -22,10 +22,18 @@ func Attach(name string) error {
 	if err := validateSocketDir(); err != nil {
 		return err
 	}
-	sockPath := SocketPath(name)
 
-	conn, err := net.Dial("unix", sockPath)
+	// Put terminal in raw mode. Do this first: connecting replaces the attached
+	// client, and without a terminal this one could not take its place.
+	fd := os.Stdin.Fd()
+	oldState, err := term.MakeRaw(fd)
 	if err != nil {
+		return fmt.Errorf("raw mode: %w", err)
+	}
+
+	conn, err := net.Dial("unix", SocketPath(name))
+	if err != nil {
+		term.Restore(fd, oldState)
 		return fmt.Errorf("cannot connect to session %q: %w", name, err)
 	}
 
@@ -33,14 +41,6 @@ func Attach(name string) error {
 	// session was created with. Attaching still works without it.
 	if err := clientenv.Save(ClientEnvPath(name), os.Environ()); err != nil {
 		logging.Error("record client display for session %q: %v", name, err)
-	}
-
-	// Put terminal in raw mode
-	fd := os.Stdin.Fd()
-	oldState, err := term.MakeRaw(fd)
-	if err != nil {
-		conn.Close()
-		return fmt.Errorf("raw mode: %w", err)
 	}
 
 	// Send initial terminal size

@@ -217,8 +217,8 @@ func (s *emuScreen) WidthMethod() uv.WidthMethod {
 // cellPixelW/cellPixelH are the cell pixel dimensions for TIOCGWINSZ and CSI query responses.
 // extraEnv contains additional environment variables (e.g. "KEY=value").
 func New(command string, args []string, cols, rows, cellPixelW, cellPixelH int, workDir string, extraEnv ...string) (*Terminal, error) {
-	if cols < 1 || rows < 1 || cols > 4096 || rows > 4096 || cols*rows > 1<<20 {
-		return nil, fmt.Errorf("invalid terminal dimensions: %dx%d", cols, rows)
+	if err := checkSize(cols, rows); err != nil {
+		return nil, err
 	}
 	p, err := NewPtySession(command, args, uint16(rows), uint16(cols), uint16(cellPixelW), uint16(cellPixelH), workDir, extraEnv...)
 	if err != nil {
@@ -231,12 +231,26 @@ func New(command string, args []string, cols, rows, cellPixelW, cellPixelH int, 
 	return t, nil
 }
 
+func checkSize(cols, rows int) error {
+	if cols < 1 || rows < 1 || cols > 4096 || rows > 4096 || cols*rows > 1<<20 {
+		return fmt.Errorf("invalid terminal dimensions: %dx%d", cols, rows)
+	}
+	return nil
+}
+
 // NewWithDeps creates a terminal with provided PTY and emulator (primarily for tests).
 func NewWithDeps(pty Pty, emu Emulator, cols, rows int) *Terminal {
 	return newTerminal(pty, emu, cols, rows)
 }
 
 func newTerminal(pty Pty, emu Emulator, cols, rows int) *Terminal {
+	t := prepareTerminal(pty, emu, cols, rows)
+	t.start()
+	return t
+}
+
+// prepareTerminal creates a terminal that does not run yet.
+func prepareTerminal(pty Pty, emu Emulator, cols, rows int) *Terminal {
 	t := &Terminal{
 		pty:          pty,
 		emu:          emu,
@@ -362,6 +376,10 @@ func newTerminal(pty Pty, emu Emulator, cols, rows int) *Terminal {
 		})
 	}
 
+	return t
+}
+
+func (t *Terminal) start() {
 	// Spawn writer goroutine — drains writeCh and writes to PTY.
 	// This keeps WriteInput non-blocking.
 	go t.writeLoop()
@@ -373,8 +391,6 @@ func newTerminal(pty Pty, emu Emulator, cols, rows int) *Terminal {
 	// Spawn input forwarder — reads encoded input from the emulator's pipe
 	// (filled by SendKey/SendMouse) and writes to PTY.
 	go t.inputForwardLoop()
-
-	return t
 }
 
 // NewShell creates a terminal running the user's default shell.

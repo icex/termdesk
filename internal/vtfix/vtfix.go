@@ -222,6 +222,20 @@ func (o *KeyOwners) install(raw *cvt.Emulator, foreground func() int) {
 	})
 }
 
+// Owners returns a copy of what o remembers, for SetOwners.
+func (o *KeyOwners) Owners() (kitty [2][]int, other int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return [2][]int{slices.Clone(o.kitty[0]), slices.Clone(o.kitty[1])}, o.other
+}
+
+// SetOwners replaces what o remembers.
+func (o *KeyOwners) SetOwners(kitty [2][]int, other int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.kitty, o.other = kitty, other
+}
+
 // Orphaned returns the sequence that undoes the encodings whose owner is gone
 // on the current screen, or nothing.
 func (o *KeyOwners) Orphaned(alt bool, gone func(pgid int) bool) string {

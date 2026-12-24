@@ -122,28 +122,3 @@ func (m *Manager) ClearHistory() {
 	m.visible = nil
 	m.centerIdx = 0
 }
-
-// RestoreNotification adds a notification to history (for workspace restore).
-func (m *Manager) RestoreNotification(title, body, severity string, createdAt time.Time, read bool) {
-	sev := Info
-	switch severity {
-	case "warning":
-		sev = Warning
-	case "error":
-		sev = Error
-	}
-
-	n := Notification{
-		ID:        m.nextID,
-		Title:     title,
-		Body:      body,
-		Severity:  sev,
-		CreatedAt: createdAt,
-		Read:      read,
-	}
-	m.nextID++
-	m.history = append(m.history, n)
-	if len(m.history) > historyCapacity {
-		m.history = m.history[len(m.history)-historyCapacity:]
-	}
-}

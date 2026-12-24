@@ -66,6 +66,7 @@ type Terminal struct {
 	scrollHead  int           // index of next write slot
 	scrollLen   int           // number of stored lines (≤ scrollCap)
 	scrollCap   int           // max scrollback lines
+	scrolled    int           // number of lines ever added
 	scrollWidth int           // width at which scrollback was captured
 
 	mouseMode  int         // active mouse mode number (0 = none)
@@ -1400,6 +1401,15 @@ func (t *Terminal) ScrollbackLen() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.scrollLen
+}
+
+// LinesScrolled returns the number of lines that ever went into the scrollback.
+// Unlike ScrollbackLen it never stops growing, so it can locate things that move
+// with the text, like images.
+func (t *Terminal) LinesScrolled() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.scrolled
 }
 
 // ScrollbackLine returns a scrollback line by offset from the bottom.

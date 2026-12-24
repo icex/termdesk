@@ -2992,7 +2992,7 @@ func TestRefreshAllPlacementsDeferredScrollback(t *testing.T) {
 				WindowX: 5, WindowY: 2, ContentOffX: 1, ContentOffY: 1,
 				ContentWidth: 78, ContentHeight: 22,
 				Width: 80, Height: 24, Visible: true,
-				ScrollbackLen: 10, // < ReadyScrollback (20)
+				LinesScrolled: 10, // < ReadyScrollback (20)
 			},
 		}
 	})

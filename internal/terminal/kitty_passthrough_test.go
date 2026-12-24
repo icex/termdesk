@@ -45,7 +45,7 @@ func (w *kittyWindow) send(command string) []string {
 		w.t.Fatal(err)
 	}
 	w.kp.ForwardCommand(cmd, []byte(command), "win", 0, 0, 82, 22, 0, 0,
-		w.x, w.y, w.info.ScrollbackLen, w.info.IsAltScreen, nil)
+		w.x, w.y, w.info.LinesScrolled, w.info.IsAltScreen, nil)
 	return w.output()
 }
 
@@ -78,7 +78,7 @@ func TestPlacementIsHiddenAndMovedByID(t *testing.T) {
 	w.expect("shown", w.refresh(), "6;3Ha=p,i=1,p=2,c=10,r=2,z=10,C=1,q=2")
 	w.expect("nothing changed", w.refresh())
 
-	w.info.ScrollbackLen = 1
+	w.info.LinesScrolled = 1
 	w.expect("scrolled a line", w.refresh(), "5;3Ha=p,i=1,p=2,c=10,r=2,z=10,C=1,q=2")
 
 	w.info.Visible = false
@@ -87,7 +87,7 @@ func TestPlacementIsHiddenAndMovedByID(t *testing.T) {
 	w.info.Visible = true
 	w.expect("window back", w.refresh(), "5;3Ha=p,i=1,p=2,c=10,r=2,z=10,C=1,q=2")
 
-	w.info.ScrollbackLen = 7
+	w.info.LinesScrolled = 7
 	w.expect("scrolled away", w.refresh(), "a=d,d=i,i=1,p=2,q=2")
 
 	w.kp.ClearWindow("win")
@@ -173,7 +173,7 @@ func TestClippedPlacement(t *testing.T) {
 	w.x, w.y = 70, 1
 	w.send("a=T,i=7,f=24,s=400,v=400,x=100,y=200,w=200,h=200,c=20,r=10,C=1;AAAA")
 	w.expect("right side", w.refresh(), "2;71Ha=p,i=1,p=2,c=10,r=10,x=100,y=200,w=100,h=200,z=10,C=1,q=2")
-	w.info.ScrollbackLen = 4
+	w.info.LinesScrolled = 4
 	w.expect("top", w.refresh(), "1;71Ha=p,i=1,p=2,c=10,r=7,x=100,y=260,w=100,h=140,z=10,C=1,q=2")
 }
 
@@ -221,7 +221,7 @@ func TestDeleteTargets(t *testing.T) {
 		{"a=d,d=f,i=5", "0,3 0,8 10,3 10,8", ""}, // animation frames
 	} {
 		w := newKittyWindow(t)
-		w.info.ScrollbackLen = 3
+		w.info.LinesScrolled = 3
 		for _, c := range []struct {
 			x, y    int
 			command string
@@ -279,7 +279,7 @@ func TestDeleteAllKeepsHistory(t *testing.T) {
 	w := newKittyWindow(t)
 	w.send("a=T,i=5,f=24,s=40,v=40,C=1;AAAA")
 	w.refresh()
-	w.info.ScrollbackLen = 2
+	w.info.LinesScrolled = 2
 	w.expect("scrolled off the screen", w.refresh(), "a=d,d=i,i=1,p=2,q=2")
 	w.expect("all on the screen deleted", w.send("a=d"))
 	w.info.ScrollOffset = 2
@@ -622,7 +622,7 @@ func TestRefreshScrollUpdatesPosition(t *testing.T) {
 				ContentOffX: 1, ContentOffY: 1,
 				ContentWidth: 78, ContentHeight: 22,
 				Width: 80, Height: 24,
-				Visible: true, ScrollbackLen: 10, ScrollOffset: 0,
+				Visible: true, LinesScrolled: 10, ScrollOffset: 0,
 			},
 		}
 	})
@@ -654,7 +654,7 @@ func TestRefreshScrollUpdatesPosition(t *testing.T) {
 				ContentOffX: 1, ContentOffY: 1,
 				ContentWidth: 78, ContentHeight: 22,
 				Width: 80, Height: 24,
-				Visible: true, ScrollbackLen: 13, ScrollOffset: 0,
+				Visible: true, LinesScrolled: 13, ScrollOffset: 0,
 			},
 		}
 	})
@@ -702,7 +702,7 @@ func TestRefreshScrollOffTop(t *testing.T) {
 				ContentOffX: 1, ContentOffY: 1,
 				ContentWidth: 78, ContentHeight: 22,
 				Width: 80, Height: 24,
-				Visible: true, ScrollbackLen: 0, ScrollOffset: 0,
+				Visible: true, LinesScrolled: 0, ScrollOffset: 0,
 			},
 		}
 	})
@@ -717,7 +717,7 @@ func TestRefreshScrollOffTop(t *testing.T) {
 				ContentOffX: 1, ContentOffY: 1,
 				ContentWidth: 78, ContentHeight: 22,
 				Width: 80, Height: 24,
-				Visible: true, ScrollbackLen: 20, ScrollOffset: 0,
+				Visible: true, LinesScrolled: 20, ScrollOffset: 0,
 			},
 		}
 	})

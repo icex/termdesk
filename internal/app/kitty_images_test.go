@@ -193,3 +193,25 @@ func TestTextNextToImages(t *testing.T) {
 		})
 	}
 }
+
+// The history stops growing at 10,000 lines, but images still have to move up
+// with the text.
+func TestImagesScrollWithFullHistory(t *testing.T) {
+	h := newImageHost(t, "kitty")
+	s := h.open(10, 5, 42, 12)
+	s.run("seq 1 10100")
+	h.waitFor("the output", func() bool { return strings.Contains(s.term.Render(), "10100") })
+	s.run(show("red", "c=4,r=2"))
+	h.waitFor("the image", func() bool { return len(h.images()) == 1 })
+	before := h.images()
+	s.run("echo; echo; echo")
+	deadline := time.Now().Add(5 * time.Second)
+	for slices.Equal(h.images(), before) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := h.images(); slices.Equal(got, before) {
+		t.Errorf("image stays at %q", got)
+	}
+	s.run("seq 1 30")
+	h.expect("after more output")
+}

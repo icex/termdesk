@@ -597,13 +597,13 @@ func (m *Model) connectTerminal(windowID string, term *terminal.Terminal) {
 			}
 			geom := geomVal.(*kittyGeomSnapshot)
 			cx, cy := term.CursorPosition()
-			scrollbackLen := term.ScrollbackLen()
+			linesScrolled := term.LinesScrolled()
 			isAlt := term.IsAltScreen()
 
 			result := kp.ForwardCommand(cmd, rawData, windowID,
 				geom.windowX, geom.windowY, geom.windowWidth, geom.windowH,
 				geom.contentOffX, geom.contentOffY,
-				cx, cy, scrollbackLen, isAlt,
+				cx, cy, linesScrolled, isAlt,
 				func(data []byte) { term.WriteInput(data) },
 			)
 
@@ -637,12 +637,12 @@ func (m *Model) connectTerminal(windowID string, term *terminal.Terminal) {
 			}
 
 			cx, cy := term.CursorPosition()
-			scrollbackLen := term.ScrollbackLen()
+			linesScrolled := term.LinesScrolled()
 			isAlt := term.IsAltScreen()
 
 			// Store placement for re-rendering after each BT frame (tmux-style).
 			// No immediate render — RefreshAllImages handles it in the Update wrapper.
-			result := ip.ForwardImage(rawData, format, windowID, cx, cy, scrollbackLen, isAlt, estimatedCellRows)
+			result := ip.ForwardImage(rawData, format, windowID, cx, cy, linesScrolled, isAlt, estimatedCellRows)
 
 			// Notify the app so ImageRefreshMsg is scheduled to render
 			// the new placement. ImageFlushMsg triggers image refresh
@@ -1254,7 +1254,7 @@ func (m *Model) isPlacementStale(winID string, p *terminal.KittyPlacement) bool 
 	if term == nil {
 		return false
 	}
-	scrollback := term.ScrollbackLen()
+	scrollback := term.LinesScrolled()
 	startRow := p.AbsoluteLine - scrollback
 	if startRow < 0 {
 		// Image anchor has scrolled into scrollback; we can't read
@@ -1417,7 +1417,7 @@ func (m *Model) refreshKittyPlacements() {
 				Width:         w.Rect.Width,
 				Height:        w.Rect.Height,
 				Visible:       visible,
-				ScrollbackLen: term.ScrollbackLen(),
+				LinesScrolled: term.LinesScrolled(),
 				ScrollOffset:  scrollOff,
 				IsManipulated: id == dragWindowID || m.hasActiveAnimation(id),
 				IsAltScreen:   term.IsAltScreen(),
@@ -1495,7 +1495,7 @@ func (m *Model) refreshImagePlacements() {
 				ContentWidth:  cr.Width,
 				ContentHeight: cr.Height,
 				Visible:       visible,
-				ScrollbackLen: term.ScrollbackLen(),
+				LinesScrolled: term.LinesScrolled(),
 				ScrollOffset:  scrollOff,
 				IsAltScreen:   term.IsAltScreen(),
 			}

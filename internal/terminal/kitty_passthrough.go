@@ -49,7 +49,7 @@ type KittyPlacement struct {
 	HostPlacementID uint32
 	WindowID        string
 	GuestX          int // cursor X in guest terminal at placement time
-	AbsoluteLine    int // scrollbackLen + cursorY at placement time
+	AbsoluteLine    int // linesScrolled + cursorY at placement time
 	HostX           int // actual screen X
 	HostY           int // actual screen Y
 	Cols            int // display columns
@@ -101,7 +101,7 @@ type KittyWindowInfo struct {
 	Width         int
 	Height        int
 	Visible       bool
-	ScrollbackLen int
+	LinesScrolled int // Terminal.LinesScrolled
 	ScrollOffset  int
 	IsManipulated bool // being dragged/resized
 	ZOrder        int
@@ -270,7 +270,7 @@ func (kp *KittyPassthrough) ForwardCommand(
 	windowX, windowY, windowWidth, windowHeight int,
 	contentOffX, contentOffY int,
 	cursorX, cursorY int,
-	scrollbackLen int,
+	linesScrolled int,
 	isAltScreen bool,
 	ptyInput func([]byte),
 ) *PlacementResult {
@@ -327,7 +327,7 @@ func (kp *KittyPassthrough) ForwardCommand(
 			return nil
 		}
 		return kp.place(cmd, img, windowID, windowWidth, windowHeight,
-			contentOffX, contentOffY, cursorX, cursorY, scrollbackLen, isAltScreen)
+			contentOffX, contentOffY, cursorX, cursorY, linesScrolled, isAltScreen)
 
 	case KittyActionPlace:
 		img := kp.findImage(windowID, cmd.ImageID, cmd.ImageNumber)
@@ -335,10 +335,10 @@ func (kp *KittyPassthrough) ForwardCommand(
 			return nil
 		}
 		return kp.place(cmd, img, windowID, windowWidth, windowHeight,
-			contentOffX, contentOffY, cursorX, cursorY, scrollbackLen, isAltScreen)
+			contentOffX, contentOffY, cursorX, cursorY, linesScrolled, isAltScreen)
 
 	case KittyActionDelete:
-		kp.forwardDelete(cmd, windowID, cursorX, cursorY, scrollbackLen, isAltScreen)
+		kp.forwardDelete(cmd, windowID, cursorX, cursorY, linesScrolled, isAltScreen)
 		return nil
 	}
 
@@ -467,7 +467,7 @@ func sourceSize(offset, rect, size int) int {
 func (kp *KittyPassthrough) place(
 	cmd *KittyCommand, img *kittyImage, windowID string,
 	windowWidth, windowHeight int,
-	contentOffX, contentOffY, cursorX, cursorY, scrollbackLen int,
+	contentOffX, contentOffY, cursorX, cursorY, linesScrolled int,
 	isAltScreen bool,
 ) *PlacementResult {
 	imgCols, imgRows := kp.placementSize(cmd, img)
@@ -507,7 +507,7 @@ func (kp *KittyPassthrough) place(
 	if expectedScrolls < 0 {
 		expectedScrolls = 0
 	}
-	readyScrollback := scrollbackLen + expectedScrolls
+	readyScrollback := linesScrolled + expectedScrolls
 	// If CursorMove=1 (C=1), no cursor injection happens — show immediately.
 	// The alternate screen has no scrollback to wait for.
 	if cmd.CursorMove == 1 || isAltScreen {
@@ -520,7 +520,7 @@ func (kp *KittyPassthrough) place(
 		PlacementID:  cmd.PlacementID,
 		WindowID:     windowID,
 		GuestX:       cursorX,
-		AbsoluteLine: scrollbackLen + cursorY,
+		AbsoluteLine: linesScrolled + cursorY,
 		HostX:        -1, HostY: -1, // will be set by refresh
 		Cols: imgCols, Rows: imgRows, DisplayRows: displayRows,
 		MaxShowable: displayRows, MaxShowableCols: displayCols,
@@ -549,7 +549,7 @@ func (kp *KittyPassthrough) place(
 	})
 	kittyPassDbg("place: deferred hostID=%d imgPx=%dx%d cells=%dx%d absLine=%d scrollback=%d cursorY=%d",
 		img.hostID, img.width, img.height, imgCols, imgRows,
-		p.AbsoluteLine, scrollbackLen, cursorY)
+		p.AbsoluteLine, linesScrolled, cursorY)
 	// Return full imgRows for cursor injection. The real terminal
 	// advances the cursor by the entire image height (scrolling if
 	// needed). displayRows caps the visual placement but the emulator
@@ -577,7 +577,7 @@ func (p *KittyPlacement) covers(old *KittyPlacement) bool {
 		p.AbsoluteLine <= old.AbsoluteLine && old.AbsoluteLine+old.Rows <= p.AbsoluteLine+p.Rows
 }
 
-func (kp *KittyPassthrough) forwardDelete(cmd *KittyCommand, windowID string, cursorX, cursorY, scrollbackLen int, isAltScreen bool) {
+func (kp *KittyPassthrough) forwardDelete(cmd *KittyCommand, windowID string, cursorX, cursorY, linesScrolled int, isAltScreen bool) {
 	kittyPassDbg("forwardDelete: windowID=%s delete=%c(%d) imageID=%d placementID=%d placementsBefore=%d",
 		windowID, byte(cmd.Delete), int(cmd.Delete), cmd.ImageID, cmd.PlacementID, len(kp.placements[windowID]))
 	// Any delete command aborts an unfinished upload.
@@ -589,9 +589,9 @@ func (kp *KittyPassthrough) forwardDelete(cmd *KittyCommand, windowID string, cu
 		target += 'a' - 'A'
 	}
 
-	x, line := cmd.SourceX-1, scrollbackLen+cmd.SourceY-1
+	x, line := cmd.SourceX-1, linesScrolled+cmd.SourceY-1
 	if target == KittyDeleteAtCursor {
-		x, line = cursorX, scrollbackLen+cursorY
+		x, line = cursorX, linesScrolled+cursorY
 	}
 	atColumn := func(p *KittyPlacement) bool { return p.GuestX <= x && x < p.GuestX+p.Cols }
 	atRow := func(p *KittyPlacement) bool { return p.AbsoluteLine <= line && line < p.AbsoluteLine+p.Rows }
@@ -600,7 +600,7 @@ func (kp *KittyPassthrough) forwardDelete(cmd *KittyCommand, windowID string, cu
 	var match func(*KittyPlacement) bool
 	switch target {
 	case KittyDeleteAll, 0:
-		match = func(p *KittyPlacement) bool { return p.AbsoluteLine+p.Rows > scrollbackLen }
+		match = func(p *KittyPlacement) bool { return p.AbsoluteLine+p.Rows > linesScrolled }
 	case KittyDeleteByID, KittyDeleteByNumber:
 		id, number := cmd.ImageID, uint32(0)
 		if target == KittyDeleteByNumber {
@@ -814,7 +814,7 @@ func (kp *KittyPassthrough) RefreshAllPlacements(getWindows func() map[string]*K
 			kp.deletePlacements(windowID, true, func(p *KittyPlacement) bool { return p.IsAltScreen })
 		}
 
-		viewportTop := info.ScrollbackLen - info.ScrollOffset
+		viewportTop := info.LinesScrolled - info.ScrollOffset
 		viewportHeight := info.ContentHeight
 		viewportWidth := info.ContentWidth
 
@@ -887,7 +887,7 @@ func (kp *KittyPassthrough) RefreshAllPlacements(getWindows func() map[string]*K
 				kittyPassDbg("refresh: hostID=%d absLine=%d vpTop=%d relY=%d actualY=%d visible=%v hidden=%v clipTop=%d maxRows=%d oldPos=(%d,%d) newPos=(%d,%d) scrollback=%d scrollOff=%d vpH=%d posChanged=%v",
 					p.HostImageID, p.AbsoluteLine, viewportTop, relativeY, actualY, visible, p.Hidden,
 					clipTop, maxRows, p.HostX, p.HostY, newHostX, newHostY,
-					info.ScrollbackLen, info.ScrollOffset, viewportHeight, posChanged)
+					info.LinesScrolled, info.ScrollOffset, viewportHeight, posChanged)
 			}
 
 			if !visible {
@@ -898,16 +898,16 @@ func (kp *KittyPassthrough) RefreshAllPlacements(getWindows func() map[string]*K
 				}
 			} else if p.Hidden {
 				// Don't show until cursor injection scrolling is complete.
-				// ReadyScrollback is the expected scrollbackLen after all
+				// ReadyScrollback is the expected linesScrolled after all
 				// cursor injection newlines have been processed.
-				if p.ReadyScrollback > 0 && info.ScrollbackLen < p.ReadyScrollback {
+				if p.ReadyScrollback > 0 && info.LinesScrolled < p.ReadyScrollback {
 					kittyPassDbg("refresh: DEFER hostID=%d scrollback=%d < ready=%d",
-						p.HostImageID, info.ScrollbackLen, p.ReadyScrollback)
+						p.HostImageID, info.LinesScrolled, p.ReadyScrollback)
 					continue
 				}
 				// Was hidden, now visible — place it
 				kittyPassDbg("refresh: SHOW hostID=%d at (%d,%d) scrollback=%d ready=%d",
-					p.HostImageID, newHostX, newHostY, info.ScrollbackLen, p.ReadyScrollback)
+					p.HostImageID, newHostX, newHostY, info.LinesScrolled, p.ReadyScrollback)
 				p.HostX = newHostX
 				p.HostY = newHostY
 				p.ClipTop = clipTop

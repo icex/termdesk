@@ -40,7 +40,7 @@ const maxImagePlacementsPerWindow = 10
 type ImagePlacement struct {
 	WindowID     string
 	GuestX       int    // cursor X in guest terminal at placement time
-	AbsoluteLine int    // scrollbackLen + cursorY at placement time
+	AbsoluteLine int    // linesScrolled + cursorY at placement time
 	RawData      []byte // complete DCS/OSC sequence
 	CellRows     int    // height in cell rows
 	Format       ImageFormat
@@ -56,7 +56,7 @@ type ImageWindowInfo struct {
 	ContentWidth  int
 	ContentHeight int
 	Visible       bool
-	ScrollbackLen int
+	LinesScrolled int // Terminal.LinesScrolled
 	ScrollOffset  int
 	IsAltScreen   bool
 }
@@ -186,7 +186,7 @@ func (ip *ImagePassthrough) ForwardImage(
 	format ImageFormat,
 	windowID string,
 	guestX, guestY int,
-	scrollbackLen int,
+	linesScrolled int,
 	isAltScreen bool,
 	cellRows int,
 ) int {
@@ -214,7 +214,7 @@ func (ip *ImagePassthrough) ForwardImage(
 	placement := &ImagePlacement{
 		WindowID:     windowID,
 		GuestX:       guestX,
-		AbsoluteLine: scrollbackLen + guestY,
+		AbsoluteLine: linesScrolled + guestY,
 		RawData:      dataCopy,
 		CellRows:     cellRows,
 		Format:       format,
@@ -266,7 +266,7 @@ func (ip *ImagePassthrough) RefreshAllImages(hostTermHeight int, getWindows func
 			continue
 		}
 
-		viewportTop := info.ScrollbackLen - info.ScrollOffset
+		viewportTop := info.LinesScrolled - info.ScrollOffset
 		viewportHeight := info.ContentHeight
 		viewportWidth := info.ContentWidth
 

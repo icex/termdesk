@@ -954,7 +954,7 @@ func TestRefreshAllImages(t *testing.T) {
 				"w1": {
 					WindowX: 2, WindowY: 1, ContentOffX: 1, ContentOffY: 1,
 					ContentWidth: 80, ContentHeight: 24,
-					Visible: true, ScrollbackLen: 5, ScrollOffset: 0,
+					Visible: true, LinesScrolled: 5, ScrollOffset: 0,
 					IsAltScreen: false,
 				},
 			}
@@ -986,7 +986,7 @@ func TestRefreshAllImages(t *testing.T) {
 			return map[string]*ImageWindowInfo{
 				"w1": {
 					ContentWidth: 80, ContentHeight: 24,
-					Visible: true, ScrollbackLen: 100, ScrollOffset: 0,
+					Visible: true, LinesScrolled: 100, ScrollOffset: 0,
 					IsAltScreen: false,
 				},
 			}
@@ -1018,7 +1018,7 @@ func TestRefreshAllImages(t *testing.T) {
 			return map[string]*ImageWindowInfo{
 				"w1": {
 					ContentWidth: 80, ContentHeight: 24,
-					Visible: true, ScrollbackLen: 5,
+					Visible: true, LinesScrolled: 5,
 					IsAltScreen: false, // window is NOT in alt screen
 				},
 			}
@@ -1056,7 +1056,7 @@ func TestRefreshAllImages(t *testing.T) {
 				"w1": {
 					WindowX: 0, WindowY: 0, ContentOffX: 0, ContentOffY: 0,
 					ContentWidth: 50, ContentHeight: 24,
-					Visible: true, ScrollbackLen: 5, ScrollOffset: 0,
+					Visible: true, LinesScrolled: 5, ScrollOffset: 0,
 					IsAltScreen: false,
 				},
 			}
@@ -1086,7 +1086,7 @@ func TestRefreshAllImages(t *testing.T) {
 				"w1": {
 					ContentWidth: 80, ContentHeight: 24,
 					Visible:       false, // not visible
-					ScrollbackLen: 5,
+					LinesScrolled: 5,
 					IsAltScreen:   false,
 				},
 			}
@@ -1116,7 +1116,7 @@ func TestRefreshAllImages(t *testing.T) {
 				"w1": {
 					WindowX: 0, WindowY: 5, ContentOffX: 0, ContentOffY: 2,
 					ContentWidth: 80, ContentHeight: 24,
-					Visible: true, ScrollbackLen: 5, ScrollOffset: 0,
+					Visible: true, LinesScrolled: 5, ScrollOffset: 0,
 					IsAltScreen: false,
 				},
 			}
@@ -1478,7 +1478,7 @@ func TestRefreshAllImagesMultipleWindows(t *testing.T) {
 			"w1": {
 				WindowX: 0, WindowY: 0, ContentOffX: 0, ContentOffY: 0,
 				ContentWidth: 80, ContentHeight: 24,
-				Visible: true, ScrollbackLen: 5,
+				Visible: true, LinesScrolled: 5,
 			},
 			// w2 is not returned => should be removed
 		}
@@ -1511,7 +1511,7 @@ func TestRefreshSixelBottomClamp(t *testing.T) {
 			"w1": {
 				WindowX: 0, WindowY: 0, ContentOffX: 0, ContentOffY: 0,
 				ContentWidth: 80, ContentHeight: 24,
-				Visible: true, ScrollbackLen: 22,
+				Visible: true, LinesScrolled: 22,
 			},
 		}
 	})
@@ -1544,7 +1544,7 @@ func TestRefreshIterm2AvailableRowsZero(t *testing.T) {
 			"w1": {
 				WindowX: 0, WindowY: 0, ContentOffX: 0, ContentOffY: 0,
 				ContentWidth: 80, ContentHeight: 24,
-				Visible: true, ScrollbackLen: 23,
+				Visible: true, LinesScrolled: 23,
 			},
 		}
 	})
@@ -1679,7 +1679,7 @@ func TestRefreshGuestXOutOfBounds(t *testing.T) {
 		return map[string]*ImageWindowInfo{
 			"w1": {
 				ContentWidth: 80, ContentHeight: 24,
-				Visible: true, ScrollbackLen: 5,
+				Visible: true, LinesScrolled: 5,
 			},
 		}
 	})
@@ -1707,7 +1707,7 @@ func TestRefreshGuestXAtContentWidth(t *testing.T) {
 		return map[string]*ImageWindowInfo{
 			"w1": {
 				ContentWidth: 80, ContentHeight: 24,
-				Visible: true, ScrollbackLen: 5,
+				Visible: true, LinesScrolled: 5,
 			},
 		}
 	})
@@ -1817,7 +1817,7 @@ func TestRefreshSixelAvailableRowsZero(t *testing.T) {
 			"w1": {
 				WindowX: 0, WindowY: 0, ContentOffX: 0, ContentOffY: 0,
 				ContentWidth: 80, ContentHeight: 10,
-				Visible: true, ScrollbackLen: 5,
+				Visible: true, LinesScrolled: 5,
 			},
 		}
 	})
@@ -1945,7 +1945,7 @@ func TestRefreshSixelMaxBandsOne(t *testing.T) {
 			"w1": {
 				WindowX: 0, WindowY: 0, ContentOffX: 0, ContentOffY: 0,
 				ContentWidth: 80, ContentHeight: 24,
-				Visible: true, ScrollbackLen: 5, ScrollOffset: 0,
+				Visible: true, LinesScrolled: 5, ScrollOffset: 0,
 			},
 		}
 	})
@@ -1973,7 +1973,7 @@ func TestRefreshSixelCellPixelHZero(t *testing.T) {
 			"w1": {
 				WindowX: 0, WindowY: 0, ContentOffX: 0, ContentOffY: 0,
 				ContentWidth: 80, ContentHeight: 24,
-				Visible: true, ScrollbackLen: 5, ScrollOffset: 0,
+				Visible: true, LinesScrolled: 5, ScrollOffset: 0,
 			},
 		}
 	})
@@ -2001,7 +2001,7 @@ func TestRefreshSixelTruncateFail(t *testing.T) {
 			"w1": {
 				WindowX: 0, WindowY: 0, ContentOffX: 0, ContentOffY: 0,
 				ContentWidth: 80, ContentHeight: 24,
-				Visible: true, ScrollbackLen: 5, ScrollOffset: 0,
+				Visible: true, LinesScrolled: 5, ScrollOffset: 0,
 			},
 		}
 	})
@@ -2032,7 +2032,7 @@ func TestRefreshSixelSkipBottomZeroBands(t *testing.T) {
 			"w1": {
 				WindowX: 0, WindowY: 0, ContentOffX: 0, ContentOffY: 0,
 				ContentWidth: 80, ContentHeight: 24,
-				Visible: true, ScrollbackLen: 5, ScrollOffset: 0,
+				Visible: true, LinesScrolled: 5, ScrollOffset: 0,
 			},
 		}
 	})
@@ -2061,7 +2061,7 @@ func TestRefreshIterm2AvailableRowsPositive(t *testing.T) {
 			"w1": {
 				WindowX: 0, WindowY: 0, ContentOffX: 0, ContentOffY: 0,
 				ContentWidth: 50, ContentHeight: 24,
-				Visible: true, ScrollbackLen: 5, ScrollOffset: 0,
+				Visible: true, LinesScrolled: 5, ScrollOffset: 0,
 			},
 		}
 	})
@@ -2093,7 +2093,7 @@ func TestRefreshAllImagesAllKeptEmpty(t *testing.T) {
 		return map[string]*ImageWindowInfo{
 			"w1": {
 				ContentWidth: 80, ContentHeight: 24,
-				Visible: true, ScrollbackLen: 200, // way past absLine=0
+				Visible: true, LinesScrolled: 200, // way past absLine=0
 			},
 		}
 	})
@@ -2121,7 +2121,7 @@ func TestRefreshSixelHostTermHeightZero(t *testing.T) {
 			"w1": {
 				WindowX: 0, WindowY: 0, ContentOffX: 0, ContentOffY: 0,
 				ContentWidth: 80, ContentHeight: 24,
-				Visible: true, ScrollbackLen: 5,
+				Visible: true, LinesScrolled: 5,
 			},
 		}
 	})
@@ -2350,7 +2350,7 @@ func TestRefreshPartiallyVisibleImage(t *testing.T) {
 			"w1": {
 				WindowX: 0, WindowY: 0, ContentOffX: 0, ContentOffY: 0,
 				ContentWidth: 80, ContentHeight: 24,
-				Visible: true, ScrollbackLen: 22,
+				Visible: true, LinesScrolled: 22,
 			},
 		}
 	})
@@ -2380,7 +2380,7 @@ func TestRefreshScrolledUpButStillInRange(t *testing.T) {
 		return map[string]*ImageWindowInfo{
 			"w1": {
 				ContentWidth: 80, ContentHeight: 24,
-				Visible: true, ScrollbackLen: 100, ScrollOffset: 0,
+				Visible: true, LinesScrolled: 100, ScrollOffset: 0,
 			},
 		}
 	})

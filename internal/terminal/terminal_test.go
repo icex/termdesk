@@ -1562,6 +1562,37 @@ func BenchmarkSafeEmuWriteBulk500(b *testing.B) {
 	}
 }
 
+// BenchmarkSafeEmuWriteColors writes a screen with a color for every word, and
+// one with a color for every character.
+func BenchmarkSafeEmuWriteColors(b *testing.B) {
+	for _, screen := range []struct{ name, cell string }{
+		{"Words", "\x1b[1;38;2;%d;120;200mword \x1b[m"},
+		{"Characters", "\x1b[3%dmx"},
+	} {
+		b.Run(screen.name, func(b *testing.B) {
+			term, err := New("/bin/sh", nil, 80, 24, 0, 0, "")
+			if err != nil {
+				b.Fatalf("New: %v", err)
+			}
+			defer term.Close()
+
+			var buf strings.Builder
+			for range 24 {
+				for i := range 16 {
+					fmt.Fprintf(&buf, screen.cell, i%8)
+				}
+				buf.WriteString("\r\n")
+			}
+			data := []byte(buf.String())
+			b.SetBytes(int64(len(data)))
+			b.ResetTimer()
+			for b.Loop() {
+				term.safeEmuWrite(data)
+			}
+		})
+	}
+}
+
 // mockEmulator is a minimal Emulator for unit tests that don't need real VT parsing.
 type mockEmulator struct {
 	w, h int

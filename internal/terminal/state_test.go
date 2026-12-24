@@ -156,6 +156,7 @@ func TestStateOfUnfinishedOutput(t *testing.T) {
 		"latin 1":          "x\x1b]2;caf\xe9 au lait\x07y",
 		"C1 in a string":   "x\x1b]2;a\x90b\x9bc\x9dd\x07y\x1bP+q\x9b1m\x98z\x1b\\w",
 		"mode, then print": "\x1b[?7l\x1b[1;999Habcdef\x1b[?7h",
+		"control inside":   "abc\x1b[2\bDx\x1b[?\r7lyz\x1b(\b0q\x1b[1\t;3\rm\x1b\n7",
 	} {
 		t.Run(name, func(t *testing.T) {
 			// The start arrives in pieces of this size, the rest in one.

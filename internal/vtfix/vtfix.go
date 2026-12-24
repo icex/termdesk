@@ -40,7 +40,8 @@ type Options struct {
 	EraseSaved func()
 }
 
-// Install registers the overrides. Call it before the first Write.
+// Install registers the overrides. Call it before the first Write. The output of a
+// program must pass ControlsFirst as well: no handler can correct the parser.
 func Install(emu *cvt.SafeEmulator, opts Options) {
 	// Only the unlocked emulator may be used inside handlers.
 	raw := emu.Emulator

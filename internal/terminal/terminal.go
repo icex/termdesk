@@ -503,6 +503,10 @@ func (t *Terminal) ReadOnce(buf []byte) (int, error) {
 	return n, err
 }
 
+// maxHeldSequence caps how much of an unfinished sequence waits for the rest. No
+// sequence needs that much, but a program could send digits forever.
+const maxHeldSequence = 1024
+
 // holdIncomplete adds what the previous read left unfinished to data, and holds
 // back a new unfinished tail. The emulator could not show those bytes yet either.
 // Only called from emuWriteLoop (single goroutine).
@@ -511,7 +515,11 @@ func (t *Terminal) holdIncomplete(data []byte) []byte {
 		data = append(t.heldTail, data...)
 		t.heldTail = nil
 	}
-	if n := incompleteTail(data); n > 0 {
+	data, n := vtfix.ControlsFirst(data)
+	if n > maxHeldSequence {
+		n = 0
+	}
+	if n = max(n, incompleteTail(data)); n > 0 {
 		t.heldTail = bytes.Clone(data[len(data)-n:])
 		data = data[:len(data)-n]
 	}

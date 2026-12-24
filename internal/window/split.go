@@ -264,7 +264,7 @@ func EncodeSplitTree(n *SplitNode) string {
 	if n.Dir == SplitVertical {
 		dir = "V"
 	}
-	return fmt.Sprintf("S:%s:%.2f %s %s", dir, n.Ratio,
+	return fmt.Sprintf("S:%s:%v %s %s", dir, n.Ratio,
 		EncodeSplitTree(n.Children[0]), EncodeSplitTree(n.Children[1]))
 }
 

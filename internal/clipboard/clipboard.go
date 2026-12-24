@@ -255,7 +255,7 @@ func (c *Clipboard) SetSelectedName(idx int, name string) {
 		return
 	}
 	items[idx].Name = strings.TrimSpace(name)
-	c.rebuildFromEntries(items)
+	c.RestoreEntries(items)
 }
 
 // AutoNameSelected sets a generated name for a selected entry.
@@ -273,7 +273,8 @@ func (c *Clipboard) SelectedName() string {
 	return items[c.SelectedIdx].Name
 }
 
-func (c *Clipboard) rebuildFromEntries(items []Entry) {
+// RestoreEntries replaces the history, the newest entry comes first.
+func (c *Clipboard) RestoreEntries(items []Entry) {
 	c.history = ringbuf.New[Entry](historyCapacity)
 	for i := len(items) - 1; i >= 0; i-- {
 		c.history.Push(items[i])

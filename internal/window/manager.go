@@ -57,6 +57,18 @@ func (m *Manager) AddWindow(w *Window) {
 	m.FocusWindow(w.ID)
 }
 
+// SetWindows replaces all windows. They keep their state, and their order from
+// back to front.
+func (m *Manager) SetWindows(windows []*Window) {
+	m.windows, m.focused = windows, ""
+	for _, w := range windows {
+		m.nextZIndex = max(m.nextZIndex, w.ZIndex+1)
+		if w.Focused {
+			m.focused = w.ID
+		}
+	}
+}
+
 // RemoveWindow removes a window by ID.
 func (m *Manager) RemoveWindow(id string) {
 	for i, w := range m.windows {

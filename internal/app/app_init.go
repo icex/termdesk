@@ -228,6 +228,15 @@ directQuery:
 }
 
 func (m Model) Init() tea.Cmd {
+	// After a restart in place there are terminals already.
+	for id, term := range m.terminals {
+		m.spawnPTYReader(id, term)
+	}
+	for _, bg := range m.backgroundWorkspaces {
+		for id, term := range bg.terminals {
+			m.spawnPTYReader(id, term)
+		}
+	}
 	cmds := []tea.Cmd{m.tickSystemStats(), tickWorkspaceAutoSave(), tickCleanup()}
 	// Trigger workspace restoration after program is set up
 	if m.workspaceRestorePending {

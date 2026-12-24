@@ -3,6 +3,8 @@ package terminal
 import (
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"time"
 
 	"charm.land/cvt"
@@ -83,3 +85,26 @@ func Adopt(s handover.Terminal, cellPixelW, cellPixelH int) (*Terminal, error) {
 	t.SetCellPixelSize(cellPixelW, cellPixelH)
 	return t, nil
 }
+
+// Preview rebuilds a terminal without the program, to find out whether the state
+// is of use.
+func Preview(s handover.Terminal, cellPixelW, cellPixelH int) (*Terminal, error) {
+	t, err := newFromState(noPty{}, s)
+	if err != nil {
+		return nil, err
+	}
+	t.SetCellPixelSize(cellPixelW, cellPixelH)
+	return t, nil
+}
+
+// noPty is a PTY without a program.
+type noPty struct{}
+
+func (noPty) Read([]byte) (int, error)       { return 0, io.EOF }
+func (noPty) Write(data []byte) (int, error) { return len(data), nil }
+func (noPty) SetDeadline(time.Time) error    { return nil }
+func (noPty) Resize(rows, cols uint16) error { return nil }
+func (noPty) Close() error                   { return nil }
+func (noPty) Signal(os.Signal) error         { return nil }
+func (noPty) Pid() int                       { return 0 }
+func (noPty) Fd() uintptr                    { return ^uintptr(0) }

@@ -591,17 +591,21 @@ func (m *Model) stashCurrentWorkspace() {
 	// Stash WM + terminals in background (processes stay alive)
 	wsPath := m.activeWorkspacePath
 	if wsPath != "" {
-		m.backgroundWorkspaces[wsPath] = &backgroundWorkspace{
-			wm:           m.wm,
-			saveBlocked:  m.workspaceSaveBlocked,
-			terminals:    m.terminals,
-			paneRedirect: m.paneRedirect,
-		}
+		m.backgroundWorkspaces[wsPath] = m.activeWorkspace()
 	} else {
 		// No active path means global workspace — close terminals
 		for _, term := range m.terminals {
 			term.Close()
 		}
+	}
+}
+
+func (m *Model) activeWorkspace() *backgroundWorkspace {
+	return &backgroundWorkspace{
+		wm:           m.wm,
+		saveBlocked:  m.workspaceSaveBlocked,
+		terminals:    m.terminals,
+		paneRedirect: m.paneRedirect,
 	}
 }
 

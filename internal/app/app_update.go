@@ -259,19 +259,13 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		dbg("WindowSizeMsg: %dx%d", msg.Width, msg.Height)
 		msg.Width = max(msg.Width, minScreenWidth)
 		msg.Height = max(msg.Height, minScreenHeight)
-		m.width = msg.Width
-		m.height = msg.Height
+		m.setScreenSize(msg.Width, msg.Height)
 		m.lastWindowSizeAt = time.Now()
-		m.wm.SetBounds(msg.Width, msg.Height)
 		m.wm.ClampAllWindows()
 		m.updateDockReserved()
 		for _, w := range m.wm.Windows() {
 			m.finishWindowAnimation(w.ID) // it was heading for a place on the old screen
 		}
-		m.menuBar.SetWidth(msg.Width)
-		m.dock.SetWidth(msg.Width)
-		m.launcher.SetRows(msg.Height - 8) // the list starts on row 8
-		m.ready = true
 		// Resize quake terminal to match new screen size
 		if m.quakeTerminal != nil && m.quakeVisible {
 			cols, rows := m.quakeContentSize()
@@ -973,6 +967,15 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	return m, nil
+}
+
+func (m *Model) setScreenSize(width, height int) {
+	m.width, m.height = width, height
+	m.wm.SetBounds(width, height)
+	m.menuBar.SetWidth(width)
+	m.dock.SetWidth(width)
+	m.launcher.SetRows(height - 8) // the list starts on row 8
+	m.ready = true
 }
 
 // appendCmd batches a new command with an existing one (which may be nil).

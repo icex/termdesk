@@ -15,7 +15,7 @@ func TestEncodeSplitTree(t *testing.T) {
 		},
 	}
 	encoded := EncodeSplitTree(root)
-	if encoded != "S:H:0.50 L:abc123 L:def456" {
+	if encoded != "S:H:0.5 L:abc123 L:def456" {
 		t.Fatalf("unexpected encoding: %q", encoded)
 	}
 
@@ -42,7 +42,7 @@ func TestEncodeSplitTreeNested(t *testing.T) {
 			{TermID: "a"},
 			{
 				Dir:   SplitVertical,
-				Ratio: 0.60,
+				Ratio: 1.0 / 3,
 				Children: [2]*SplitNode{
 					{TermID: "b"},
 					{TermID: "c"},
@@ -51,7 +51,7 @@ func TestEncodeSplitTreeNested(t *testing.T) {
 		},
 	}
 	encoded := EncodeSplitTree(root)
-	expected := "S:H:0.50 L:a S:V:0.60 L:b L:c"
+	expected := "S:H:0.5 L:a S:V:0.3333333333333333 L:b L:c"
 	if encoded != expected {
 		t.Fatalf("expected %q, got %q", expected, encoded)
 	}
@@ -66,6 +66,9 @@ func TestEncodeSplitTreeNested(t *testing.T) {
 	inner := decoded.Children[1]
 	if inner.IsLeaf() || inner.Dir != SplitVertical {
 		t.Fatal("child1 should be V split")
+	}
+	if inner.Ratio != 1.0/3 {
+		t.Fatalf("the divider moves to %v", inner.Ratio)
 	}
 	if inner.Children[0].TermID != "b" || inner.Children[1].TermID != "c" {
 		t.Fatal("inner children wrong")

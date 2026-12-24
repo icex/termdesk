@@ -2,9 +2,11 @@ package app
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,9 +21,18 @@ import (
 
 // imageHost runs the app in an emulator, in place of the user's terminal.
 type imageHost struct {
-	t      *testing.T
-	p      *tea.Program
-	screen *cvt.SafeEmulator
+	t        *testing.T
+	p        *tea.Program
+	screen   *cvt.SafeEmulator
+	replaced atomic.Bool // by another program that runs on the screen
+}
+
+// Write gets the output of the program.
+func (h *imageHost) Write(output []byte) (int, error) {
+	if h.replaced.Load() {
+		return len(output), nil
+	}
+	return h.screen.Write(output)
 }
 
 // updateFunc is something the user does, run in the app's update loop.
@@ -43,12 +54,14 @@ func newImageHost(t *testing.T, graphics string) *imageHost {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("TERMDESK_HOME", home)
-	t.Setenv("TERMDESK_CONFIG_PATH", filepath.Join(home, "config.toml"))
+	config := filepath.Join(home, "config.toml")
+	t.Setenv("TERMDESK_CONFIG_PATH", config)
+	if err := os.WriteFile(config, []byte("tour_completed = true\nanimations = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("TERMDESK_GRAPHICS", graphics)
 	t.Setenv("TERMDESK_CELL_PX", "10x20")
 	m := New()
-	m.tour.Skip()
-	m.animationsOn = false
 
 	h := &imageHost{t: t, screen: cvt.NewSafeEmulator(120, 40)}
 	h.screen.SetCellSize(10, 20)
@@ -60,7 +73,15 @@ func newImageHost(t *testing.T, graphics string) *imageHost {
 			}
 		}
 	}()
-	h.p = tea.NewProgram(hostedModel{m}, tea.WithInput(nil), tea.WithOutput(h.screen),
+	t.Cleanup(func() { h.screen.Close() })
+	h.start(m)
+	h.waitFor("the first frame", func() bool { return strings.TrimSpace(h.text(0, 0, 120, 40)) != "" })
+	return h
+}
+
+// start runs a model on the screen.
+func (h *imageHost) start(m Model) {
+	h.p = tea.NewProgram(hostedModel{m}, tea.WithInput(nil), tea.WithOutput(h),
 		tea.WithWindowSize(120, 40), tea.WithoutSignals())
 	m.SetProgram(h.p)
 	done := make(chan struct{})
@@ -68,13 +89,23 @@ func newImageHost(t *testing.T, graphics string) *imageHost {
 		defer close(done)
 		h.p.Run()
 	}()
-	t.Cleanup(func() {
+	h.t.Cleanup(func() {
 		h.do(func(m *Model) tea.Cmd { m.closeAllTerminals(); return tea.Quit })
 		<-done
-		h.screen.Close()
 	})
-	h.waitFor("the first frame", func() bool { return strings.TrimSpace(h.text(0, 0, 120, 40)) != "" })
-	return h
+}
+
+// replace stops the program where it is, as exec does, and runs another model on
+// the same screen.
+func (h *imageHost) replace(next func() Model) *imageHost {
+	stopped, release := make(chan struct{}), make(chan struct{})
+	h.t.Cleanup(func() { close(release) })
+	go h.p.Send(updateFunc(func(*Model) tea.Cmd { close(stopped); <-release; return nil }))
+	<-stopped
+	h.replaced.Store(true)
+	other := &imageHost{t: h.t, screen: h.screen}
+	other.start(next())
+	return other
 }
 
 func (h *imageHost) waitFor(what string, ok func() bool) {

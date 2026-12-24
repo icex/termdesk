@@ -1031,6 +1031,7 @@ func TestMouseClickOnEmptyDockPreservesMode(t *testing.T) {
 	// Clicking empty dock area (no item hit) should NOT change mode.
 	// This prevents accidental mode switches during scroll overshoot.
 	m := setupReadyModel()
+	m.openDemoWindow()
 	m.inputMode = ModeTerminal
 
 	emptyX := firstEmptyDockX(t, m)
@@ -1200,6 +1201,7 @@ func TestMouseClickOnToastOpensNotificationCenter(t *testing.T) {
 
 func TestMouseClickOnModeBadge(t *testing.T) {
 	m := setupReadyModel()
+	m.openDemoWindow()
 	m.inputMode = ModeNormal
 
 	mLabel := modeBadge(m.inputMode)

@@ -56,3 +56,18 @@ func TestWindowTitlesInWorkspace(t *testing.T) {
 		t.Errorf("renamed window = %+v", w)
 	}
 }
+
+func TestTerminalModeNeedsTerminal(t *testing.T) {
+	m := setupReadyModel()
+	m.openTerminalWindowWith("/bin/cat", nil, "cat", "")
+	w := m.wm.FocusedWindow()
+	m.inputMode = ModeTerminal
+	if m = send(m, CursorBlinkMsg{}); m.inputMode != ModeTerminal {
+		t.Fatalf("mode with a terminal = %v", m.inputMode)
+	}
+	m.closeTerminal(w.ID)
+	m.wm.RemoveWindow(w.ID)
+	if m = send(m, CursorBlinkMsg{}); m.inputMode != ModeNormal {
+		t.Errorf("mode without windows = %v", m.inputMode)
+	}
+}

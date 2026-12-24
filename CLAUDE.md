@@ -223,13 +223,17 @@ Three protocols, all optional and detected at startup:
   separate layer. Deferred placements (`Hidden: true`) are shown on the next
   Update via `RefreshAllPlacements`. Guest image IDs are remapped to host IDs
   to avoid collisions between windows.
-- **Sixel (DCS)** — fire-and-forget: BT's diff renderer overwrites pixels each
-  frame, so we re-emit visible placements every render cycle via
-  `RefreshAllImages`. Always truncate to available space via
-  `truncateSixelBands()` — raster attributes can be wrong. Safety margin:
-  `safeBottom = hostTermHeight - 2`, one extra band off.
+- **Sixel (DCS)** — fire-and-forget: each image is sent once, positioned by its
+  line, `imageDelay` after it arrives. The frame that is due next would draw over
+  the pixels otherwise. `RefreshAllImages` can draw stored images again, always
+  truncated via `truncateSixelBands()` (raster attributes can be wrong), but only
+  iTerm2 images are stored.
 - **iTerm2 (OSC 1337)** — same fire-and-forget model as sixel. Multipart support
   for `File=`, `MultipartFile=`, `FilePart=`, `FileEnd`.
+
+Image positions count from `Terminal.LinesScrolled()`, which never stops growing;
+`ScrollbackLen()` stops at the size of the history. `Model.imageAreas()` knows where
+each window or pane is. Moving a window over drawn pixels needs `tea.ClearScreen`.
 
 Cursor advancement after an image must use newlines (`\n`), not CUD (`\x1b[NB`) —
 CUD stops at the bottom margin without scrolling, and we need text to move up
@@ -293,6 +297,10 @@ clients should negotiate direct transmission. Images and partial APCs are bounde
 - `tea.Raw()` output that moves the cursor must put it back in the same write
   (DECSC/DECRC, `keepCursor()`). BT moves the cursor relative to where its last
   frame left it, so the next text would land somewhere else.
+- `AttrUnderline` takes the bit of ultraviolet's `AttrRapidBlink`: convert styles
+  with `terminal.Attrs()`, never copy `Style.Attrs`.
+- The emulator rewraps the screen on every resize and drops colored blanks at the
+  end of rows. `colorfill.go` carries them through.
 - `BufferToString` must write exactly as many columns as the buffer has: it skips the
   second cell of a wide character, and draws a blank if something covers that cell.
 - The emulator does not relay OSC 52 clipboard writes to the host by itself.
@@ -358,6 +366,10 @@ go test ./internal/workspace/ -v
 - Close-animation tests must call the `completeAnimations()` helper to drain
   the spring scheduler.
 - Workspace tests use `t.TempDir()` for isolation.
+- Each emulator holds a 4 MB parser buffer until it is garbage collected. Close
+  terminals in loops and drop the references (`t.Cleanup` keeps them), and run the
+  tests under a memory limit:
+  `systemd-run --user --scope -p MemoryMax=6G -p MemorySwapMax=0 go test ./...`
 - The whole suite honours `TERMDESK_CONFIG_PATH` / `TERMDESK_HOME` so it never
   touches a real user config.
 - `go test ./internal/app/` compares `testdata/golden/*.golden` using a fixed

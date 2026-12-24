@@ -43,6 +43,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// images because hasActiveOverlay() returns true on the old state.
 	ret := retModel.(Model)
 	ret.syncCopyMode()
+	if fw := ret.wm.FocusedWindow(); fw == nil || fw.Minimized {
+		ret.dropIdleTerminalMode()
+	}
 	// Arm expiry only when a tooltip is shown or changed. Motion within the
 	// same dock item must not enqueue a timer for every pointer event.
 	if ret.tooltipText != "" && (ret.tooltipText != m.tooltipText ||
@@ -69,7 +72,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	//   - Performance overhead from per-frame refresh during 60fps events
 	//
 	// Deferred refresh via ImageRefreshMsg ensures sixel/iTerm2 data arrives
-	// AFTER the frame render (BT v2 flushes tea.Raw before renderer).
+	// AFTER the frame render, see refreshImages.
 	// The refreshPending flag deduplicates: at most ONE ImageRefreshMsg queued.
 	hasKitty := ret.kittyPass != nil && ret.kittyPass.HasPlacements()
 	hasImages := ret.imagePass != nil && ret.imagePass.HasImagePlacements()
@@ -98,7 +101,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Transition from hidden → visible. Schedule ONE deferred refresh.
 			ret.imageState.hidden = false
 			ret.imageState.refreshPending = true
-			retCmd = appendCmd(retCmd, func() tea.Msg { return ImageRefreshMsg{} })
+			retCmd = appendCmd(retCmd, refreshImages(hasImages))
 
 		default:
 			// Normal (visible) state — handle per-event refresh.
@@ -122,7 +125,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				if ret.outputMovedImages(msg.WindowID) && !ret.imageState.refreshPending {
 					ret.imageState.refreshPending = true
-					retCmd = appendCmd(retCmd, func() tea.Msg { return ImageRefreshMsg{} })
+					retCmd = appendCmd(retCmd, refreshImages(hasImages))
 				}
 			case tea.RawMsg, CursorBlinkMsg, SystemStatsMsg, CleanupMsg,
 				CustomWidgetResultMsg, BuiltinWidgetDataMsg,
@@ -142,7 +145,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// if not already pending (prevents flooding).
 				if !ret.imageState.refreshPending {
 					ret.imageState.refreshPending = true
-					retCmd = appendCmd(retCmd, func() tea.Msg { return ImageRefreshMsg{} })
+					retCmd = appendCmd(retCmd, refreshImages(hasImages))
 				}
 			}
 		}
@@ -169,7 +172,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if layout != "" && ret.windowLayoutKey() != layout {
 		ret.imageState.drawn = false
 		retCmd = appendCmd(retCmd, tea.ClearScreen)
-		retCmd = appendCmd(retCmd, tea.Tick(50*time.Millisecond, func(time.Time) tea.Msg { return ImageRefreshMsg{} }))
+		retCmd = appendCmd(retCmd, refreshImages(true))
 	}
 
 	// Flush pending sixel/iTerm2 image data through the same pipeline.
@@ -187,6 +190,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		ret.perf.recordUpdate(time.Since(updateStart))
 	}
 	return ret, retCmd
+}
+
+// imageDelay is how long sixel and iTerm2 images wait for the frame that is due
+// next, which would draw over their pixels. Bubble Tea draws 60 frames a second.
+const imageDelay = 25 * time.Millisecond
+
+// refreshImages asks for a refresh of the images. Kitty images have a layer of
+// their own and need not wait.
+func refreshImages(pixels bool) tea.Cmd {
+	if !pixels {
+		return func() tea.Msg { return ImageRefreshMsg{} }
+	}
+	return tea.Tick(imageDelay, func(time.Time) tea.Msg { return ImageRefreshMsg{} })
 }
 
 // windowLayoutKey tells which windows are shown and where, back to front.
@@ -380,9 +396,16 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ImageFlushMsg:
 		// Queue sixel/iTerm2 image data for flushing via tea.Raw() wrapper.
 		if len(msg.Data) > 0 {
-			if w := m.windowForTerminal(msg.WindowID); w != nil {
-				r := m.paneRectForTerm(w, msg.WindowID)
-				m.imagePending.data = fmt.Appendf(m.imagePending.data, "\x1b[%d;%dH", r.Y+msg.Y+1, r.X+msg.X+1)
+			if msg.WindowID != "" {
+				w, term := m.windowForTerminal(msg.WindowID), m.terminals[msg.WindowID]
+				if w == nil || term == nil || !w.Visible || w.Minimized {
+					return m, nil
+				}
+				r, y := m.paneRectForTerm(w, msg.WindowID), msg.Line-term.LinesScrolled()
+				if y < 0 || y >= r.Height {
+					return m, nil // scrolled away in the meantime
+				}
+				m.imagePending.data = fmt.Appendf(m.imagePending.data, "\x1b[%d;%dH", r.Y+y+1, r.X+msg.X+1)
 			}
 			m.imagePending.data = append(m.imagePending.data, msg.Data...)
 		}

@@ -397,6 +397,7 @@ func TestCovMouseClickOnDockArea(t *testing.T) {
 	// This prevents accidental mode switches when the mouse overshoots into
 	// the dock row during scrolling.
 	m := setupReadyModel()
+	m.openDemoWindow()
 	m.inputMode = ModeTerminal
 
 	emptyX := firstEmptyDockX(t, m)

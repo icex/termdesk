@@ -410,12 +410,22 @@ func (m *Model) focusedTermID() string {
 // Terminal mode; Terminal mode is dropped when there is nothing to type into.
 // Copy mode is left to the caller.
 func (m *Model) syncFocusInputMode() {
-	fw, term := m.focusedTerminal()
-	canType := fw != nil && !fw.Minimized && term != nil
-	switch {
-	case canType && m.defaultTerminalMode && m.inputMode != ModeCopy:
+	if m.canType() && m.defaultTerminalMode && m.inputMode != ModeCopy {
 		m.inputMode = ModeTerminal
-	case !canType && m.inputMode == ModeTerminal:
+	}
+	m.dropIdleTerminalMode()
+}
+
+// canType reports whether the focused window has a terminal that takes keys.
+func (m *Model) canType() bool {
+	fw, term := m.focusedTerminal()
+	return fw != nil && !fw.Minimized && term != nil
+}
+
+// dropIdleTerminalMode leaves Terminal mode when there is nothing to type into:
+// keys would seem dead until the prefix is pressed.
+func (m *Model) dropIdleTerminalMode() {
+	if m.inputMode == ModeTerminal && !m.quakeVisible && !m.canType() {
 		m.inputMode = ModeNormal
 	}
 }
@@ -591,12 +601,13 @@ func (m *Model) connectTerminal(windowID string, term *terminal.Terminal) {
 			if estimatedCellRows == 0 {
 				ip.ForwardRawSequence(rawData)
 				if out := ip.FlushPending(); len(out) > 0 {
-					msg := ImageFlushMsg{Data: out}
 					if format == terminal.ImageFormatSixel {
-						msg.WindowID = windowID
-						msg.X, msg.Y = term.CursorPosition()
+						x, y := term.CursorPosition()
+						msg := ImageFlushMsg{Data: out, WindowID: windowID, X: x, Line: term.LinesScrolled() + y}
+						time.AfterFunc(imageDelay, func() { safeSend(p, msg) })
+					} else {
+						go safeSend(p, ImageFlushMsg{Data: out})
 					}
-					go safeSend(p, msg)
 				}
 				return 0
 			}

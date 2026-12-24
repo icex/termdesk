@@ -587,6 +587,7 @@ func (m *Model) spawnPTYReader(windowID string, term *terminal.Terminal) {
 	// as ASCII text. ForwardImage/ForwardRawSequence check enablement internally.
 	if m.imagePass != nil {
 		ip := m.imagePass
+		term.SetSixelSupported(ip.SixelEnabled())
 		term.SetOnImageGraphics(func(rawData []byte, format terminal.ImageFormat, estimatedCellRows int) int {
 			// Fire-and-forget: forward raw without placement storage.
 			// iTerm2 images persist in the host terminal's image layer.

@@ -2,16 +2,17 @@ package app
 
 import (
 	"fmt"
+	"image/color"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 	"github.com/icex/termdesk/internal/config"
 )
 
 // styledSpacer returns a string of spaces with the given background color.
 // Use this between buttons/elements in modals to prevent terminal default
 // background (usually black) from bleeding through.
-func styledSpacer(bg lipgloss.Color, spaces string) string {
+func styledSpacer(bg color.Color, spaces string) string {
 	return lipgloss.NewStyle().Background(bg).Render(spaces)
 }
 
@@ -68,7 +69,7 @@ func RenderConfirmDialog(buf *Buffer, dialog *ConfirmDialog, theme config.Theme)
 		yesStr = dimBtnStyle.Render(yesText)
 		noStr = btnNoStyle.Render(noText)
 	}
-	
+
 	btnRow := lipgloss.JoinHorizontal(lipgloss.Top, yesStr, styledSpacer(contentBg, "  "), noStr)
 	btnRowStyle := lipgloss.NewStyle().
 		Background(contentBg).
@@ -288,7 +289,7 @@ func RenderRenameDialog(buf *Buffer, dialog *RenameDialog, theme config.Theme) {
 		okStr = dimBtnStyle.Render(okText)
 		cancelStr = btnNoStyle.Render(cancelText)
 	}
-	
+
 	btnRow := lipgloss.JoinHorizontal(lipgloss.Top, okStr, styledSpacer(contentBg, "  "), cancelStr)
 	btnRowStyle := lipgloss.NewStyle().
 		Background(contentBg).

@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image/color"
 	"math/rand/v2"
 	"os"
 	"os/signal"
@@ -12,8 +13,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
-	"github.com/charmbracelet/lipgloss"
 )
 
 func main() {
@@ -35,7 +36,7 @@ const (
 	suitSpades               // black ♠
 )
 
-func isRed(s suit) bool           { return s == suitDiamonds || s == suitHearts }
+func isRed(s suit) bool            { return s == suitDiamonds || s == suitHearts }
 func oppositeColor(a, b suit) bool { return isRed(a) != isRed(b) }
 
 func suitRune(s suit) rune {
@@ -89,7 +90,7 @@ type card struct {
 type pileType int
 
 const (
-	pileStock      pileType = iota
+	pileStock pileType = iota
 	pileWaste
 	pileFoundation
 	pileTableau
@@ -111,7 +112,7 @@ type selection struct {
 type gameState int
 
 const (
-	statePlaying     gameState = iota
+	statePlaying gameState = iota
 	stateWon
 	stateAutoComplete
 )
@@ -119,18 +120,18 @@ const (
 type drawMode int
 
 const (
-	drawOne   drawMode = iota
+	drawOne drawMode = iota
 	drawThree
 )
 
 // ── Scoring constants ───────────────────────────────────────────────
 
 const (
-	scoreWasteToTab    = 5
-	scoreWasteToFound  = 10
-	scoreTabToFound    = 10
-	scoreTurnCard      = 5
-	scoreFoundToTab    = -15
+	scoreWasteToTab   = 5
+	scoreWasteToFound = 10
+	scoreTabToFound   = 10
+	scoreTurnCard     = 5
+	scoreFoundToTab   = -15
 )
 
 // ── Tick / animation messages ───────────────────────────────────────
@@ -1150,7 +1151,7 @@ type hitResult struct {
 }
 
 func (m model) contentSize() (int, int) {
-	w := 7 * colStride - 1 // 55
+	w := 7*colStride - 1 // 55
 	h := tabStart + m.maxTableauHeight()
 	if h < tabStart+cardH {
 		h = tabStart + cardH
@@ -1320,7 +1321,7 @@ var (
 	cursorFg     = lipgloss.Color("#89B4FA")
 )
 
-func cardColor(c card) lipgloss.Color {
+func cardColor(c card) color.Color {
 	if isRed(c.suit) {
 		return redFg
 	}
@@ -1390,7 +1391,7 @@ func (m model) View() tea.View {
 
 	content := sb.String()
 	centered := lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, content,
-		lipgloss.WithWhitespaceBackground(bgColor))
+		lipgloss.WithWhitespaceStyle(lipgloss.NewStyle().Background(bgColor)))
 
 	// Overlay dragged card(s) at mouse position.
 	if m.dragging && m.selected != nil {
@@ -2097,19 +2098,19 @@ type cardJSON struct {
 }
 
 type solitaireJSON struct {
-	Stock  []cardJSON    `json:"st"`
-	Waste  []cardJSON    `json:"w"`
-	Found  [4][]cardJSON `json:"fn"`
-	Tab    [7][]cardJSON `json:"tb"`
-	Draw   int           `json:"dm"`
-	Score  int           `json:"sc"`
-	Moves  int           `json:"mv"`
-	Elapsed int          `json:"el"`
-	State  int           `json:"gs"`
-	CurP   int           `json:"cp"`
-	CurI   int           `json:"ci"`
-	CurC   int           `json:"cc"`
-	Started bool         `json:"sd"`
+	Stock   []cardJSON    `json:"st"`
+	Waste   []cardJSON    `json:"w"`
+	Found   [4][]cardJSON `json:"fn"`
+	Tab     [7][]cardJSON `json:"tb"`
+	Draw    int           `json:"dm"`
+	Score   int           `json:"sc"`
+	Moves   int           `json:"mv"`
+	Elapsed int           `json:"el"`
+	State   int           `json:"gs"`
+	CurP    int           `json:"cp"`
+	CurI    int           `json:"ci"`
+	CurC    int           `json:"cc"`
+	Started bool          `json:"sd"`
 }
 
 func cardsToJSON(cards []card) []cardJSON {
@@ -2182,7 +2183,7 @@ func (m *model) restoreState(data []byte) {
 
 // ── Exported test helpers ───────────────────────────────────────────
 
-func NewTestModel(seed uint64) model      { return newModelWithSeed(seed) }
+func NewTestModel(seed uint64) model       { return newModelWithSeed(seed) }
 func (m *model) GetStock() []card          { return m.stock }
 func (m *model) GetWaste() []card          { return m.waste }
 func (m *model) GetFoundations() [4][]card { return m.foundations }

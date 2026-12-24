@@ -24,11 +24,11 @@ TERMDESK_PERF=1 ./bin/termdesk
 
 ## Dependencies
 
-- Go 1.25+
-- `charm.land/bubbletea/v2` (v2 RC)
-- `github.com/charmbracelet/x/vt` — VT emulator
+- Go 1.26+
+- `charm.land/bubbletea/v2`
+- `charm.land/cvt` — VT emulator (successor of `charmbracelet/x/vt`)
 - `github.com/creack/pty` — PTY
-- `github.com/charmbracelet/lipgloss` — styling
+- `charm.land/lipgloss/v2` — styling
 - `github.com/charmbracelet/harmonica` — spring physics
 
 ## Layout
@@ -266,17 +266,24 @@ clients should negotiate direct transmission. Images and partial APCs are bounde
   (e.g. `✳` U+2733 = `\xe2\x9c\xb3`). `extractOSCTitles()` in `terminal.go`
   intercepts OSC 0/2 before the emulator sees them and strips the sequence
   cleanly.
-- The `vt` emulator registers OSC handlers for 0/1/2/7/8/10/11/12/110/111/112
-  and nothing else — an OSC 52 clipboard write from a child app is parsed and
-  dropped. `extractOSC52()` in `terminal.go` intercepts it before the emulator,
-  decodes the base64, and the app relays it to the host via `TerminalClipboardMsg`
-  → `osc52SetCmd`. Without this, copying from any app that has no local
+- The emulator does not relay OSC 52 clipboard writes to the host by itself.
+  `extractOSC52()` in `terminal.go` intercepts them first, decodes the base64, and
+  the app relays the text to the host via `TerminalClipboardMsg` → `osc52SetCmd`. Without this, copying from any app that has no local
   clipboard access (Claude Code over ssh, tmux, nvim with `clipboard=osc52`)
   silently does nothing. The wallpaper terminal is deliberately excluded.
-- The `vt` emulator's REP (`CSI n b`) only remembers single-byte characters, so
-  `─` + REP repeated the last ASCII letter (`─eeeee` rules in Claude Code).
-  `internal/vtrep` overrides the handler; install it on every emulator fed by
-  child or session output. Still broken upstream, including `charm.land/cvt` v1.1.0.
+- `internal/vtfix` holds every correction to `cvt`; call `vtfix.Install` on each
+  emulator fed by child output. Without it (all still true in cvt v1.1.0):
+  - REP (`CSI n b`) only remembers single-byte characters, so `─` + REP repeated
+    the last ASCII letter (`─eeeee` rules in Claude Code).
+  - During synchronized output (mode 2026) `CellAt`/`CursorPosition` return the
+    previous frame, which misplaces images and breaks REP. Termdesk holds frames
+    back itself (`syncOutput`), so the emulator must stay live.
+  - DA1 and XTSMGRAPHICS always claim sixel support, whatever the host can show.
+- The emulator answers queries (DA1, `CSI ? u`, …) through an unbuffered pipe
+  while its lock is held. An emulator that nobody reads from hangs forever on the
+  first query, so never feed one untrusted or child output without a reader.
+- The kitty keyboard protocol and modifyOtherKeys outlive the program that enabled
+  them, like mouse modes: `releaseOrphanedKeys()` restores the legacy encoding.
 - Mouse modes outlive the program that set them. When ssh drops under a remote
   TUI, the DECRST never arrives and the shell gets wheel reports typed in as
   `65;20;67M`. `Terminal` records the foreground process group on mouse enable

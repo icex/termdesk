@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/charmbracelet/x/vt"
 )
 
 func TestListAndExistsDoNotConnectToAttachedSession(t *testing.T) {
@@ -74,11 +72,11 @@ func TestProjectSessionNamesIncludeCanonicalPath(t *testing.T) {
 	}
 }
 func TestResizeRejectsUnboundedDimensions(t *testing.T) {
-	// A rejected resize must not reach the emulator allocation path.
+	// A rejected resize must return before touching the (nil) PTY.
 	server, client := net.Pipe()
 	defer client.Close()
 	defer server.Close()
-	s := &Server{client: server, emu: vt.NewSafeEmulator(80, 24)}
+	s := &Server{client: server}
 	done := make(chan struct{})
 	go func() { s.handleClient(server); close(done) }()
 	WriteMsg(client, MsgResize, EncodeResize(65535, 65535))
@@ -87,9 +85,6 @@ func TestResizeRejectsUnboundedDimensions(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("rejected resize did not complete")
-	}
-	if s.emu.Width() != 80 || s.emu.Height() != 24 {
-		t.Fatal("malicious resize changed screen")
 	}
 }
 func TestDuplicateServerCannotReplaceRunningSocket(t *testing.T) {

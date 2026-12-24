@@ -1,7 +1,7 @@
 package app
 
 import (
-"github.com/charmbracelet/lipgloss"
+"charm.land/lipgloss/v2"
 "github.com/icex/termdesk/internal/config"
 "github.com/icex/termdesk/internal/tour"
 )

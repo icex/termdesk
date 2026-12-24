@@ -14,11 +14,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
 	"github.com/icex/termdesk/internal/clientenv"
 	"github.com/icex/termdesk/internal/fileutil"
-	"github.com/icex/termdesk/internal/vtrep"
 )
 
 // detachOSC is the OSC sequence the app writes to trigger detach.
@@ -44,10 +42,9 @@ type Server struct {
 	sockPath string
 	pidPath  string
 
-	ptmx  *os.File         // master side of the PTY
-	ptyMu sync.Mutex       // protects ptmx.Write and pty.Setsize calls
-	cmd   *exec.Cmd        // the child termdesk --app process
-	emu   *vt.SafeEmulator // mirrors PTY output for screen capture on reattach
+	ptmx  *os.File   // master side of the PTY
+	ptyMu sync.Mutex // protects ptmx.Write and pty.Setsize calls
+	cmd   *exec.Cmd  // the child termdesk --app process
 
 	listener net.Listener
 
@@ -141,10 +138,6 @@ func newServer(name string, cols, rows int, opts ServerOptions) (*Server, error)
 	}
 	tty.Close() // server only needs the master side
 
-	// VT emulator to track screen state for reattach
-	emu := vt.NewSafeEmulator(cols, rows)
-	vtrep.Install(emu)
-
 	// Build the Server struct early so we can use ptyMu for the DECRQM write.
 	s := &Server{
 		name:     name,
@@ -152,7 +145,6 @@ func newServer(name string, cols, rows int, opts ServerOptions) (*Server, error)
 		pidPath:  pidPath,
 		ptmx:     ptmx,
 		cmd:      cmd,
-		emu:      emu,
 		done:     make(chan struct{}),
 	}
 
@@ -219,18 +211,10 @@ func (s *Server) Run() error {
 	return nil
 }
 
-// readPtyLoop reads from the master PTY, feeds to emulator, and forwards to client.
+// readPtyLoop reads from the master PTY and forwards to the client.
 func (s *Server) readPtyLoop() {
 	buf := make([]byte, 32768)
 	var detachPending []byte
-	// Emulator runs in a separate goroutine to keep it off the critical output path.
-	emuCh := make(chan []byte, 64)
-	go func() {
-		for data := range emuCh {
-			s.emu.Write(data)
-		}
-	}()
-	defer close(emuCh)
 
 	for {
 		n, err := s.ptmx.Read(buf)
@@ -239,16 +223,6 @@ func (s *Server) readPtyLoop() {
 
 			// PTY reads may split the detach OSC at any byte boundary.
 			data, detach := extractDetach(data, &detachPending)
-
-			// Feed copy to emulator goroutine (async, non-blocking best-effort)
-			if len(data) > 0 {
-				emuData := make([]byte, len(data))
-				copy(emuData, data)
-				select {
-				case emuCh <- emuData:
-				default:
-				}
-			}
 
 			// Forward to connected client with a write deadline to prevent
 			// blocking the PTY read loop if the client is slow to consume.
@@ -348,7 +322,6 @@ func (s *Server) handleClient(conn net.Conn) {
 					Cols: cols,
 				})
 				s.ptyMu.Unlock()
-				s.emu.Resize(int(cols), int(rows))
 				// Explicitly signal the child — pty.Setsize doesn't always
 				// generate SIGWINCH reliably through the PTY proxy.
 				s.cmd.Process.Signal(syscall.SIGWINCH)

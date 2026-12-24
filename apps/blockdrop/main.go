@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image/color"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -12,9 +13,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/charmbracelet/colorprofile"
-	"github.com/charmbracelet/lipgloss"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 )
 
 func main() {
@@ -103,14 +104,14 @@ func rotateCW(s shape) shape {
 
 // ── Piece colors (Catppuccin Mocha) ─────────────────────────────────
 
-var pieceColors = [pieceCount]lipgloss.Color{
-	"#89B4FA", // I — blue
-	"#F9E2AF", // O — yellow
-	"#CBA6F7", // T — mauve
-	"#A6E3A1", // S — green
-	"#F38BA8", // Z — red
-	"#89DCEB", // J — sky
-	"#FAB387", // L — peach
+var pieceColors = [pieceCount]color.Color{
+	lipgloss.Color("#89B4FA"), // I — blue
+	lipgloss.Color("#F9E2AF"), // O — yellow
+	lipgloss.Color("#CBA6F7"), // T — mauve
+	lipgloss.Color("#A6E3A1"), // S — green
+	lipgloss.Color("#F38BA8"), // Z — red
+	lipgloss.Color("#89DCEB"), // J — sky
+	lipgloss.Color("#FAB387"), // L — peach
 }
 
 // ── SRS wall kick data ──────────────────────────────────────────────
@@ -821,7 +822,7 @@ func (m model) View() tea.View {
 	content := sb.String()
 
 	centered := lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, content,
-		lipgloss.WithWhitespaceBackground(bgColor))
+		lipgloss.WithWhitespaceStyle(lipgloss.NewStyle().Background(bgColor)))
 
 	v.SetContent(centered)
 	return v
@@ -831,7 +832,7 @@ func (m model) View() tea.View {
 
 const panelW = 12 // visual width of each side panel
 
-func (m model) renderLeftPanel(textSt, dimSt, boldSt, borderSt, emptySt lipgloss.Style, bg lipgloss.Color) []string {
+func (m model) renderLeftPanel(textSt, dimSt, boldSt, borderSt, emptySt lipgloss.Style, bg color.Color) []string {
 	pl := func(st lipgloss.Style, text string) string {
 		return st.Render(fmt.Sprintf("%-*s", panelW, text))
 	}
@@ -861,7 +862,7 @@ func (m model) renderLeftPanel(textSt, dimSt, boldSt, borderSt, emptySt lipgloss
 	return lines
 }
 
-func (m model) renderRightPanel(textSt, dimSt, boldSt, borderSt, emptySt lipgloss.Style, bg lipgloss.Color) []string {
+func (m model) renderRightPanel(textSt, dimSt, boldSt, borderSt, emptySt lipgloss.Style, bg color.Color) []string {
 	pl := func(st lipgloss.Style, text string) string {
 		return st.Render(fmt.Sprintf("%-*s", panelW, text))
 	}
@@ -878,7 +879,7 @@ func (m model) renderRightPanel(textSt, dimSt, boldSt, borderSt, emptySt lipglos
 }
 
 // renderMiniPieceLines renders a piece in a 4×2 grid, padded to panelW.
-func renderMiniPieceLines(p pieceType, rot int, bg lipgloss.Color) []string {
+func renderMiniPieceLines(p pieceType, rot int, bg color.Color) []string {
 	padSt := lipgloss.NewStyle().Foreground(bg).Background(bg)
 	if p < 0 || p >= pieceCount {
 		pad := padSt.Render(strings.Repeat(" ", panelW))

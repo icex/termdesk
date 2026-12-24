@@ -10,14 +10,15 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
+	"charm.land/cvt"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 	"github.com/icex/termdesk/internal/logging"
-	"github.com/icex/termdesk/internal/vtrep"
+	"github.com/icex/termdesk/internal/vtfix"
 )
 
 // ScreenCell captures a single cell's content and style for scrollback storage.
@@ -57,10 +58,12 @@ type Terminal struct {
 	scrollCap   int            // max scrollback lines
 	scrollWidth int            // width at which scrollback was captured
 
-	mouseMode  int    // active mouse mode number (0 = none)
-	mouseOwner int    // foreground process group that enabled mouseMode (0 = unknown)
-	altScreen  bool   // tracks whether the child app switched to alt screen
-	title      string // last OSC 0/2 window title from child app
+	mouseMode  int         // active mouse mode number (0 = none)
+	mouseOwner int         // foreground process group that enabled mouseMode (0 = unknown)
+	keyOwner   int         // process group that enabled an extended keyboard encoding, 0 if none
+	sixel      atomic.Bool // the host can show sixel images
+	altScreen  bool        // tracks whether the child app switched to alt screen
+	title      string      // last OSC 0/2 window title from child app
 	// Sync output (mode 2026) — when active, the child app is mid-frame.
 	// Rendering is suppressed until the sync block ends so we don't render
 	// partially-cleared screens and flicker while the app redraws.
@@ -179,7 +182,7 @@ func New(command string, args []string, cols, rows, cellPixelW, cellPixelH int, 
 		return nil, err
 	}
 
-	emu := vt.NewSafeEmulator(cols, rows)
+	emu := cvt.NewSafeEmulator(cols, rows)
 	t := newTerminal(p, emu, cols, rows)
 	t.cellPixelW = cellPixelW
 	t.cellPixelH = cellPixelH
@@ -205,15 +208,32 @@ func newTerminal(pty Pty, emu Emulator, cols, rows int) *Terminal {
 		scrollWidth:  cols,
 	}
 
-	if native, ok := emu.(*vt.SafeEmulator); ok {
-		vtrep.Install(native)
-		wrapped := &scrollEmulator{SafeEmulator: native, onScroll: t.appendScrolledLine}
+	if native, ok := emu.(*cvt.SafeEmulator); ok {
+		vtfix.Install(native, vtfix.Options{
+			SyncStart: func() {
+				t.mu.Lock()
+				t.syncOutput = true
+				t.syncOutputTime = time.Now()
+				t.mu.Unlock()
+			},
+			Sixel: t.sixel.Load,
+			KeyEncoding: func(on bool) {
+				owner := 0
+				if on {
+					owner = t.foregroundPgid()
+				}
+				t.mu.Lock()
+				t.keyOwner = owner
+				t.mu.Unlock()
+			},
+		})
+		wrapped := newScrollEmulator(native, t.appendScrolledLine)
 		t.emu = wrapped
 		emu = wrapped
 	}
 	// Track cursor visibility, mouse mode, and alt screen via emulator callbacks.
 	if emu != nil {
-		emu.SetCallbacks(vt.Callbacks{
+		emu.SetCallbacks(cvt.Callbacks{
 			Bell: func() {
 				// Only set a flag here — do NOT call onBell directly.
 				// This callback runs inside emu.Write() while the SafeEmulator
@@ -250,9 +270,9 @@ func newTerminal(pty Pty, emu Emulator, cols, rows int) *Terminal {
 			},
 			EnableMode: func(mode ansi.Mode) {
 				switch mode {
-				case ansi.X10MouseMode, ansi.NormalMouseMode,
-					ansi.HighlightMouseMode, ansi.ButtonEventMouseMode,
-					ansi.AnyEventMouseMode:
+				case ansi.ModeMouseX10, ansi.ModeMouseNormal,
+					ansi.ModeMouseHighlight, ansi.ModeMouseButtonEvent,
+					ansi.ModeMouseAnyEvent:
 					owner := t.foregroundPgid()
 					t.mu.Lock()
 					t.mouseMode = mode.Mode()
@@ -262,18 +282,13 @@ func newTerminal(pty Pty, emu Emulator, cols, rows int) *Terminal {
 					t.mu.Lock()
 					t.bracketedPaste = true
 					t.mu.Unlock()
-				case ansi.ModeSynchronizedOutput:
-					t.mu.Lock()
-					t.syncOutput = true
-					t.syncOutputTime = time.Now()
-					t.mu.Unlock()
 				}
 			},
 			DisableMode: func(mode ansi.Mode) {
 				switch mode {
-				case ansi.X10MouseMode, ansi.NormalMouseMode,
-					ansi.HighlightMouseMode, ansi.ButtonEventMouseMode,
-					ansi.AnyEventMouseMode:
+				case ansi.ModeMouseX10, ansi.ModeMouseNormal,
+					ansi.ModeMouseHighlight, ansi.ModeMouseButtonEvent,
+					ansi.ModeMouseAnyEvent:
 					t.mu.Lock()
 					if t.mouseMode == mode.Mode() {
 						t.mouseMode = 0
@@ -322,6 +337,9 @@ func (t *Terminal) SetCellPixelSize(w, h int) {
 	t.cellPixelW = w
 	t.cellPixelH = h
 	t.mu.Unlock()
+	if e, ok := t.emu.(*scrollEmulator); ok && w > 0 && h > 0 {
+		e.SetCellSize(w, h)
+	}
 }
 
 // SetDefaultColors sets the emulator's default foreground and background colors.
@@ -1435,6 +1453,25 @@ func (t *Terminal) releaseOrphanedMouse() {
 	t.emu.Write(mouseResetSeq)
 }
 
+// releaseOrphanedKeys restores the legacy keyboard encoding when the process
+// group that enabled an extended one is gone, for the same reason as
+// releaseOrphanedMouse: after a dropped ssh connection the shell would receive
+// Ctrl+C as "[99;5u".
+func (t *Terminal) releaseOrphanedKeys() {
+	t.mu.Lock()
+	owner := t.keyOwner
+	if owner <= 0 || syscall.Kill(-owner, 0) != syscall.ESRCH {
+		t.mu.Unlock()
+		return
+	}
+	t.keyOwner = 0
+	t.mu.Unlock()
+	t.emu.Write([]byte(vtfix.ResetKeyEncoding))
+}
+
+// SetSixelSupported tells programs whether the host can show sixel images.
+func (t *Terminal) SetSixelSupported(ok bool) { t.sixel.Store(ok) }
+
 // HasMouseMode returns true if the child app has enabled any mouse reporting.
 func (t *Terminal) HasMouseMode() bool {
 	t.releaseOrphanedMouse()
@@ -1449,7 +1486,7 @@ func (t *Terminal) HasMouseMotionMode() bool {
 	t.releaseOrphanedMouse()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.mouseMode == ansi.ButtonEventMouseMode.Mode() || t.mouseMode == ansi.AnyEventMouseMode.Mode()
+	return t.mouseMode == ansi.ModeMouseButtonEvent.Mode() || t.mouseMode == ansi.ModeMouseAnyEvent.Mode()
 }
 
 // ScrollbackLen returns the number of lines in the scrollback buffer.
@@ -1554,15 +1591,7 @@ func (t *Terminal) SendKey(code rune, mod uv.KeyMod, text string) {
 		return
 	}
 
-	// Workaround: the vt emulator's SendKey only outputs printable characters
-	// when Mod==0. Characters typed with Shift or CapsLock (e.g. "A", "!", "@")
-	// have non-zero Mod and are silently dropped. For these, write the text
-	// directly to the PTY, bypassing the emulator's key encoding.
-	if text != "" && mod != 0 && mod&(uv.ModCtrl|uv.ModAlt) == 0 {
-		t.WriteInput([]byte(text))
-		return
-	}
-
+	t.releaseOrphanedKeys()
 	t.emu.SendKey(uv.KeyPressEvent(uv.Key{Code: code, Mod: mod, Text: text}))
 }
 

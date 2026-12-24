@@ -116,8 +116,8 @@ func TestCalculatorFlow(t *testing.T) {
 }
 
 func TestHitButton(t *testing.T) {
-	totalW := gridCols*btnW + (gridCols-1) + padX*2
-	totalH := displayH + gridRows*btnH + (gridRows-1) + padY*2 + 2
+	totalW := gridCols*btnW + (gridCols - 1) + padX*2
+	totalH := displayH + gridRows*btnH + (gridRows - 1) + padY*2 + 2
 	m := newModel()
 	m.width = totalW
 	m.height = totalH
@@ -571,8 +571,8 @@ func TestPercentParseError(t *testing.T) {
 // --- hitButton miss cases ---
 
 func TestHitButtonAboveGrid(t *testing.T) {
-	totalW := gridCols*btnW + (gridCols-1) + padX*2
-	totalH := displayH + gridRows*btnH + (gridRows-1) + padY*2 + 2
+	totalW := gridCols*btnW + (gridCols - 1) + padX*2
+	totalH := displayH + gridRows*btnH + (gridRows - 1) + padY*2 + 2
 	m := newModel()
 	m.width = totalW
 	m.height = totalH
@@ -585,8 +585,8 @@ func TestHitButtonAboveGrid(t *testing.T) {
 }
 
 func TestHitButtonLeftOfGrid(t *testing.T) {
-	totalW := gridCols*btnW + (gridCols-1) + padX*2
-	totalH := displayH + gridRows*btnH + (gridRows-1) + padY*2 + 2
+	totalW := gridCols*btnW + (gridCols - 1) + padX*2
+	totalH := displayH + gridRows*btnH + (gridRows - 1) + padY*2 + 2
 	m := newModel()
 	m.width = totalW
 	m.height = totalH
@@ -600,8 +600,8 @@ func TestHitButtonLeftOfGrid(t *testing.T) {
 }
 
 func TestHitButtonInRowGap(t *testing.T) {
-	totalW := gridCols*btnW + (gridCols-1) + padX*2
-	totalH := displayH + gridRows*btnH + (gridRows-1) + padY*2 + 2
+	totalW := gridCols*btnW + (gridCols - 1) + padX*2
+	totalH := displayH + gridRows*btnH + (gridRows - 1) + padY*2 + 2
 	m := newModel()
 	m.width = totalW
 	m.height = totalH
@@ -616,8 +616,8 @@ func TestHitButtonInRowGap(t *testing.T) {
 }
 
 func TestHitButtonPastColumns(t *testing.T) {
-	totalW := gridCols*btnW + (gridCols-1) + padX*2
-	totalH := displayH + gridRows*btnH + (gridRows-1) + padY*2 + 2
+	totalW := gridCols*btnW + (gridCols - 1) + padX*2
+	totalH := displayH + gridRows*btnH + (gridRows - 1) + padY*2 + 2
 	m := newModel()
 	m.width = totalW
 	m.height = totalH
@@ -632,8 +632,8 @@ func TestHitButtonPastColumns(t *testing.T) {
 }
 
 func TestHitButtonPastRows(t *testing.T) {
-	totalW := gridCols*btnW + (gridCols-1) + padX*2
-	totalH := displayH + gridRows*btnH + (gridRows-1) + padY*2 + 2
+	totalW := gridCols*btnW + (gridCols - 1) + padX*2
+	totalH := displayH + gridRows*btnH + (gridRows - 1) + padY*2 + 2
 	m := newModel()
 	m.width = totalW
 	m.height = totalH
@@ -648,8 +648,8 @@ func TestHitButtonPastRows(t *testing.T) {
 }
 
 func TestHitButtonLastRowNonWideButtons(t *testing.T) {
-	totalW := gridCols*btnW + (gridCols-1) + padX*2
-	totalH := displayH + gridRows*btnH + (gridRows-1) + padY*2 + 2
+	totalW := gridCols*btnW + (gridCols - 1) + padX*2
+	totalH := displayH + gridRows*btnH + (gridRows - 1) + padY*2 + 2
 	m := newModel()
 	m.width = totalW
 	m.height = totalH
@@ -952,8 +952,8 @@ func TestUpdateKeyPressDot(t *testing.T) {
 }
 
 func TestUpdateMouseClick(t *testing.T) {
-	totalW := gridCols*btnW + (gridCols-1) + padX*2
-	totalH := displayH + gridRows*btnH + (gridRows-1) + padY*2 + 2
+	totalW := gridCols*btnW + (gridCols - 1) + padX*2
+	totalH := displayH + gridRows*btnH + (gridRows - 1) + padY*2 + 2
 	m := newModel()
 	m.width = totalW
 	m.height = totalH
@@ -973,8 +973,8 @@ func TestUpdateMouseClick(t *testing.T) {
 }
 
 func TestUpdateMouseClickMiss(t *testing.T) {
-	totalW := gridCols*btnW + (gridCols-1) + padX*2
-	totalH := displayH + gridRows*btnH + (gridRows-1) + padY*2 + 2
+	totalW := gridCols*btnW + (gridCols - 1) + padX*2
+	totalH := displayH + gridRows*btnH + (gridRows - 1) + padY*2 + 2
 	m := newModel()
 	m.width = totalW
 	m.height = totalH
@@ -989,8 +989,8 @@ func TestUpdateMouseClickMiss(t *testing.T) {
 }
 
 func TestUpdateMouseClickRightButton(t *testing.T) {
-	totalW := gridCols*btnW + (gridCols-1) + padX*2
-	totalH := displayH + gridRows*btnH + (gridRows-1) + padY*2 + 2
+	totalW := gridCols*btnW + (gridCols - 1) + padX*2
+	totalH := displayH + gridRows*btnH + (gridRows - 1) + padY*2 + 2
 	m := newModel()
 	m.width = totalW
 	m.height = totalH
@@ -1008,8 +1008,8 @@ func TestUpdateMouseClickRightButton(t *testing.T) {
 }
 
 func TestUpdateMouseMotion(t *testing.T) {
-	totalW := gridCols*btnW + (gridCols-1) + padX*2
-	totalH := displayH + gridRows*btnH + (gridRows-1) + padY*2 + 2
+	totalW := gridCols*btnW + (gridCols - 1) + padX*2
+	totalH := displayH + gridRows*btnH + (gridRows - 1) + padY*2 + 2
 	m := newModel()
 	m.width = totalW
 	m.height = totalH
@@ -1183,7 +1183,7 @@ func TestMultipleDecimalDots(t *testing.T) {
 	m.handleKey('1')
 	m.handleKey('.')
 	m.handleKey('2')
-	m.handleKey('.')  // should be rejected
+	m.handleKey('.') // should be rejected
 	m.handleKey('3')
 	if m.display != "1.23" {
 		t.Fatalf("multiple dots: display=%q want %q", m.display, "1.23")

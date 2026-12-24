@@ -7,7 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 func seedModel(seed uint64) model {
@@ -1199,7 +1199,7 @@ func TestViewStartedState(t *testing.T) {
 // ── renderMiniPieceLines edge case ──────────────────────────────────
 
 func TestRenderMiniPieceLinesInvalidPiece(t *testing.T) {
-	lines := renderMiniPieceLines(-1, 0, "#1E1E2E")
+	lines := renderMiniPieceLines(-1, 0, lipgloss.Color("#1E1E2E"))
 	if len(lines) != 2 {
 		t.Errorf("invalid piece should return 2 lines, got %d", len(lines))
 	}

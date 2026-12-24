@@ -4,30 +4,34 @@ import (
 	"strings"
 	"sync"
 
+	"charm.land/cvt"
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/charmbracelet/x/vt"
 )
 
-// scrollEmulator transfers real VT scroll events into our O(1) history ring.
-// The extra mutex keeps Write/Resize and draining native history one operation.
+// scrollEmulator hands lines that scroll off the screen to our history ring.
+// The extra mutex lets RestoreVisible mute that for one whole operation.
 type scrollEmulator struct {
-	*vt.SafeEmulator
-	writeMu  sync.Mutex
-	onScroll func(uv.Line, int)
+	*cvt.SafeEmulator
+	writeMu sync.Mutex
+	muted   bool // guarded by writeMu
+}
+
+func newScrollEmulator(native *cvt.SafeEmulator, onScroll func(uv.Line, int)) *scrollEmulator {
+	e := &scrollEmulator{SafeEmulator: native}
+	// The sink runs inside Write and Resize with the emulator locked, so it
+	// reads the width from the unlocked emulator.
+	native.SetScrollbackSink(func(line uv.Line) {
+		if !e.muted {
+			onScroll(line, native.Emulator.Width())
+		}
+	})
+	return e
 }
 
 func (e *scrollEmulator) Write(data []byte) (int, error) {
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
-	n, err := e.SafeEmulator.Write(data)
-	sb := e.SafeEmulator.Scrollback()
-	width := e.SafeEmulator.Width()
-	for _, line := range sb.Lines() {
-		e.onScroll(line, width)
-	}
-	clear(sb.Lines())
-	e.SafeEmulator.ClearScrollback()
-	return n, err
+	return e.SafeEmulator.Write(data)
 }
 func (e *scrollEmulator) Resize(w, h int) {
 	e.writeMu.Lock()
@@ -60,9 +64,10 @@ func (t *Terminal) appendScrolledLine(line uv.Line, width int) {
 func (e *scrollEmulator) RestoreVisible(data []byte) {
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
+	e.muted = true
+	defer func() { e.muted = false }()
 	e.SafeEmulator.Write([]byte("\x1b[2J\x1b[H"))
 	e.SafeEmulator.Write(data)
-	e.SafeEmulator.ClearScrollback()
 }
 
 // TextLines reads cells while the adapter excludes every screen writer. Unlike

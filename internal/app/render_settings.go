@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/internal/settings"
 )

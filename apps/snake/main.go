@@ -12,8 +12,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
-	"github.com/charmbracelet/lipgloss"
 )
 
 func main() {
@@ -458,7 +458,7 @@ func (m model) View() tea.View {
 
 	// Center on screen.
 	centered := lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, content,
-		lipgloss.WithWhitespaceBackground(bgColor))
+		lipgloss.WithWhitespaceStyle(lipgloss.NewStyle().Background(bgColor)))
 
 	v.SetContent(centered)
 	return v

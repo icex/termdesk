@@ -4740,7 +4740,7 @@ func TestAppendSGRColorBgWithIndexed(t *testing.T) {
 func TestColorKeyNil(t *testing.T) {
 	key := colorKey(nil)
 	if key != colorNilKey {
-		t.Errorf("colorKey(nil) = %x, want %x", key, colorNilKey)
+		t.Errorf("colorKey(nil) = %x, want %x", key, uint32(colorNilKey))
 	}
 }
 

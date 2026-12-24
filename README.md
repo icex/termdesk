@@ -38,7 +38,7 @@ go build -o bin/termdesk ./cmd/termdesk
 
 ### Requirements
 
-- Go 1.25+
+- Go 1.26+
 - A terminal with truecolor and mouse support
 - A Nerd Font (for dock icons)
 - Recommended extras: `htop`, `yazi`, `nvim`, `python3`
@@ -65,7 +65,7 @@ go build -o bin/termdesk ./cmd/termdesk
 **Terminals**
 
 - PTY windows running real shells and TUI apps
-- VT100/ANSI emulation via `charmbracelet/x/vt`
+- VT100/ANSI emulation via `charm.land/cvt`
 - Keyboard and mouse forwarding — apps that enable mouse mode get events directly
 - Vim-style copy mode with search, word/paragraph motions and stable snapshot scrolling
 - Click-drag text selection (tmux-style)

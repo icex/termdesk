@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -14,8 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/cvt"
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/charmbracelet/x/vt"
 )
 
 func TestNewTerminal(t *testing.T) {
@@ -1828,7 +1829,7 @@ func (m *mockEmulator) Width() int                                 { return m.w 
 func (m *mockEmulator) Height() int                                { return m.h }
 func (m *mockEmulator) Draw(screen uv.Screen, bounds uv.Rectangle) {}
 func (m *mockEmulator) Resize(cols, rows int)                      {}
-func (m *mockEmulator) SetCallbacks(cb vt.Callbacks)               {}
+func (m *mockEmulator) SetCallbacks(cb cvt.Callbacks)              {}
 func (m *mockEmulator) SetDefaultForegroundColor(c color.Color)    {}
 func (m *mockEmulator) SetDefaultBackgroundColor(c color.Color)    {}
 func (m *mockEmulator) BackgroundColor() color.Color               { return nil }
@@ -2142,7 +2143,7 @@ func (m *mockPty) Pid() int                       { return 99999 }
 func (m *mockPty) Fd() uintptr                    { return 0 }
 
 func TestNewWithDeps(t *testing.T) {
-	emu := vt.NewSafeEmulator(80, 24)
+	emu := cvt.NewSafeEmulator(80, 24)
 	pr, pw := io.Pipe()
 	defer pr.Close()
 	defer pw.Close()
@@ -3604,11 +3605,56 @@ func TestRealPtyOSC52ReachesCallback(t *testing.T) {
 }
 
 func TestTerminalRepeatsBoxDrawing(t *testing.T) {
-	emu := vt.NewSafeEmulator(20, 2)
+	emu := cvt.NewSafeEmulator(20, 2)
 	term := NewWithDeps(&mockPty{reader: strings.NewReader(""), writer: io.Discard}, emu, 20, 2)
 	defer term.Close()
 	term.emu.Write([]byte("e\r─\x1b[9b"))
 	if got, want := strings.TrimRight(emu.String(), " \n"), strings.Repeat("─", 10); got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestOrphanedKeyEncodingIsReleased(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer pr.Close()
+	term := NewWithDeps(&mockPty{reader: strings.NewReader(""), writer: pw}, cvt.NewSafeEmulator(20, 2), 20, 2)
+	defer term.Close()
+	read := func() string {
+		buf := make([]byte, 64)
+		n, _ := pr.Read(buf)
+		return string(buf[:n])
+	}
+
+	gone := exec.Command("true")
+	gone.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		owner int
+		want  string
+	}{{syscall.Getpgrp(), "\x1b[99;5u"}, {gone.Process.Pid, "\x03"}} {
+		term.emu.Write([]byte("\x1b[>1u"))
+		term.mu.Lock()
+		term.keyOwner = tt.owner
+		term.mu.Unlock()
+		term.SendKey('c', uv.ModCtrl, "")
+		if got := read(); got != tt.want {
+			t.Errorf("owner %d: Ctrl+C = %q, want %q", tt.owner, got, tt.want)
+		}
+	}
+}
+
+func TestShiftEnterReachesKittyPrograms(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer pr.Close()
+	term := NewWithDeps(&mockPty{reader: strings.NewReader(""), writer: pw}, cvt.NewSafeEmulator(20, 2), 20, 2)
+	defer term.Close()
+	term.emu.Write([]byte("\x1b[>1u"))
+	term.SendKey(uv.KeyEnter, uv.ModShift, "")
+	buf := make([]byte, 64)
+	n, _ := pr.Read(buf)
+	if got := string(buf[:n]); got != "\x1b[13;2u" {
+		t.Errorf("Shift+Enter = %q", got)
 	}
 }

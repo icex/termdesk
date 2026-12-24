@@ -3,7 +3,7 @@ package app
 import (
 	"image/color"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/internal/menubar"
 	"github.com/icex/termdesk/internal/widget"

@@ -6,7 +6,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/x/vt"
+	"charm.land/cvt"
 	"github.com/mattn/go-runewidth"
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/pkg/geometry"
@@ -22,16 +22,16 @@ type emuPoolKey struct{ w, h int }
 var emuPools sync.Map // map[emuPoolKey]*sync.Pool
 
 // acquireEmulator returns a VT emulator of the given size, reusing from pool if available.
-func acquireEmulator(w, h int) *vt.Emulator {
+func acquireEmulator(w, h int) *cvt.Emulator {
 	key := emuPoolKey{w, h}
 	pool, _ := emuPools.LoadOrStore(key, &sync.Pool{
-		New: func() any { return vt.NewEmulator(w, h) },
+		New: func() any { return cvt.NewEmulator(w, h) },
 	})
-	return pool.(*sync.Pool).Get().(*vt.Emulator)
+	return pool.(*sync.Pool).Get().(*cvt.Emulator)
 }
 
 // releaseEmulator returns a VT emulator to the pool after clearing it.
-func releaseEmulator(emu *vt.Emulator, w, h int) {
+func releaseEmulator(emu *cvt.Emulator, w, h int) {
 	// Clear screen and reset cursor so next use starts clean
 	emu.Write([]byte("\x1b[2J\x1b[H"))
 	key := emuPoolKey{w, h}

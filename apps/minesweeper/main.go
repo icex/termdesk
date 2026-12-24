@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image/color"
 	"math/rand"
 	"os"
 	"os/signal"
@@ -11,9 +12,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/charmbracelet/colorprofile"
-	"github.com/charmbracelet/lipgloss"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 )
 
 func main() {
@@ -52,8 +53,8 @@ const (
 )
 
 type cell struct {
-	mine    bool
-	state   int // cellHidden, cellRevealed, cellFlagged
+	mine     bool
+	state    int // cellHidden, cellRevealed, cellFlagged
 	adjacent int
 }
 
@@ -91,13 +92,13 @@ func listenStateDump() tea.Cmd {
 type tickMsg time.Time
 
 type model struct {
-	grid      [gridH][gridW]cell
-	gameState int
-	cursorX   int
-	cursorY   int
-	flags     int
-	width     int
-	height    int
+	grid       [gridH][gridW]cell
+	gameState  int
+	cursorX    int
+	cursorY    int
+	flags      int
+	width      int
+	height     int
 	firstClick bool // true = first click hasn't happened yet
 	startTime  time.Time
 	elapsed    int // seconds elapsed
@@ -448,16 +449,16 @@ func (m model) gridOrigin() (int, int) {
 }
 
 // Number colors for adjacent mine counts.
-var numberColors = [9]lipgloss.Color{
-	"",       // 0 (unused)
-	"#5B8DEF", // 1 blue
-	"#50C878", // 2 green
-	"#FF4444", // 3 red
-	"#9B59B6", // 4 purple
-	"#8B0000", // 5 maroon
-	"#00CED1", // 6 cyan
-	"#3C3C3C", // 7 dark
-	"#808080", // 8 gray
+var numberColors = [9]color.Color{
+	lipgloss.Color(""),        // 0 (unused)
+	lipgloss.Color("#5B8DEF"), // 1 blue
+	lipgloss.Color("#50C878"), // 2 green
+	lipgloss.Color("#FF4444"), // 3 red
+	lipgloss.Color("#9B59B6"), // 4 purple
+	lipgloss.Color("#8B0000"), // 5 maroon
+	lipgloss.Color("#00CED1"), // 6 cyan
+	lipgloss.Color("#3C3C3C"), // 7 dark
+	lipgloss.Color("#808080"), // 8 gray
 }
 
 func (m model) View() tea.View {
@@ -638,12 +639,11 @@ func (m model) View() tea.View {
 	frame := frameStyle.Render(content)
 
 	centered := lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, frame,
-		lipgloss.WithWhitespaceBackground(lipgloss.Color("#11111B")))
+		lipgloss.WithWhitespaceStyle(lipgloss.NewStyle().Background(lipgloss.Color("#11111B"))))
 
 	v.SetContent(centered)
 	return v
 }
-
 
 // --- Exported functions for testing ---
 

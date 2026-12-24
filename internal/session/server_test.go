@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
 )
 
@@ -379,10 +378,8 @@ func TestHandleClientInput(t *testing.T) {
 	}
 	defer ln.Close()
 
-	emu := vt.NewSafeEmulator(80, 24)
 	s := &Server{
 		ptmx:     ptmx,
-		emu:      emu,
 		listener: ln,
 		done:     make(chan struct{}),
 	}
@@ -457,10 +454,8 @@ func TestHandleClientDetach(t *testing.T) {
 	}
 	defer ln.Close()
 
-	emu := vt.NewSafeEmulator(80, 24)
 	s := &Server{
 		ptmx:     ptmx,
-		emu:      emu,
 		listener: ln,
 		done:     make(chan struct{}),
 	}
@@ -520,8 +515,6 @@ func TestHandleClientResize(t *testing.T) {
 	}
 	defer ln.Close()
 
-	emu := vt.NewSafeEmulator(80, 24)
-
 	// Start a simple child process for the SIGWINCH target.
 	cmd := newTestCmd(tty)
 	if err := cmd.Start(); err != nil {
@@ -531,7 +524,6 @@ func TestHandleClientResize(t *testing.T) {
 
 	s := &Server{
 		ptmx:     ptmx,
-		emu:      emu,
 		listener: ln,
 		cmd:      cmd,
 		done:     make(chan struct{}),
@@ -586,10 +578,8 @@ func TestHandleClientResizeInvalidPayload(t *testing.T) {
 	}
 	defer ln.Close()
 
-	emu := vt.NewSafeEmulator(80, 24)
 	s := &Server{
 		ptmx:     ptmx,
-		emu:      emu,
 		listener: ln,
 		done:     make(chan struct{}),
 	}
@@ -654,8 +644,6 @@ func TestAcceptLoop(t *testing.T) {
 		t.Fatalf("Listen: %v", err)
 	}
 
-	emu := vt.NewSafeEmulator(80, 24)
-
 	// Start a child process for SIGWINCH.
 	cmd := newTestCmd(tty)
 	if err := cmd.Start(); err != nil {
@@ -665,7 +653,6 @@ func TestAcceptLoop(t *testing.T) {
 
 	s := &Server{
 		ptmx:     ptmx,
-		emu:      emu,
 		listener: ln,
 		cmd:      cmd,
 		done:     make(chan struct{}),
@@ -718,8 +705,6 @@ func TestAcceptLoopReplacesClient(t *testing.T) {
 		t.Fatalf("Listen: %v", err)
 	}
 
-	emu := vt.NewSafeEmulator(80, 24)
-
 	cmd := newTestCmd(tty)
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("cmd.Start: %v", err)
@@ -728,7 +713,6 @@ func TestAcceptLoopReplacesClient(t *testing.T) {
 
 	s := &Server{
 		ptmx:     ptmx,
-		emu:      emu,
 		listener: ln,
 		cmd:      cmd,
 		done:     make(chan struct{}),
@@ -780,8 +764,6 @@ func TestReadPtyLoopForwardsToClient(t *testing.T) {
 	}
 	defer ptmx.Close()
 
-	emu := vt.NewSafeEmulator(80, 24)
-
 	tmp := shortTempDir(t)
 	sockPath := filepath.Join(tmp, "test.sock")
 	ln, err := net.Listen("unix", sockPath)
@@ -792,7 +774,6 @@ func TestReadPtyLoopForwardsToClient(t *testing.T) {
 
 	s := &Server{
 		ptmx:     ptmx,
-		emu:      emu,
 		listener: ln,
 		done:     make(chan struct{}),
 	}
@@ -854,8 +835,6 @@ func TestReadPtyLoopDetachOSC(t *testing.T) {
 	}
 	defer ptmx.Close()
 
-	emu := vt.NewSafeEmulator(80, 24)
-
 	tmp := shortTempDir(t)
 	sockPath := filepath.Join(tmp, "test.sock")
 	ln, err := net.Listen("unix", sockPath)
@@ -866,7 +845,6 @@ func TestReadPtyLoopDetachOSC(t *testing.T) {
 
 	s := &Server{
 		ptmx:     ptmx,
-		emu:      emu,
 		listener: ln,
 		done:     make(chan struct{}),
 	}
@@ -930,11 +908,8 @@ func TestReadPtyLoopNoClient(t *testing.T) {
 	}
 	defer ptmx.Close()
 
-	emu := vt.NewSafeEmulator(80, 24)
-
 	s := &Server{
 		ptmx: ptmx,
-		emu:  emu,
 		done: make(chan struct{}),
 	}
 
@@ -961,8 +936,6 @@ func TestReadPtyLoopWriteError(t *testing.T) {
 	}
 	defer ptmx.Close()
 
-	emu := vt.NewSafeEmulator(80, 24)
-
 	tmp := shortTempDir(t)
 	sockPath := filepath.Join(tmp, "test.sock")
 	ln, err := net.Listen("unix", sockPath)
@@ -973,7 +946,6 @@ func TestReadPtyLoopWriteError(t *testing.T) {
 
 	s := &Server{
 		ptmx:     ptmx,
-		emu:      emu,
 		listener: ln,
 		done:     make(chan struct{}),
 	}
@@ -1039,8 +1011,6 @@ func TestAcceptLoopPreambleContent(t *testing.T) {
 		t.Fatalf("Listen: %v", err)
 	}
 
-	emu := vt.NewSafeEmulator(80, 24)
-
 	cmd := newTestCmd(tty)
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("cmd.Start: %v", err)
@@ -1049,7 +1019,6 @@ func TestAcceptLoopPreambleContent(t *testing.T) {
 
 	s := &Server{
 		ptmx:     ptmx,
-		emu:      emu,
 		listener: ln,
 		cmd:      cmd,
 		done:     make(chan struct{}),
@@ -1108,10 +1077,8 @@ func TestHandleClientMultipleInputs(t *testing.T) {
 	}
 	defer ln.Close()
 
-	emu := vt.NewSafeEmulator(80, 24)
 	s := &Server{
 		ptmx:     ptmx,
-		emu:      emu,
 		listener: ln,
 		done:     make(chan struct{}),
 	}
@@ -1287,9 +1254,6 @@ func TestNewServerCreatesAndCleanup(t *testing.T) {
 	if srv.listener == nil {
 		t.Error("server listener should not be nil")
 	}
-	if srv.emu == nil {
-		t.Error("server emulator should not be nil")
-	}
 	if srv.done == nil {
 		t.Error("server done channel should not be nil")
 	}
@@ -1405,8 +1369,6 @@ func TestAcceptLoopPreambleWriteFails(t *testing.T) {
 		t.Fatalf("Listen: %v", err)
 	}
 
-	emu := vt.NewSafeEmulator(80, 24)
-
 	cmd := newTestCmd(tty)
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("cmd.Start: %v", err)
@@ -1415,7 +1377,6 @@ func TestAcceptLoopPreambleWriteFails(t *testing.T) {
 
 	s := &Server{
 		ptmx:     ptmx,
-		emu:      emu,
 		listener: ln,
 		cmd:      cmd,
 		done:     make(chan struct{}),

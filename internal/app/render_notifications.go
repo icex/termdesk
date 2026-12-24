@@ -1,12 +1,13 @@
 package app
 
 import (
-"fmt"
-"strings"
+	"fmt"
+	"image/color"
+	"strings"
 
-"github.com/charmbracelet/lipgloss"
-"github.com/icex/termdesk/internal/config"
-"github.com/icex/termdesk/internal/notification"
+	"charm.land/lipgloss/v2"
+	"github.com/icex/termdesk/internal/config"
+	"github.com/icex/termdesk/internal/notification"
 )
 
 // RenderToasts draws toast notifications in the top-right corner of the buffer.
@@ -30,7 +31,7 @@ func RenderToasts(buf *Buffer, notifs *notification.Manager, theme config.Theme)
 	for _, toast := range toasts {
 		// Severity icon + color
 		var icon string
-		var iconColor lipgloss.Color
+		var iconColor color.Color
 		switch toast.Severity {
 		case notification.Info:
 			icon = "ℹ"
@@ -136,7 +137,7 @@ func RenderNotificationCenter(buf *Buffer, notifs *notification.Manager, theme c
 
 	// Items
 	textW := innerW - hPad - 4 // leave room for icon + padding
-	maxItems := buf.Height - 8  // fit in available height
+	maxItems := buf.Height - 8 // fit in available height
 	if maxItems < 3 {
 		maxItems = 3
 	}

@@ -5,8 +5,8 @@ import (
 	"io"
 	"os"
 
+	"charm.land/cvt"
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/charmbracelet/x/vt"
 )
 
 // Pty defines the minimal PTY operations used by Terminal.
@@ -34,7 +34,7 @@ type Emulator interface {
 	Height() int
 	Draw(screen uv.Screen, bounds uv.Rectangle)
 	Resize(cols, rows int)
-	SetCallbacks(cb vt.Callbacks)
+	SetCallbacks(cb cvt.Callbacks)
 	SetDefaultForegroundColor(c color.Color)
 	SetDefaultBackgroundColor(c color.Color)
 	BackgroundColor() color.Color

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/charmbracelet/lipgloss"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // calcState is the serializable calculator state for workspace persistence.
@@ -75,27 +75,27 @@ var buttonGrid = [][]button{
 }
 
 const (
-	btnW      = 7 // button width in chars
-	btnH      = 2 // button height in lines
-	gridCols  = 4
-	gridRows  = 5
-	padX      = 1 // horizontal padding inside frame
-	padY      = 0 // vertical padding inside frame
-	displayH  = 3 // display area height
+	btnW     = 7 // button width in chars
+	btnH     = 2 // button height in lines
+	gridCols = 4
+	gridRows = 5
+	padX     = 1 // horizontal padding inside frame
+	padY     = 0 // vertical padding inside frame
+	displayH = 3 // display area height
 )
 
 type model struct {
-	display  string
-	result   string
-	op       byte
-	left     float64
-	hasLeft  bool
-	newNum   bool
-	err      string
-	width    int
-	height   int
-	hoverR   int // hovered button row (-1 = none)
-	hoverC   int // hovered button col (-1 = none)
+	display string
+	result  string
+	op      byte
+	left    float64
+	hasLeft bool
+	newNum  bool
+	err     string
+	width   int
+	height  int
+	hoverR  int // hovered button row (-1 = none)
+	hoverC  int // hovered button col (-1 = none)
 }
 
 func newModel() model {
@@ -220,8 +220,8 @@ func gridButton(r, c int) *button {
 // hitButton checks if screen coords (mx, my) fall on a button.
 func (m model) hitButton(mx, my int) (int, int, bool) {
 	// Compute frame origin
-	totalW := gridCols*btnW + (gridCols-1) + padX*2
-	totalH := displayH + gridRows*btnH + (gridRows-1) + padY*2 + 2 // +2 for display border
+	totalW := gridCols*btnW + (gridCols - 1) + padX*2
+	totalH := displayH + gridRows*btnH + (gridRows - 1) + padY*2 + 2 // +2 for display border
 	originX := (m.width - totalW) / 2
 	originY := (m.height - totalH) / 2
 
@@ -402,7 +402,7 @@ func (m model) View() tea.View {
 
 	// Center on screen
 	centered := lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, frame,
-		lipgloss.WithWhitespaceBackground(lipgloss.Color("#11111B")))
+		lipgloss.WithWhitespaceStyle(lipgloss.NewStyle().Background(lipgloss.Color("#11111B"))))
 
 	v.SetContent(centered)
 	return v

@@ -648,7 +648,7 @@ func (m *Model) spawnPTYReader(windowID string, term *terminal.Terminal) {
 		defer func() {
 			if r := recover(); r != nil {
 				// Only send close on panic — normal path sends its own
-				safeSend(p, PtyClosedMsg{WindowID: windowID, Err: fmt.Errorf("internal panic: %v", r)})
+				safeSend(p, PtyClosedMsg{WindowID: windowID, Err: fmt.Errorf("internal panic: %v", r), term: term})
 			}
 		}()
 		readBuf := make([]byte, 32768)
@@ -664,7 +664,7 @@ func (m *Model) spawnPTYReader(windowID string, term *terminal.Terminal) {
 				// stall the reader exit on BT's unbuffered message channel
 				// (the same pattern used everywhere else in this file).
 				go safeSend(p, PtyOutputMsg{WindowID: windowID})
-				go safeSend(p, PtyClosedMsg{WindowID: windowID, Err: err})
+				go safeSend(p, PtyClosedMsg{WindowID: windowID, Err: err, term: term})
 				return
 			}
 		}
@@ -1167,6 +1167,11 @@ func (m *Model) closeTerminal(windowID string) {
 	}
 	delete(m.termCreatedAt, windowID)
 	delete(m.termHasOutput, windowID)
+	for paneID, id := range m.paneRedirect {
+		if id == windowID {
+			delete(m.paneRedirect, paneID)
+		}
+	}
 	removeKittyGeom(windowID)
 	// Clean up Kitty graphics placements for this window.
 	if m.kittyPass != nil {

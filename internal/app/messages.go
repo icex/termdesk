@@ -4,6 +4,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/icex/termdesk/internal/terminal"
 )
 
 // WindowResizedMsg is sent when the terminal window is resized.
@@ -21,6 +22,7 @@ type PtyOutputMsg struct {
 type PtyClosedMsg struct {
 	WindowID string
 	Err      error
+	term     *terminal.Terminal // WindowID may stand for another terminal by now
 }
 
 // WorkspaceAutoSaveMsg triggers workspace state save.

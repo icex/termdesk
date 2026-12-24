@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/icex/termdesk/internal/window"
+	"github.com/icex/termdesk/internal/workspace"
 )
 
 // msgCollector takes the place of the running program: what the PTY goroutines
@@ -173,6 +175,16 @@ func (d *liveDesk) screen(id string) string {
 	return strings.Join(lines, "\n")
 }
 
+// savedWindow returns what a workspace save would record for the only window.
+func (d *liveDesk) savedWindow() workspace.WindowState {
+	d.t.Helper()
+	windows := d.m.captureWorkspaceState().Windows
+	if len(windows) != 1 {
+		d.t.Fatalf("%d windows would be saved, want 1", len(windows))
+	}
+	return windows[0]
+}
+
 func TestPaneExitLeavesOtherWindowsAlone(t *testing.T) {
 	d := newLiveDesk(t)
 	a := d.openWindow("/bin/sh")
@@ -207,4 +219,54 @@ func TestPaneExitKeepsFocusedPane(t *testing.T) {
 	if w.FocusedPane != third {
 		t.Errorf("focus moved from the pane in use (%s) to %s", third, w.FocusedPane)
 	}
+}
+
+func TestClosingFirstPaneKeepsTheOthers(t *testing.T) {
+	for _, panes := range []int{2, 3} {
+		t.Run(fmt.Sprintf("%d panes", panes), func(t *testing.T) {
+			d := newLiveDesk(t)
+			w := d.openWindow("/bin/sh")
+			for i := 1; i < panes; i++ {
+				d.split()
+			}
+			w.FocusedPane = w.ID
+			d.prefix(tea.Key{Code: 'x', Text: "x"})
+			d.waitClosed(w.ID)
+
+			if w.Exited || strings.Contains(w.Title, "[exited]") {
+				t.Errorf("window marked as exited, title %q", w.Title)
+			}
+			// Enter closes an exited window and kills what runs in it.
+			d.press(tea.Key{Code: tea.KeyEnter})
+			d.m = completeAnimations(d.m)
+			if d.m.wm.WindowByID(w.ID) == nil {
+				t.Fatal("Enter closed the window")
+			}
+			id := w.ID
+			if w.IsSplit() {
+				id = w.FocusedPane
+			}
+			d.waitAnswer(id)
+		})
+	}
+}
+
+// Only the first pane runs the window's command, the others are shells.
+func TestWindowWithoutItsProgramIsAShell(t *testing.T) {
+	d := newLiveDesk(t)
+	app := filepath.Join(t.TempDir(), "termdesk-fake")
+	if err := os.WriteFile(app, []byte("#!/bin/sh\necho ready\nexec cat\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w := d.openWindow(app, "--option")
+	d.split()
+	w.FocusedPane = w.ID
+	d.prefix(tea.Key{Code: 'x', Text: "x"})
+	d.waitClosed(w.ID)
+
+	if saved := d.savedWindow(); saved.Command != "/bin/sh" || len(saved.Args) != 0 {
+		t.Errorf("shell saved as %q %q", saved.Command, saved.Args)
+	}
+	d.m.signalAppsForCapture() // terminates a shell
+	d.waitAnswer(w.ID)
 }

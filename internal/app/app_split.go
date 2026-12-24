@@ -140,6 +140,10 @@ func (m *Model) closeFocusedPane() {
 func (m *Model) closePane(w *window.Window, termID string) {
 	// Close the terminal
 	m.closeTerminal(termID)
+	if termID == w.ID {
+		// The window's command ran in this pane, the others are shells.
+		w.Command, w.Args = "", nil
+	}
 
 	// Remove the leaf from the tree
 	newRoot := w.SplitRoot.RemoveLeaf(termID)

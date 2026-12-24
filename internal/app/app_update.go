@@ -825,6 +825,11 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.closeQuakeTerminal()
 			return m, nil
 		}
+		// Termdesk closed the terminal itself, so its window is taken care of. When
+		// it was the first pane, the ID belongs to the pane that is left by now.
+		if msg.term != nil && msg.term.IsClosed() {
+			return m, nil
+		}
 		// Resolve pane ID redirects from split-to-single reverts.
 		// When a split reverts to single terminal, the surviving terminal's
 		// PTY reader goroutine still has the old pane ID. Redirect it to

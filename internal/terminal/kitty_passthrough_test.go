@@ -14,12 +14,166 @@ func newTestKP() *KittyPassthrough {
 	return &KittyPassthrough{
 		enabled:       true,
 		placements:    make(map[string]map[uint32]*KittyPlacement),
-		imageIDMap:    make(map[string]map[uint32]uint32),
+		images:        make(map[string][]*kittyImage),
 		nextHostID:    1,
-		pendingDirect: make(map[string]*pendingDirectTransmit),
+		pendingDirect: make(map[string]*KittyCommand),
 		cellPixelW:    10,
 		cellPixelH:    20,
 	}
+}
+
+// kittyWindow is a window with an 80x20 terminal at the top left corner whose
+// program sends graphics commands.
+type kittyWindow struct {
+	t    *testing.T
+	kp   *KittyPassthrough
+	x, y int // cursor
+	info KittyWindowInfo
+}
+
+func newKittyWindow(t *testing.T) *kittyWindow {
+	return &kittyWindow{t: t, kp: newTestKP(), info: KittyWindowInfo{ContentWidth: 80, ContentHeight: 20, Visible: true}}
+}
+
+// send runs a command of the program at the cursor and returns what the host
+// gets for it.
+func (w *kittyWindow) send(command string) []string {
+	w.t.Helper()
+	cmd, err := ParseKittyCommand([]byte(command))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.kp.ForwardCommand(cmd, []byte(command), "win", 0, 0, 82, 22, 0, 0,
+		w.x, w.y, w.info.ScrollbackLen, w.info.IsAltScreen, nil)
+	return w.output()
+}
+
+// refresh updates the placements and returns what the host gets for it.
+func (w *kittyWindow) refresh() []string {
+	w.kp.RefreshAllPlacements(func() map[string]*KittyWindowInfo {
+		return map[string]*KittyWindowInfo{"win": &w.info}
+	})
+	return w.output()
+}
+
+// output returns the commands for the host, without their escape characters.
+func (w *kittyWindow) output() []string {
+	out := strings.NewReplacer("\x1b_G", "", "\x1b[", "").Replace(string(w.kp.FlushPending()))
+	return strings.FieldsFunc(out, func(r rune) bool { return r == '\x1b' || r == '\\' })
+}
+
+func (w *kittyWindow) expect(what string, got []string, want ...string) {
+	w.t.Helper()
+	if !slices.Equal(got, want) {
+		w.t.Errorf("%s: host got\n  %q, want\n  %q", what, got, want)
+	}
+}
+
+func TestPlacementIsHiddenAndMovedByID(t *testing.T) {
+	w := newKittyWindow(t)
+	w.x, w.y = 2, 5
+	w.expect("transmit and place", w.send("a=T,i=7,f=24,s=100,v=40,c=10,r=2,C=1;AAAA"),
+		"a=t,i=1,f=24,q=2,s=100,v=40;AAAA")
+	w.expect("shown", w.refresh(), "6;3Ha=p,i=1,p=2,c=10,r=2,z=10,C=1,q=2")
+	w.expect("nothing changed", w.refresh())
+
+	w.info.ScrollbackLen = 1
+	w.expect("scrolled a line", w.refresh(), "5;3Ha=p,i=1,p=2,c=10,r=2,z=10,C=1,q=2")
+
+	w.info.Visible = false
+	w.expect("window hidden", w.refresh(), "a=d,d=i,i=1,p=2,q=2")
+	w.expect("still hidden", w.refresh())
+	w.info.Visible = true
+	w.expect("window back", w.refresh(), "5;3Ha=p,i=1,p=2,c=10,r=2,z=10,C=1,q=2")
+
+	w.info.ScrollbackLen = 7
+	w.expect("scrolled away", w.refresh(), "a=d,d=i,i=1,p=2,q=2")
+
+	w.kp.ClearWindow("win")
+	w.expect("window closed", w.output(), "a=d,d=I,i=1,q=2")
+}
+
+func TestOneImageCanHaveSeveralPlacements(t *testing.T) {
+	w := newKittyWindow(t)
+	w.expect("transmit", w.send("a=t,i=7,f=24,s=40,v=40;AAAA"), "a=t,i=1,f=24,q=2,s=40,v=40;AAAA")
+	w.send("a=p,i=7,p=1,C=1")
+	w.expect("first", w.refresh(), "1;1Ha=p,i=1,p=2,c=4,r=2,z=10,C=1,q=2")
+	w.x = 10
+	w.send("a=p,i=7,p=2,C=1")
+	w.expect("second", w.refresh(), "1;11Ha=p,i=1,p=3,c=4,r=2,z=10,C=1,q=2")
+	w.x = 20
+	w.send("a=p,i=7,C=1")
+	w.expect("without an ID", w.refresh(), "1;21Ha=p,i=1,p=4,c=4,r=2,z=10,C=1,q=2")
+	w.x = 30
+	w.send("a=p,i=7,C=1")
+	w.expect("one more without an ID", w.refresh(), "1;31Ha=p,i=1,p=5,c=4,r=2,z=10,C=1,q=2")
+	w.y = 5
+	w.send("a=p,i=7,p=1,C=1")
+	w.expect("first moved", w.refresh(), "6;31Ha=p,i=1,p=2,c=4,r=2,z=10,C=1,q=2")
+	w.send("a=p,i=7,p=1,C=1,z=3")
+	w.expect("first raised", w.refresh(), "6;31Ha=p,i=1,p=2,c=4,r=2,z=3,C=1,q=2")
+	w.info.Visible = false
+	if got := w.refresh(); len(got) != 4 {
+		t.Errorf("hiding the window hides %q, want all 4 placements", got)
+	}
+}
+
+// Sending an image again deletes the old one with its placements.
+func TestImageReplacesTheOneWithItsID(t *testing.T) {
+	w := newKittyWindow(t)
+	w.send("a=T,i=7,f=24,s=40,v=40,C=1;AAAA")
+	w.refresh()
+	w.expect("again", w.send("a=t,i=7,f=24,s=80,v=40;BBBB"),
+		"a=t,i=3,f=24,q=2,s=80,v=40;BBBB", "a=d,d=I,i=1,q=2")
+	w.expect("not placed yet", w.refresh())
+	w.send("a=p,i=7,C=1")
+	w.expect("placed", w.refresh(), "1;1Ha=p,i=3,p=4,c=8,r=2,z=10,C=1,q=2")
+}
+
+func TestImagesWithoutIDStayApart(t *testing.T) {
+	w := newKittyWindow(t)
+	w.send("a=T,f=24,s=40,v=40,C=1;AAAA")
+	w.y = 5
+	w.send("a=T,f=24,s=40,v=40,C=1;AAAA")
+	w.expect("two images", w.refreshSorted(),
+		"1;1Ha=p,i=1,p=2,c=4,r=2,z=10,C=1,q=2", "6;1Ha=p,i=3,p=4,c=4,r=2,z=10,C=1,q=2")
+
+	// Players send every frame as a new image at the same place.
+	w.expect("next frame", w.send("a=T,f=24,s=40,v=40,C=1;BBBB"),
+		"a=t,i=5,f=24,q=2,s=40,v=40;BBBB", "a=d,d=I,i=3,q=2")
+	w.expect("frame shown", w.refresh(), "6;1Ha=p,i=5,p=6,c=4,r=2,z=10,C=1,q=2")
+}
+
+func (w *kittyWindow) refreshSorted() []string {
+	out := w.refresh()
+	slices.Sort(out)
+	return out
+}
+
+func TestSizeOfPlacement(t *testing.T) {
+	for _, tt := range []struct{ params, place string }{
+		{"", "c=20,r=5"},           // 200x100 pixels, in cells of 10x20
+		{"c=10", "c=10,r=3"},       // the other side keeps the shape
+		{"r=10", "c=40,r=10"},      //
+		{"c=10,r=10", "c=10,r=10"}, //
+		{"x=50,y=20,w=100,h=40", "c=10,r=2,x=50,y=20,w=100,h=40"},
+		{"x=50,y=20", "c=15,r=4,x=50,y=20"}, // the rest of the image
+	} {
+		w := newKittyWindow(t)
+		w.send("a=t,i=7,f=24,s=200,v=100;AAAA")
+		w.send("a=p,i=7,C=1," + tt.params)
+		w.expect(tt.params, w.refresh(), "1;1Ha=p,i=1,p=2,"+tt.place+",z=10,C=1,q=2")
+	}
+}
+
+// The part of an image that is outside its window is cut off.
+func TestClippedPlacement(t *testing.T) {
+	w := newKittyWindow(t)
+	w.x, w.y = 70, 1
+	w.send("a=T,i=7,f=24,s=400,v=400,x=100,y=200,w=200,h=200,c=20,r=10,C=1;AAAA")
+	w.expect("right side", w.refresh(), "2;71Ha=p,i=1,p=2,c=10,r=10,x=100,y=200,w=100,h=200,z=10,C=1,q=2")
+	w.info.ScrollbackLen = 4
+	w.expect("top", w.refresh(), "1;71Ha=p,i=1,p=2,c=10,r=7,x=100,y=260,w=100,h=140,z=10,C=1,q=2")
 }
 
 // TestTransmitPlaceSingleChunk verifies a single-chunk a=T places the image
@@ -789,34 +943,6 @@ func TestFlushPendingEmpty(t *testing.T) {
 	out := kp.FlushPending()
 	if out != nil {
 		t.Errorf("expected nil for empty pending, got %d bytes", len(out))
-	}
-}
-
-func TestGetOrAllocateHostID(t *testing.T) {
-	kp := newTestKP()
-
-	// First call should allocate a new ID
-	id1 := kp.getOrAllocateHostID("win1", 100)
-	if id1 != 1 {
-		t.Errorf("expected 1, got %d", id1)
-	}
-
-	// Same window+guest should return same ID
-	id2 := kp.getOrAllocateHostID("win1", 100)
-	if id2 != id1 {
-		t.Errorf("expected same ID %d, got %d", id1, id2)
-	}
-
-	// Different guest ID in same window should allocate new
-	id3 := kp.getOrAllocateHostID("win1", 200)
-	if id3 == id1 {
-		t.Errorf("expected different ID for different guest, got %d", id3)
-	}
-
-	// Different window should allocate new
-	id4 := kp.getOrAllocateHostID("win2", 100)
-	if id4 == id1 {
-		t.Errorf("expected different ID for different window, got %d", id4)
 	}
 }
 

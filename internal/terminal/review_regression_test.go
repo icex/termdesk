@@ -95,11 +95,11 @@ func TestKittyChunkLimit(t *testing.T) {
 func TestKittySeparateTransmitAndPlaceUseSameMappedID(t *testing.T) {
 	kp := newTestKP()
 	for _, win := range []string{"first", "second"} {
-		raw := []byte("a=t,i=42,f=100;AAAA")
+		raw := []byte("a=t,i=42,f=24,s=1,v=1;AAAA")
 		cmd, _ := ParseKittyCommand(raw)
 		kp.ForwardCommand(cmd, raw, win, 0, 0, 80, 24, 1, 1, 0, 0, 0, false, nil)
-		mapped := kp.imageIDMap[win][42]
-		if mapped == 0 {
+		mapped := kp.findImage(win, 42, 0)
+		if mapped == nil {
 			t.Fatal("transmitted ID not mapped")
 		}
 		transmit := kp.FlushPending()
@@ -107,11 +107,13 @@ func TestKittySeparateTransmitAndPlaceUseSameMappedID(t *testing.T) {
 			t.Fatal("transmission lost")
 		}
 		kp.ForwardCommand(&KittyCommand{Action: KittyActionPlace, ImageID: 42}, nil, win, 0, 0, 80, 24, 1, 1, 0, 0, 0, false, nil)
-		if kp.placements[win][mapped] == nil {
-			t.Fatal("placement used another image ID")
+		for _, p := range kp.placements[win] {
+			if p.HostImageID != mapped.hostID {
+				t.Fatal("placement used another image ID")
+			}
 		}
 	}
-	if kp.imageIDMap["first"][42] == kp.imageIDMap["second"][42] {
+	if kp.findImage("first", 42, 0).hostID == kp.findImage("second", 42, 0).hostID {
 		t.Fatal("cross-window collision")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -23,31 +24,40 @@ func kittyPassDbg(format string, args ...any) { logging.Debug(format, args...) }
 type KittyPassthrough struct {
 	mu            sync.Mutex
 	enabled       bool
-	placements    map[string]map[uint32]*KittyPlacement // windowID → hostID → placement
-	imageIDMap    map[string]map[uint32]uint32          // windowID → guestID → hostID
-	nextHostID    uint32
+	placements    map[string]map[uint32]*KittyPlacement // windowID → host placement ID → placement
+	images        map[string][]*kittyImage              // windowID → images, oldest first
+	nextHostID    uint32                                // for images and placements
 	pendingOutput []byte
-	pendingDirect map[string]*pendingDirectTransmit // windowID → accumulating chunks
+	pendingDirect map[string]*KittyCommand // windowID → image whose chunks are arriving
 	cellPixelW    int
 	cellPixelH    int
 }
 
+// kittyImage is an image a program sent to the host terminal.
+type kittyImage struct {
+	guestID       uint32 // ID the program gave it, or 0
+	number        uint32 // number the program gave it, or 0
+	hostID        uint32
+	width, height int // in pixels
+}
+
 // KittyPlacement tracks a placed image for visibility management.
 type KittyPlacement struct {
-	GuestImageID uint32
-	HostImageID  uint32
-	PlacementID  uint32
-	WindowID     string
-	GuestX       int // cursor X in guest terminal at placement time
-	AbsoluteLine int // scrollbackLen + cursorY at placement time
-	HostX        int // actual screen X
-	HostY        int // actual screen Y
-	Cols         int // display columns
-	Rows         int // original image rows
-	DisplayRows  int // capped rows for display
-	Hidden       bool
-	PixelWidth   int // actual image pixel width (for correct source clipping)
-	PixelHeight  int // actual image pixel height (for correct source clipping)
+	GuestImageID    uint32
+	HostImageID     uint32
+	PlacementID     uint32 // ID the program gave it, or 0
+	HostPlacementID uint32
+	WindowID        string
+	GuestX          int // cursor X in guest terminal at placement time
+	AbsoluteLine    int // scrollbackLen + cursorY at placement time
+	HostX           int // actual screen X
+	HostY           int // actual screen Y
+	Cols            int // display columns
+	Rows            int // original image rows
+	DisplayRows     int // capped rows for display
+	Hidden          bool
+	PixelWidth      int // actual image pixel width (for correct source clipping)
+	PixelHeight     int // actual image pixel height (for correct source clipping)
 
 	// Source clipping (preserved for re-placement)
 	SourceX      int
@@ -78,39 +88,6 @@ type KittyPlacement struct {
 	// avoid evicting an image immediately after it was painted (zero
 	// value means "never shown yet").
 	ShownAt time.Time
-}
-
-// pendingDirectTransmit accumulates chunked direct transmissions.
-type pendingDirectTransmit struct {
-	Data         []byte
-	Format       KittyGraphicsFormat
-	Compression  KittyGraphicsCompression
-	Width        int
-	Height       int
-	ImageID      uint32
-	Columns      int
-	Rows         int
-	SourceX      int
-	SourceY      int
-	SourceWidth  int
-	SourceHeight int
-	XOffset      int
-	YOffset      int
-	ZIndex       int32
-	Virtual      bool
-	CursorMove   int
-	AndPlace     bool // true if first chunk was a=T (transmit+place)
-	// Position from first chunk
-	WindowX       int
-	WindowY       int
-	WindowWidth   int
-	WindowHeight  int
-	ContentOffX   int
-	ContentOffY   int
-	CursorX       int
-	CursorY       int
-	ScrollbackLen int
-	IsAltScreen   bool
 }
 
 // KittyWindowInfo provides window position/state for placement refresh.
@@ -147,9 +124,9 @@ func NewKittyPassthrough(cellPixelW, cellPixelH int) *KittyPassthrough {
 	return &KittyPassthrough{
 		enabled:       enabled,
 		placements:    make(map[string]map[uint32]*KittyPlacement),
-		imageIDMap:    make(map[string]map[uint32]uint32),
+		images:        make(map[string][]*kittyImage),
 		nextHostID:    1,
-		pendingDirect: make(map[string]*pendingDirectTransmit),
+		pendingDirect: make(map[string]*KittyCommand),
 		cellPixelW:    cellPixelW,
 		cellPixelH:    cellPixelH,
 	}
@@ -268,19 +245,21 @@ func (kp *KittyPassthrough) allocateHostID() uint32 {
 	return id
 }
 
-func (kp *KittyPassthrough) getOrAllocateHostID(windowID string, guestID uint32) uint32 {
-	if kp.imageIDMap[windowID] == nil {
-		kp.imageIDMap[windowID] = make(map[uint32]uint32)
+// findImage returns the image with the ID, or the newest one with the number if
+// there is no ID.
+func (kp *KittyPassthrough) findImage(windowID string, id, number uint32) *kittyImage {
+	for _, img := range slices.Backward(kp.images[windowID]) {
+		if id != 0 && img.guestID == id || id == 0 && number != 0 && img.number == number {
+			return img
+		}
 	}
-	if hostID, ok := kp.imageIDMap[windowID][guestID]; ok {
-		return hostID
-	}
-	hostID := kp.allocateHostID()
-	kp.imageIDMap[windowID][guestID] = hostID
-	return hostID
+	return nil
 }
 
-const maxKittyImageSize = 4 << 20
+const (
+	maxKittyImageSize = 4 << 20
+	maxKittyCells     = 4096 // columns or rows of a placement
+)
 
 // ForwardCommand processes a Kitty graphics command from a child terminal.
 // ptyInput is called to send responses back to the child PTY.
@@ -323,7 +302,7 @@ func (kp *KittyPassthrough) ForwardCommand(
 		}
 		return nil
 	}
-	if cmd.Width < 0 || cmd.Height < 0 || cmd.Width > 16384 || cmd.Height > 16384 || (cmd.Width > 0 && cmd.Height > 0 && int64(cmd.Width)*int64(cmd.Height) > 16<<20) || cmd.Rows < 0 || cmd.Columns < 0 || cmd.Rows > 4096 || cmd.Columns > 4096 {
+	if cmd.Width < 0 || cmd.Height < 0 || cmd.Width > 16384 || cmd.Height > 16384 || (cmd.Width > 0 && cmd.Height > 0 && int64(cmd.Width)*int64(cmd.Height) > 16<<20) || cmd.Rows < 0 || cmd.Columns < 0 || cmd.Rows > maxKittyCells || cmd.Columns > maxKittyCells {
 		if ptyInput != nil && cmd.Quiet != 2 {
 			ptyInput(BuildKittyResponse(false, cmd.ImageID, "EINVAL:image dimensions exceed limits"))
 		}
@@ -339,30 +318,24 @@ func (kp *KittyPassthrough) ForwardCommand(
 		}
 		return nil
 
-	case KittyActionTransmit:
-		hasPending := kp.pendingDirect[windowID] != nil
-
-		// Transmit through the same remapping path for single and chunked images.
-		// For continuation chunks of a=T (transmit+place), the parser defaults
-		// to a=t. The pending struct preserves the AndPlace flag from the first chunk.
-		andPlace := false
-		if hasPending {
-			andPlace = kp.pendingDirect[windowID].AndPlace
+	case KittyActionTransmit, KittyActionTransmitPlace:
+		if cmd = kp.collectChunks(cmd, windowID); cmd == nil {
+			return nil
 		}
-		return kp.forwardDirectTransmit(cmd, windowID, andPlace,
-			windowX, windowY, windowWidth, windowHeight,
-			contentOffX, contentOffY, cursorX, cursorY, scrollbackLen, isAltScreen)
-
-	case KittyActionTransmitPlace:
-		return kp.forwardDirectTransmit(cmd, windowID, true,
-			windowX, windowY, windowWidth, windowHeight,
+		img := kp.transmit(cmd, windowID)
+		if cmd.Action == KittyActionTransmit {
+			return nil
+		}
+		return kp.place(cmd, img, windowID, windowWidth, windowHeight,
 			contentOffX, contentOffY, cursorX, cursorY, scrollbackLen, isAltScreen)
 
 	case KittyActionPlace:
-		kp.forwardPlace(cmd, windowID,
-			windowX, windowY, windowWidth, windowHeight,
+		img := kp.findImage(windowID, cmd.ImageID, cmd.ImageNumber)
+		if img == nil {
+			return nil
+		}
+		return kp.place(cmd, img, windowID, windowWidth, windowHeight,
 			contentOffX, contentOffY, cursorX, cursorY, scrollbackLen, isAltScreen)
-		return nil
 
 	case KittyActionDelete:
 		kp.forwardDelete(cmd, windowID)
@@ -372,106 +345,38 @@ func (kp *KittyPassthrough) ForwardCommand(
 	return nil
 }
 
-func (kp *KittyPassthrough) forwardDirectTransmit(
-	cmd *KittyCommand, windowID string, andPlace bool,
-	windowX, windowY, windowWidth, windowHeight int,
-	contentOffX, contentOffY, cursorX, cursorY, scrollbackLen int,
-	isAltScreen bool,
-) *PlacementResult {
-	pending := kp.pendingDirect[windowID]
-	if pending == nil {
-		pending = &pendingDirectTransmit{
-			Format: cmd.Format, Compression: cmd.Compression,
-			Width: cmd.Width, Height: cmd.Height, ImageID: cmd.ImageID,
-			Columns: cmd.Columns, Rows: cmd.Rows,
-			SourceX: cmd.SourceX, SourceY: cmd.SourceY,
-			SourceWidth: cmd.SourceWidth, SourceHeight: cmd.SourceHeight,
-			XOffset: cmd.XOffset, YOffset: cmd.YOffset,
-			ZIndex: cmd.ZIndex, Virtual: cmd.Virtual, CursorMove: cmd.CursorMove,
-			AndPlace: andPlace,
-			WindowX:  windowX, WindowY: windowY,
-			WindowWidth: windowWidth, WindowHeight: windowHeight,
-			ContentOffX: contentOffX, ContentOffY: contentOffY,
-			CursorX: cursorX, CursorY: cursorY,
-			ScrollbackLen: scrollbackLen, IsAltScreen: isAltScreen,
-		}
-		kp.pendingDirect[windowID] = pending
+// collectChunks returns the command for an image once all its data is there.
+// Only the first chunk says what the image is and what to do with it.
+func (kp *KittyPassthrough) collectChunks(chunk *KittyCommand, windowID string) *KittyCommand {
+	cmd := kp.pendingDirect[windowID]
+	delete(kp.pendingDirect, windowID)
+	if cmd == nil {
+		first := *chunk
+		first.Data = nil
+		cmd = &first
 	}
-
-	if len(cmd.Data) > maxKittyImageSize-len(pending.Data) {
-		delete(kp.pendingDirect, windowID)
+	if len(chunk.Data) > maxKittyImageSize-len(cmd.Data) {
 		return nil
 	}
-	pending.Data = append(pending.Data, cmd.Data...)
-
-	if cmd.More {
+	cmd.Data = append(cmd.Data, chunk.Data...)
+	if chunk.More {
+		kp.pendingDirect[windowID] = cmd
 		return nil
 	}
-
-	// Final chunk — process complete image
-	defer delete(kp.pendingDirect, windowID)
-
-	if len(pending.Data) == 0 {
+	if len(cmd.Data) == 0 {
 		return nil
 	}
+	return cmd
+}
 
-	// Clean up old placements for this window before creating new ones.
-	// kitten icat doesn't always send explicit delete commands between
-	// images. Without cleanup, old placements accumulate and may appear
-	// at stale positions or interfere with the new image.
-	if andPlace {
-		kp.deleteAllWindowPlacements(windowID)
+// transmit sends an image to the host terminal, under an ID of its own because
+// the programs in other windows may use the same one.
+func (kp *KittyPassthrough) transmit(cmd *KittyCommand, windowID string) *kittyImage {
+	img := &kittyImage{
+		guestID: cmd.ImageID, number: cmd.ImageNumber, hostID: kp.allocateHostID(),
+		width: cmd.Width, height: cmd.Height,
 	}
-
-	hostID := kp.getOrAllocateHostID(windowID, pending.ImageID)
-
-	encoded := base64.StdEncoding.EncodeToString(pending.Data)
-
-	// Calculate image dimensions in cells. Use fallback cell pixel sizes
-	// when the host terminal didn't report them (e.g., over SSH).
-	imgRows := pending.Rows
-	imgCols := pending.Columns
-	cpW := kp.cellPixelW
-	cpH := kp.cellPixelH
-	if cpW <= 0 {
-		cpW = 10 // reasonable default cell width
-	}
-	if cpH <= 0 {
-		cpH = 20 // reasonable default cell height
-	}
-	if imgRows == 0 && pending.Height > 0 {
-		imgRows = (pending.Height + cpH - 1) / cpH
-	}
-	if imgCols == 0 && pending.Width > 0 {
-		imgCols = (pending.Width + cpW - 1) / cpW
-	}
-
-	// Cap to content area remaining from cursor position.
-	// Without this, images placed near the bottom/right of a window overflow
-	// the window borders, covering dock/menubar/other windows.
-	// Use actual content offsets instead of hardcoded -2 to handle varying
-	// title bar heights across themes.
-	contentWidth := windowWidth - contentOffX - 1   // left offset + right border
-	contentHeight := windowHeight - contentOffY - 1 // top offset + bottom border
-	displayCols := imgCols
-	displayRows := imgRows
-	remainingCols := contentWidth - pending.CursorX
-	remainingRows := contentHeight - pending.CursorY
-	kittyPassDbg("forwardDirectTransmit: cursorY=%d contentH=%d remainingRows=%d imgRows=%d imgCols=%d remainingCols=%d",
-		pending.CursorY, contentHeight, remainingRows, imgRows, imgCols, remainingCols)
-	if remainingCols > 0 {
-		if displayCols > remainingCols {
-			displayCols = remainingCols
-		}
-		// When image width is unknown (imgCols=0), cap to available width
-		// to prevent the image from overflowing the right window border.
-		if displayCols <= 0 {
-			displayCols = remainingCols
-		}
-	}
-	if displayRows > remainingRows && remainingRows > 0 {
-		displayRows = remainingRows
-	}
+	encoded := base64.StdEncoding.EncodeToString(cmd.Data)
 
 	// Transmit in chunks (4096 byte limit per chunk).
 	// Only include transmission params (a, i, f, s, v, o) — NOT placement
@@ -489,18 +394,18 @@ func (kp *KittyPassthrough) forwardDirectTransmit(
 		buf.WriteString("\x1b_G")
 		if i == 0 {
 			fmt.Fprintf(&buf, "a=t,i=%d,f=%d,q=2",
-				hostID, pending.Format)
-			if pending.Width > 0 {
-				fmt.Fprintf(&buf, ",s=%d", pending.Width)
+				img.hostID, cmd.Format)
+			if cmd.Width > 0 {
+				fmt.Fprintf(&buf, ",s=%d", cmd.Width)
 			}
-			if pending.Height > 0 {
-				fmt.Fprintf(&buf, ",v=%d", pending.Height)
+			if cmd.Height > 0 {
+				fmt.Fprintf(&buf, ",v=%d", cmd.Height)
 			}
-			if pending.Compression == KittyCompressionZlib {
+			if cmd.Compression == KittyCompressionZlib {
 				buf.WriteString(",o=z")
 			}
 		} else {
-			fmt.Fprintf(&buf, "i=%d,q=2", hostID)
+			fmt.Fprintf(&buf, "i=%d,q=2", img.hostID)
 		}
 		if more {
 			buf.WriteString(",m=1")
@@ -511,6 +416,81 @@ func (kp *KittyPassthrough) forwardDirectTransmit(
 		kp.pendingOutput = append(kp.pendingOutput, buf.Bytes()...)
 	}
 
+	// It replaces the image that had its ID.
+	if old := kp.findImage(windowID, cmd.ImageID, 0); old != nil {
+		kp.deletePlacements(windowID, true, func(p *KittyPlacement) bool { return p.HostImageID == old.hostID }, old)
+	}
+	kp.images[windowID] = append(kp.images[windowID], img)
+	return img
+}
+
+// placementSize returns the columns and rows of an image at the size a command
+// asks for. The size is 0 if the command shows no part of the image.
+func (kp *KittyPassthrough) placementSize(cmd *KittyCommand, img *kittyImage) (cols, rows int) {
+	// Use fallback cell pixel sizes when the host terminal didn't report them
+	// (e.g., over SSH).
+	cellW, cellH := kp.cellPixelW, kp.cellPixelH
+	if cellW <= 0 {
+		cellW = 10 // reasonable default cell width
+	}
+	if cellH <= 0 {
+		cellH = 20 // reasonable default cell height
+	}
+	cells := func(a, b int) int { return min((a+b-1)/b, maxKittyCells) }
+
+	width, height := sourceSize(cmd.SourceX, cmd.SourceWidth, img.width), sourceSize(cmd.SourceY, cmd.SourceHeight, img.height)
+	cols, rows = cmd.Columns, cmd.Rows
+	switch {
+	case cols > 0 && rows > 0:
+	case width <= 0 || height <= 0:
+		return 0, 0
+	case cols > 0:
+		rows = cells(cols*cellW*height, width*cellH)
+	case rows > 0:
+		cols = cells(rows*cellH*width, height*cellW)
+	default:
+		cols, rows = cells(width, cellW), cells(height, cellH)
+	}
+	return cols, rows
+}
+
+// sourceSize returns how much of the size pixels of an image a source rectangle
+// shows that starts at offset, which is the rest of them if its size is 0.
+func sourceSize(offset, rect, size int) int {
+	if rest := size - offset; rect == 0 || rect > rest {
+		return rest
+	}
+	return rect
+}
+
+// place records a placement at the cursor of the program.
+func (kp *KittyPassthrough) place(
+	cmd *KittyCommand, img *kittyImage, windowID string,
+	windowWidth, windowHeight int,
+	contentOffX, contentOffY, cursorX, cursorY, scrollbackLen int,
+	isAltScreen bool,
+) *PlacementResult {
+	imgCols, imgRows := kp.placementSize(cmd, img)
+	if imgCols <= 0 || imgRows <= 0 {
+		return nil
+	}
+
+	// Cap to content area remaining from cursor position.
+	// Without this, images placed near the bottom/right of a window overflow
+	// the window borders, covering dock/menubar/other windows.
+	// Use actual content offsets instead of hardcoded -2 to handle varying
+	// title bar heights across themes.
+	contentWidth := windowWidth - contentOffX - 1   // left offset + right border
+	contentHeight := windowHeight - contentOffY - 1 // top offset + bottom border
+	displayCols := imgCols
+	displayRows := imgRows
+	if remainingCols := contentWidth - cursorX; displayCols > remainingCols && remainingCols > 0 {
+		displayCols = remainingCols
+	}
+	if remainingRows := contentHeight - cursorY; displayRows > remainingRows && remainingRows > 0 {
+		displayRows = remainingRows
+	}
+
 	// Track placement — but DON'T place immediately. Cursor injection
 	// (imgRows newlines) happens AFTER this function returns, which may
 	// cause the emulator to scroll. If we placed now, the image would
@@ -518,125 +498,83 @@ func (kp *KittyPassthrough) forwardDirectTransmit(
 	// the window boundary. Instead, mark Hidden and let the next
 	// refreshKittyPlacements (triggered by PtyOutputMsg after cursor
 	// injection completes) compute the correct post-scroll position.
-	if andPlace {
-		if kp.placements[windowID] == nil {
-			kp.placements[windowID] = make(map[uint32]*KittyPlacement)
-		}
-		// Calculate expected scrollback after cursor injection.
-		// Cursor injection feeds imgRows newlines; each one that hits the
-		// bottom row causes a scroll. If cursor is at row Y with content
-		// height H, the number of scrolls is max(0, Y + imgRows - H + 1).
-		expectedScrolls := pending.CursorY + imgRows - contentHeight + 1
-		if expectedScrolls < 0 {
-			expectedScrolls = 0
-		}
-		readyScrollback := pending.ScrollbackLen + expectedScrolls
-		// If CursorMove=1 (C=1), no cursor injection happens — show immediately.
-		if pending.CursorMove == 1 {
-			readyScrollback = 0
-		}
 
-		p := &KittyPlacement{
-			GuestImageID: pending.ImageID,
-			HostImageID:  hostID,
-			WindowID:     windowID,
-			GuestX:       pending.CursorX,
-			AbsoluteLine: pending.ScrollbackLen + pending.CursorY,
-			HostX:        0, HostY: 0, // will be set by refresh
-			Cols: imgCols, Rows: imgRows, DisplayRows: displayRows,
-			MaxShowable: displayRows, MaxShowableCols: displayCols,
-			PixelWidth: pending.Width, PixelHeight: pending.Height,
-			SourceX: pending.SourceX, SourceY: pending.SourceY,
-			SourceWidth: pending.SourceWidth, SourceHeight: pending.SourceHeight,
-			XOffset: pending.XOffset, YOffset: pending.YOffset,
-			ZIndex: pending.ZIndex, Virtual: pending.Virtual,
-			IsAltScreen:     pending.IsAltScreen,
-			Hidden:          true, // deferred — refresh will show it
-			ReadyScrollback: readyScrollback,
-		}
-		kp.placements[windowID][hostID] = p
-		kittyPassDbg("forwardDirectTransmit: deferred place hostID=%d imgPx=%dx%d cells=%dx%d absLine=%d scrollback=%d cursorY=%d",
-			hostID, pending.Width, pending.Height, imgCols, imgRows,
-			p.AbsoluteLine, pending.ScrollbackLen, pending.CursorY)
-		// Return full imgRows for cursor injection. The real terminal
-		// advances the cursor by the entire image height (scrolling if
-		// needed). displayRows caps the visual placement but the emulator
-		// must match the real terminal's cursor behavior.
-		return &PlacementResult{Rows: imgRows, Cols: displayCols, CursorMove: pending.CursorMove}
+	// Calculate expected scrollback after cursor injection.
+	// Cursor injection feeds imgRows newlines; each one that hits the
+	// bottom row causes a scroll. If cursor is at row Y with content
+	// height H, the number of scrolls is max(0, Y + imgRows - H + 1).
+	expectedScrolls := cursorY + imgRows - contentHeight + 1
+	if expectedScrolls < 0 {
+		expectedScrolls = 0
 	}
-	return nil
-}
-
-func (kp *KittyPassthrough) forwardPlace(
-	cmd *KittyCommand, windowID string,
-	windowX, windowY, windowWidth, windowHeight int,
-	contentOffX, contentOffY, cursorX, cursorY, scrollbackLen int,
-	isAltScreen bool,
-) {
-	hostID := kp.getOrAllocateHostID(windowID, cmd.ImageID)
-	hostX := windowX + contentOffX + cursorX
-	hostY := windowY + contentOffY + cursorY
-
-	contentWidth := windowWidth - contentOffX - 1
-	contentHeight := windowHeight - contentOffY - 1
-	imgRows, imgCols := cmd.Rows, cmd.Columns
-	displayCols := imgCols
-	displayRows := imgRows
-	remainingCols := contentWidth - cursorX
-	remainingRows := contentHeight - cursorY
-	if displayCols > remainingCols && remainingCols > 0 {
-		displayCols = remainingCols
-	}
-	if displayRows > remainingRows && remainingRows > 0 {
-		displayRows = remainingRows
+	readyScrollback := scrollbackLen + expectedScrolls
+	// If CursorMove=1 (C=1), no cursor injection happens — show immediately.
+	// The alternate screen has no scrollback to wait for.
+	if cmd.CursorMove == 1 || isAltScreen {
+		readyScrollback = 0
 	}
 
-	var buf bytes.Buffer
-	fmt.Fprintf(&buf, "\x1b[%d;%dH", hostY+1, hostX+1)
-	buf.WriteString("\x1b_G")
-	fmt.Fprintf(&buf, "a=p,i=%d", hostID)
-	if cmd.PlacementID > 0 {
-		fmt.Fprintf(&buf, ",p=%d", cmd.PlacementID)
-	}
-	if displayCols > 0 {
-		fmt.Fprintf(&buf, ",c=%d", displayCols)
-	}
-	if displayRows > 0 {
-		fmt.Fprintf(&buf, ",r=%d", displayRows)
-	}
-	if cmd.SourceX > 0 {
-		fmt.Fprintf(&buf, ",x=%d", cmd.SourceX)
-	}
-	if cmd.SourceY > 0 {
-		fmt.Fprintf(&buf, ",y=%d", cmd.SourceY)
-	}
-	if cmd.SourceWidth > 0 {
-		fmt.Fprintf(&buf, ",w=%d", cmd.SourceWidth)
-	}
-	if cmd.SourceHeight > 0 {
-		fmt.Fprintf(&buf, ",h=%d", cmd.SourceHeight)
-	}
-	if cmd.ZIndex != 0 {
-		fmt.Fprintf(&buf, ",z=%d", cmd.ZIndex)
-	}
-	buf.WriteString(",C=1,q=2\x1b\\")
-	kp.pendingOutput = append(kp.pendingOutput, buf.Bytes()...)
-
-	if kp.placements[windowID] == nil {
-		kp.placements[windowID] = make(map[uint32]*KittyPlacement)
-	}
-	kp.placements[windowID][hostID] = &KittyPlacement{
-		GuestImageID: cmd.ImageID, HostImageID: hostID,
-		PlacementID: cmd.PlacementID, WindowID: windowID,
-		GuestX: cursorX, AbsoluteLine: scrollbackLen + cursorY,
-		HostX: hostX, HostY: hostY,
-		Cols: displayCols, Rows: imgRows, DisplayRows: displayRows,
+	p := &KittyPlacement{
+		GuestImageID: img.guestID,
+		HostImageID:  img.hostID,
+		PlacementID:  cmd.PlacementID,
+		WindowID:     windowID,
+		GuestX:       cursorX,
+		AbsoluteLine: scrollbackLen + cursorY,
+		HostX:        -1, HostY: -1, // will be set by refresh
+		Cols: imgCols, Rows: imgRows, DisplayRows: displayRows,
+		MaxShowable: displayRows, MaxShowableCols: displayCols,
+		PixelWidth: img.width, PixelHeight: img.height,
 		SourceX: cmd.SourceX, SourceY: cmd.SourceY,
 		SourceWidth: cmd.SourceWidth, SourceHeight: cmd.SourceHeight,
 		XOffset: cmd.XOffset, YOffset: cmd.YOffset,
 		ZIndex: cmd.ZIndex, Virtual: cmd.Virtual,
-		IsAltScreen: isAltScreen,
+		IsAltScreen:     isAltScreen,
+		Hidden:          true, // deferred — refresh will show it
+		ReadyScrollback: readyScrollback,
 	}
+	if old := kp.findPlacement(windowID, img, cmd.PlacementID); old != nil {
+		// The same placement again: the host terminal moves it.
+		p.HostPlacementID, p.Hidden = old.HostPlacementID, old.Hidden
+	} else {
+		p.HostPlacementID = kp.allocateHostID()
+	}
+	if kp.placements[windowID] == nil {
+		kp.placements[windowID] = make(map[uint32]*KittyPlacement)
+	}
+	kp.placements[windowID][p.HostPlacementID] = p
+	// Players send every frame of a video as a new image without an ID.
+	kp.deletePlacements(windowID, false, func(old *KittyPlacement) bool {
+		return old.GuestImageID == 0 && old != p && p.covers(old)
+	})
+	kittyPassDbg("place: deferred hostID=%d imgPx=%dx%d cells=%dx%d absLine=%d scrollback=%d cursorY=%d",
+		img.hostID, img.width, img.height, imgCols, imgRows,
+		p.AbsoluteLine, scrollbackLen, cursorY)
+	// Return full imgRows for cursor injection. The real terminal
+	// advances the cursor by the entire image height (scrolling if
+	// needed). displayRows caps the visual placement but the emulator
+	// must match the real terminal's cursor behavior.
+	return &PlacementResult{Rows: imgRows, Cols: displayCols, CursorMove: cmd.CursorMove}
+}
+
+// findPlacement returns the placement of an image that has the placement ID.
+func (kp *KittyPassthrough) findPlacement(windowID string, img *kittyImage, placementID uint32) *KittyPlacement {
+	if placementID == 0 {
+		return nil
+	}
+	for _, p := range kp.placements[windowID] {
+		if p.HostImageID == img.hostID && p.PlacementID == placementID {
+			return p
+		}
+	}
+	return nil
+}
+
+// covers reports whether p takes up all the cells of old.
+func (p *KittyPlacement) covers(old *KittyPlacement) bool {
+	return p.IsAltScreen == old.IsAltScreen &&
+		p.GuestX <= old.GuestX && old.GuestX+old.Cols <= p.GuestX+p.Cols &&
+		p.AbsoluteLine <= old.AbsoluteLine && old.AbsoluteLine+old.Rows <= p.AbsoluteLine+p.Rows
 }
 
 func (kp *KittyPassthrough) forwardDelete(cmd *KittyCommand, windowID string) {
@@ -644,54 +582,64 @@ func (kp *KittyPassthrough) forwardDelete(cmd *KittyCommand, windowID string) {
 		windowID, byte(cmd.Delete), int(cmd.Delete), cmd.ImageID, cmd.PlacementID, len(kp.placements[windowID]))
 	switch cmd.Delete {
 	case KittyDeleteAll, 0:
-		kp.deleteAllWindowPlacements(windowID)
-	case KittyDeleteByID:
-		if windowMap := kp.imageIDMap[windowID]; windowMap != nil {
-			if hostID, ok := windowMap[cmd.ImageID]; ok {
-				kp.deleteImageAndPlacements(&KittyPlacement{HostImageID: hostID})
-				if p := kp.placements[windowID]; p != nil {
-					delete(p, hostID)
-				}
-				delete(windowMap, cmd.ImageID)
-			} else {
-				kittyPassDbg("forwardDelete: KittyDeleteByID imageID=%d not found in windowMap for %s (have %d entries)",
-					cmd.ImageID, windowID, len(windowMap))
-			}
-		} else {
-			kittyPassDbg("forwardDelete: KittyDeleteByID but no windowMap for %s", windowID)
+		kp.deletePlacements(windowID, false, func(*KittyPlacement) bool { return true })
+	case KittyDeleteByID, KittyDeleteByIDAndPlacement:
+		img := kp.findImage(windowID, cmd.ImageID, 0)
+		if img == nil {
+			return
 		}
-	case KittyDeleteByIDAndPlacement:
-		if windowMap := kp.imageIDMap[windowID]; windowMap != nil {
-			if hostID, ok := windowMap[cmd.ImageID]; ok {
-				var buf bytes.Buffer
-				buf.WriteString("\x1b_G")
-				fmt.Fprintf(&buf, "a=d,d=I,i=%d", hostID)
-				if cmd.PlacementID > 0 {
-					fmt.Fprintf(&buf, ",p=%d", cmd.PlacementID)
-				}
-				buf.WriteString(",q=2\x1b\\")
-				kp.pendingOutput = append(kp.pendingOutput, buf.Bytes()...)
-			}
+		kp.deletePlacements(windowID, cmd.Delete == KittyDeleteByIDAndPlacement, func(p *KittyPlacement) bool {
+			return p.HostImageID == img.hostID && (cmd.PlacementID == 0 || p.PlacementID == cmd.PlacementID)
+		}, img)
+	}
+}
+
+// deletePlacements deletes the placements of a window that match. An image that
+// has no placement left is freed if free is set, or if its program can not show
+// it again because it has no ID. The same goes for the given images.
+func (kp *KittyPassthrough) deletePlacements(windowID string, free bool, match func(*KittyPlacement) bool, images ...*kittyImage) {
+	placements := kp.placements[windowID]
+	unused := make(map[uint32]bool) // by host image ID
+	for _, img := range images {
+		unused[img.hostID] = true
+	}
+	var visible []*KittyPlacement
+	for id, p := range placements {
+		if !match(p) {
+			continue
+		}
+		delete(placements, id)
+		unused[p.HostImageID] = true
+		if !p.Hidden {
+			visible = append(visible, p)
+		}
+	}
+	if len(unused) == 0 {
+		return
+	}
+	for _, p := range placements {
+		delete(unused, p.HostImageID)
+	}
+	kp.images[windowID] = slices.DeleteFunc(kp.images[windowID], func(img *kittyImage) bool {
+		if !unused[img.hostID] || !free && (img.guestID != 0 || img.number != 0) {
+			delete(unused, img.hostID)
+			return false
+		}
+		kp.freeImage(img)
+		return true
+	})
+	for _, p := range visible {
+		if !unused[p.HostImageID] { // not gone with its image
+			kp.removePlacement(p)
 		}
 	}
 }
 
-func (kp *KittyPassthrough) deleteAllWindowPlacements(windowID string) {
-	for _, p := range kp.placements[windowID] {
-		kp.deleteImageAndPlacements(p)
-	}
-	delete(kp.placements, windowID)
-}
-
-// removePlacement removes a single image's default placement from the host
-// terminal but keeps image data in memory. Uses d=p with p=0 to target the
-// default placement. Used for hide operations (scroll off-screen, alt-screen).
+// removePlacement takes a placement off the screen of the host terminal but
+// keeps the image data in its memory. Used for hide operations (scroll
+// off-screen, alt-screen).
 func (kp *KittyPassthrough) removePlacement(p *KittyPlacement) {
-	var buf bytes.Buffer
-	buf.WriteString("\x1b_G")
-	fmt.Fprintf(&buf, "a=d,d=p,i=%d,p=0,q=2", p.HostImageID)
-	buf.WriteString("\x1b\\")
-	kp.pendingOutput = append(kp.pendingOutput, buf.Bytes()...)
+	kp.pendingOutput = fmt.Appendf(kp.pendingOutput, "\x1b_Ga=d,d=i,i=%d,p=%d,q=2\x1b\\", p.HostImageID, p.HostPlacementID)
 }
 
 // removeAllVisiblePlacements sends a single d=a command to delete ALL visible
@@ -701,26 +649,12 @@ func (kp *KittyPassthrough) removeAllVisiblePlacements() {
 	kp.pendingOutput = append(kp.pendingOutput, []byte("\x1b_Ga=d,d=a,q=2\x1b\\")...)
 }
 
-// deleteImageAndPlacements deletes both the image data AND all placements
-// from the host terminal (d=i). Used for full cleanup (window close).
-func (kp *KittyPassthrough) deleteImageAndPlacements(p *KittyPlacement) {
-	var buf bytes.Buffer
-	buf.WriteString("\x1b_G")
-	fmt.Fprintf(&buf, "a=d,d=i,i=%d,q=2", p.HostImageID)
-	buf.WriteString("\x1b\\")
-	kp.pendingOutput = append(kp.pendingOutput, buf.Bytes()...)
+// freeImage deletes an image and all its placements from the host terminal.
+func (kp *KittyPassthrough) freeImage(img *kittyImage) {
+	kp.pendingOutput = fmt.Appendf(kp.pendingOutput, "\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", img.hostID)
 }
 
 func (kp *KittyPassthrough) placeOne(p *KittyPlacement) {
-	cellH := kp.cellPixelH
-	if cellH <= 0 {
-		cellH = 20
-	}
-	cellW := kp.cellPixelW
-	if cellW <= 0 {
-		cellW = 10
-	}
-
 	kittyPassDbg("placeOne: hostID=%d at (%d,%d) rows=%d displayRows=%d maxShowable=%d clipTop=%d pixH=%d",
 		p.HostImageID, p.HostX, p.HostY, p.Rows, p.DisplayRows, p.MaxShowable, p.ClipTop, p.PixelHeight)
 
@@ -729,10 +663,7 @@ func (kp *KittyPassthrough) placeOne(p *KittyPlacement) {
 	// a full screen rewrite each render cycle which repositions the cursor.
 	fmt.Fprintf(&buf, "\x1b[%d;%dH", p.HostY+1, p.HostX+1)
 	buf.WriteString("\x1b_G")
-	fmt.Fprintf(&buf, "a=p,i=%d", p.HostImageID)
-	if p.PlacementID > 0 {
-		fmt.Fprintf(&buf, ",p=%d", p.PlacementID)
-	}
+	fmt.Fprintf(&buf, "a=p,i=%d,p=%d", p.HostImageID, p.HostPlacementID)
 
 	visibleRows := p.MaxShowable
 	if visibleRows <= 0 {
@@ -755,55 +686,30 @@ func (kp *KittyPassthrough) placeOne(p *KittyPlacement) {
 		fmt.Fprintf(&buf, ",r=%d", visibleRows)
 	}
 
-	// Source rect clipping — only specify y=/h=/w= when actual clipping is
-	// needed (image partially scrolled off top/bottom, or column-clipped).
-	// When the full image is visible, omitting these lets the terminal scale
-	// the full image to fit c/r cells, avoiding rounding-error distortion.
-	needsVerticalClip := p.ClipTop > 0 || visibleRows < p.Rows
-	needsHorizontalClip := visibleCols > 0 && visibleCols < p.Cols
-
-	if p.SourceX > 0 {
-		fmt.Fprintf(&buf, ",x=%d", p.SourceX)
+	// Source rect clipping — only narrow the part of the image that the
+	// program wants to show when actual clipping is needed (image partially
+	// scrolled off top/bottom, or column-clipped). Otherwise let the terminal
+	// scale that part to fit c/r cells, avoiding rounding-error distortion.
+	x, y, w, h := p.SourceX, p.SourceY, p.SourceWidth, p.SourceHeight
+	if p.ClipTop > 0 || visibleRows < p.Rows {
+		height := sourceSize(p.SourceY, p.SourceHeight, p.PixelHeight)
+		y += p.ClipTop * height / p.Rows
+		h = max(1, visibleRows*height/p.Rows)
 	}
-
-	if needsVerticalClip {
-		// Compute pixels-per-row from actual image dimensions when available.
-		pixelsPerRow := cellH
-		if p.PixelHeight > 0 && p.Rows > 0 {
-			pixelsPerRow = p.PixelHeight / p.Rows
-		}
-		sourceY := p.SourceY
-		if p.ClipTop > 0 {
-			sourceY += p.ClipTop * pixelsPerRow
-		}
-		sourceHeight := visibleRows * pixelsPerRow
-		// Clamp so we don't exceed actual image pixel height.
-		if p.PixelHeight > 0 && sourceY+sourceHeight > p.PixelHeight {
-			sourceHeight = p.PixelHeight - sourceY
-			if sourceHeight <= 0 {
-				sourceHeight = 1
-			}
-		}
-		if sourceY > 0 {
-			fmt.Fprintf(&buf, ",y=%d", sourceY)
-		}
-		if sourceHeight > 0 {
-			fmt.Fprintf(&buf, ",h=%d", sourceHeight)
-		}
+	if visibleCols > 0 && visibleCols < p.Cols {
+		w = max(1, visibleCols*sourceSize(p.SourceX, p.SourceWidth, p.PixelWidth)/p.Cols)
 	}
-
-	if needsHorizontalClip {
-		pixelsPerCol := cellW
-		if p.PixelWidth > 0 && p.Cols > 0 {
-			pixelsPerCol = p.PixelWidth / p.Cols
-		}
-		sourceWidth := visibleCols * pixelsPerCol
-		if sourceWidth > 0 {
-			fmt.Fprintf(&buf, ",w=%d", sourceWidth)
-		}
-	} else if p.SourceWidth > 0 {
-		// Preserve original source width if the app specified one.
-		fmt.Fprintf(&buf, ",w=%d", p.SourceWidth)
+	if x > 0 {
+		fmt.Fprintf(&buf, ",x=%d", x)
+	}
+	if y > 0 {
+		fmt.Fprintf(&buf, ",y=%d", y)
+	}
+	if w > 0 {
+		fmt.Fprintf(&buf, ",w=%d", w)
+	}
+	if h > 0 {
+		fmt.Fprintf(&buf, ",h=%d", h)
 	}
 
 	// In passthrough mode, our renderer fills every cell with background color.
@@ -854,30 +760,25 @@ func (kp *KittyPassthrough) RefreshAllPlacements(getWindows func() map[string]*K
 	for windowID, placements := range kp.placements {
 		info := allWindows[windowID]
 		if info == nil {
-			// Window gone — delete all its placements
-			for _, p := range placements {
-				if !p.Hidden {
-					kp.deleteImageAndPlacements(p)
-				}
-			}
-			delete(kp.placements, windowID)
+			// Window gone — delete all its images
+			kp.clearWindow(windowID)
 			continue
+		}
+		if !info.IsAltScreen {
+			// The images on the alternate screen are gone once it is left
+			kp.deletePlacements(windowID, true, func(p *KittyPlacement) bool { return p.IsAltScreen })
 		}
 
 		viewportTop := info.ScrollbackLen - info.ScrollOffset
 		viewportHeight := info.ContentHeight
 		viewportWidth := info.ContentWidth
 
-		var toDelete []uint32
-		for hostID, p := range placements {
+		for _, p := range placements {
 			// Alt screen mismatch
 			if info.IsAltScreen != p.IsAltScreen {
 				if !p.Hidden {
 					kp.removePlacement(p)
 					p.Hidden = true
-				}
-				if !info.IsAltScreen && p.IsAltScreen {
-					toDelete = append(toDelete, hostID)
 				}
 				continue
 			}
@@ -939,14 +840,14 @@ func (kp *KittyPassthrough) RefreshAllPlacements(getWindows func() map[string]*K
 			posChanged := newHostX != p.HostX || newHostY != p.HostY || clipTop != p.ClipTop || maxRows != p.MaxShowable || maxCols != p.MaxShowableCols
 			if posChanged || !visible != p.Hidden {
 				kittyPassDbg("refresh: hostID=%d absLine=%d vpTop=%d relY=%d actualY=%d visible=%v hidden=%v clipTop=%d maxRows=%d oldPos=(%d,%d) newPos=(%d,%d) scrollback=%d scrollOff=%d vpH=%d posChanged=%v",
-					hostID, p.AbsoluteLine, viewportTop, relativeY, actualY, visible, p.Hidden,
+					p.HostImageID, p.AbsoluteLine, viewportTop, relativeY, actualY, visible, p.Hidden,
 					clipTop, maxRows, p.HostX, p.HostY, newHostX, newHostY,
 					info.ScrollbackLen, info.ScrollOffset, viewportHeight, posChanged)
 			}
 
 			if !visible {
 				if !p.Hidden {
-					kittyPassDbg("refresh: HIDE hostID=%d (fullBottom=%d vpH=%d)", hostID, fullBottom, viewportHeight)
+					kittyPassDbg("refresh: HIDE hostID=%d (fullBottom=%d vpH=%d)", p.HostImageID, fullBottom, viewportHeight)
 					kp.removePlacement(p)
 					p.Hidden = true
 				}
@@ -956,12 +857,12 @@ func (kp *KittyPassthrough) RefreshAllPlacements(getWindows func() map[string]*K
 				// cursor injection newlines have been processed.
 				if p.ReadyScrollback > 0 && info.ScrollbackLen < p.ReadyScrollback {
 					kittyPassDbg("refresh: DEFER hostID=%d scrollback=%d < ready=%d",
-						hostID, info.ScrollbackLen, p.ReadyScrollback)
+						p.HostImageID, info.ScrollbackLen, p.ReadyScrollback)
 					continue
 				}
 				// Was hidden, now visible — place it
 				kittyPassDbg("refresh: SHOW hostID=%d at (%d,%d) scrollback=%d ready=%d",
-					hostID, newHostX, newHostY, info.ScrollbackLen, p.ReadyScrollback)
+					p.HostImageID, newHostX, newHostY, info.ScrollbackLen, p.ReadyScrollback)
 				p.HostX = newHostX
 				p.HostY = newHostY
 				p.ClipTop = clipTop
@@ -975,7 +876,7 @@ func (kp *KittyPassthrough) RefreshAllPlacements(getWindows func() map[string]*K
 				maxCols != p.MaxShowableCols {
 				// Position or clipping changed — re-place atomically (no pre-delete).
 				kittyPassDbg("refresh: MOVE hostID=%d from (%d,%d) to (%d,%d) clip %d→%d rows %d→%d",
-					hostID, p.HostX, p.HostY, newHostX, newHostY, p.ClipTop, clipTop, p.MaxShowable, maxRows)
+					p.HostImageID, p.HostX, p.HostY, newHostX, newHostY, p.ClipTop, clipTop, p.MaxShowable, maxRows)
 				p.HostX = newHostX
 				p.HostY = newHostY
 				p.ClipTop = clipTop
@@ -984,10 +885,6 @@ func (kp *KittyPassthrough) RefreshAllPlacements(getWindows func() map[string]*K
 				kp.placeOne(p)
 			}
 			// else: position unchanged, do nothing
-		}
-
-		for _, id := range toDelete {
-			delete(placements, id)
 		}
 	}
 }
@@ -1014,12 +911,20 @@ func (kp *KittyPassthrough) HideAllPlacements() {
 	}
 }
 
-// ClearWindow removes all placements for a window (e.g., on close).
+// ClearWindow removes all images of a window (e.g., on close).
 func (kp *KittyPassthrough) ClearWindow(windowID string) {
 	kp.mu.Lock()
 	defer kp.mu.Unlock()
-	kp.deleteAllWindowPlacements(windowID)
-	delete(kp.imageIDMap, windowID)
+	kp.clearWindow(windowID)
+}
+
+func (kp *KittyPassthrough) clearWindow(windowID string) {
+	for _, img := range kp.images[windowID] {
+		kp.freeImage(img)
+	}
+	delete(kp.images, windowID)
+	delete(kp.placements, windowID)
+	delete(kp.pendingDirect, windowID)
 }
 
 // ClearScreen removes the placements on the main or the alternate screen of a
@@ -1027,12 +932,7 @@ func (kp *KittyPassthrough) ClearWindow(windowID string) {
 func (kp *KittyPassthrough) ClearScreen(windowID string, alt bool) {
 	kp.mu.Lock()
 	defer kp.mu.Unlock()
-	for hostID, p := range kp.placements[windowID] {
-		if p.IsAltScreen == alt {
-			kp.deleteImageAndPlacements(p)
-			delete(kp.placements[windowID], hostID)
-		}
-	}
+	kp.deletePlacements(windowID, true, func(p *KittyPlacement) bool { return p.IsAltScreen == alt })
 }
 
 // HasPlacements returns true if any placements exist.
@@ -1064,24 +964,9 @@ func (kp *KittyPassthrough) PruneStalePlacements(isStale func(windowID string, p
 	defer kp.mu.Unlock()
 	evicted := 0
 	for winID, placements := range kp.placements {
-		for hostID, p := range placements {
-			if !isStale(winID, p) {
-				continue
-			}
-			kp.deleteImageAndPlacements(p)
-			delete(placements, hostID)
-			// Scrub guest→host mapping so later deletes from the
-			// child app can still resolve correctly for other images.
-			if m := kp.imageIDMap[winID]; m != nil {
-				for guestID, hID := range m {
-					if hID == hostID {
-						delete(m, guestID)
-						break
-					}
-				}
-			}
-			evicted++
-		}
+		before := len(placements)
+		kp.deletePlacements(winID, true, func(p *KittyPlacement) bool { return isStale(winID, p) })
+		evicted += before - len(placements)
 	}
 	return evicted
 }

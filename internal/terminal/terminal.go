@@ -442,85 +442,6 @@ var (
 	osc667TermBEL = byte('\x07')     // BEL terminator
 )
 
-// stripOSC667 scans data for OSC 667 state-response sequences, extracts the
-// payload into t.appState, and returns data with those sequences removed.
-// Buffers incomplete sequences across calls (large payloads may span multiple
-// PTY read chunks). Only called from emuWriteLoop (single goroutine).
-// extractOSCTitles pre-processes raw PTY data to extract OSC 0/2 title
-// sequences ourselves, working around a bug in the charmbracelet/x/ansi parser
-// where byte 0x9C inside an OSC payload is treated as the C1 String Terminator
-// instead of a UTF-8 continuation byte. This breaks titles containing characters
-// like ✳ (U+2733, encoded as \xe2\x9c\xb3) — the \x9c byte terminates the
-// OSC prematurely, truncating the title to just \xe2.
-//
-// We scan for OSC 0/2 sequences terminated by BEL (\x07) or 7-bit ST (\x1b\\),
-// extract the title as valid UTF-8, set it on the Terminal, and strip the
-// sequence entirely from the emulator's input.
-func (t *Terminal) extractOSCTitles(data []byte) []byte {
-	// Quick check: skip if no ESC ] followed by '0' or '2' present.
-	// This avoids byte-by-byte processing for data that only has
-	// non-title OSC sequences (like OSC 1337 for iTerm2 images).
-	if !bytes.Contains(data, []byte{0x1b, ']', '0', ';'}) &&
-		!bytes.Contains(data, []byte{0x1b, ']', '2', ';'}) {
-		return data
-	}
-
-	var result []byte
-	i := 0
-	for i < len(data) {
-		// Look for OSC start: ESC ]
-		if i+1 < len(data) && data[i] == 0x1b && data[i+1] == ']' {
-			// Find the OSC command number and semicolon
-			j := i + 2
-			cmd := 0
-			hasCmd := false
-			for j < len(data) && data[j] >= '0' && data[j] <= '9' {
-				cmd = cmd*10 + int(data[j]-'0')
-				hasCmd = true
-				j++
-			}
-			// Only intercept OSC 0 (title+icon) and OSC 2 (title)
-			if hasCmd && (cmd == 0 || cmd == 2) && j < len(data) && data[j] == ';' {
-				j++ // skip ';'
-				// Find the terminator: BEL (\x07) or 7-bit ST (\x1b\\)
-				titleStart := j
-				terminated := false
-				for j < len(data) {
-					if data[j] == 0x07 {
-						title := string(data[titleStart:j])
-						t.mu.Lock()
-						t.title = title
-						t.dirty = true
-						t.mu.Unlock()
-						j++ // skip BEL
-						terminated = true
-						break
-					}
-					if data[j] == 0x1b && j+1 < len(data) && data[j+1] == '\\' {
-						title := string(data[titleStart:j])
-						t.mu.Lock()
-						t.title = title
-						t.dirty = true
-						t.mu.Unlock()
-						j += 2 // skip ESC backslash
-						terminated = true
-						break
-					}
-					j++
-				}
-				if terminated {
-					i = j
-					continue
-				}
-				// Not terminated in this chunk — pass through as-is
-			}
-		}
-		result = append(result, data[i])
-		i++
-	}
-	return result
-}
-
 var osc52Prefix = []byte("\x1b]52;")
 
 // maxOSC52Payload caps how much of an unterminated OSC 52 we buffer waiting for
@@ -660,6 +581,10 @@ func (t *Terminal) handleOSC52(payload []byte) {
 	fn(string(text))
 }
 
+// stripOSC667 scans data for OSC 667 state-response sequences, extracts the
+// payload into t.appState, and returns data with those sequences removed.
+// Buffers incomplete sequences across calls (large payloads may span multiple
+// PTY read chunks). Only called from emuWriteLoop (single goroutine).
 func (t *Terminal) stripOSC667(data []byte) []byte {
 	// Prepend any buffered data from a previous incomplete sequence.
 	if len(t.osc667Buf) > 0 {
@@ -1080,7 +1005,6 @@ func (t *Terminal) safeEmuWrite(data []byte) {
 		}
 	}()
 
-	data = t.extractOSCTitles(data)
 	data = t.stripOSC667(data)
 	data = t.extractOSC52(data)
 	if len(data) == 0 {

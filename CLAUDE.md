@@ -285,11 +285,6 @@ clients should negotiate direct transmission. Images and partial APCs are bounde
   state and they fight.
 - `BufferToString` must write exactly as many columns as the buffer has: it skips the
   second cell of a wide character, and draws a blank if something covers that cell.
-- OSC 0/2 title intercept: `charmbracelet/x/ansi`'s parser treats byte `0x9C`
-  as C1 ST inside OSC sequences, but `0x9C` is a valid UTF-8 continuation byte
-  (e.g. `✳` U+2733 = `\xe2\x9c\xb3`). `extractOSCTitles()` in `terminal.go`
-  intercepts OSC 0/2 before the emulator sees them and strips the sequence
-  cleanly.
 - The emulator does not relay OSC 52 clipboard writes to the host by itself.
   `extractOSC52()` in `terminal.go` intercepts them first, decodes the base64, and
   the app relays the text to the host via `TerminalClipboardMsg` → `osc52SetCmd`.

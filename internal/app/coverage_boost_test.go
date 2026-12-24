@@ -221,77 +221,6 @@ func TestCollectTermLinesNoSnapshot(t *testing.T) {
 }
 
 // ──────────────────────────────────────────────
-// syncPanesForward tests
-// ──────────────────────────────────────────────
-
-func TestSyncPanesForwardDisabled(t *testing.T) {
-	m := setupReadyModel()
-	m.syncPanes = false
-	// Should not panic
-	m.syncPanesForward("any-id", tea.Key{Code: 'a', Text: "a"})
-}
-
-func TestSyncPanesForwardEnabled(t *testing.T) {
-	m := setupReadyModel()
-	m.syncPanes = true
-
-	// Create two windows with terminals
-	win1 := window.NewWindow("sync1", "Term1", geometry.Rect{X: 0, Y: 1, Width: 30, Height: 8}, nil)
-	m.wm.AddWindow(win1)
-	cr1 := win1.ContentRect()
-	term1, err := terminal.NewShell(cr1.Width, cr1.Height, 0, 0, "")
-	if err != nil {
-		t.Fatalf("terminal.NewShell: %v", err)
-	}
-	defer term1.Close()
-	m.terminals[win1.ID] = term1
-
-	win2 := window.NewWindow("sync2", "Term2", geometry.Rect{X: 30, Y: 1, Width: 30, Height: 8}, nil)
-	m.wm.AddWindow(win2)
-	cr2 := win2.ContentRect()
-	term2, err := terminal.NewShell(cr2.Width, cr2.Height, 0, 0, "")
-	if err != nil {
-		t.Fatalf("terminal.NewShell: %v", err)
-	}
-	defer term2.Close()
-	m.terminals[win2.ID] = term2
-
-	// Forward key from window 1 - should go to window 2
-	m.syncPanesForward(win1.ID, tea.Key{Code: 'x', Text: "x"})
-	// No panic means success - we can't easily verify the key was sent
-	// but we verify the code path was exercised
-}
-
-func TestSyncPanesForwardSkipsMinimized(t *testing.T) {
-	m := setupReadyModel()
-	m.syncPanes = true
-
-	win1 := window.NewWindow("sf1", "T1", geometry.Rect{X: 0, Y: 1, Width: 30, Height: 8}, nil)
-	m.wm.AddWindow(win1)
-	cr1 := win1.ContentRect()
-	term1, err := terminal.NewShell(cr1.Width, cr1.Height, 0, 0, "")
-	if err != nil {
-		t.Fatalf("terminal.NewShell: %v", err)
-	}
-	defer term1.Close()
-	m.terminals[win1.ID] = term1
-
-	win2 := window.NewWindow("sf2", "T2", geometry.Rect{X: 30, Y: 1, Width: 30, Height: 8}, nil)
-	win2.Minimized = true
-	m.wm.AddWindow(win2)
-	cr2 := win2.ContentRect()
-	term2, err := terminal.NewShell(cr2.Width, cr2.Height, 0, 0, "")
-	if err != nil {
-		t.Fatalf("terminal.NewShell: %v", err)
-	}
-	defer term2.Close()
-	m.terminals[win2.ID] = term2
-
-	// Should skip minimized window without panic
-	m.syncPanesForward(win1.ID, tea.Key{Code: 'a', Text: "a"})
-}
-
-// ──────────────────────────────────────────────
 // Split pane function tests
 // ──────────────────────────────────────────────
 
@@ -1525,9 +1454,9 @@ func TestHomeEndSeqVariousShells(t *testing.T) {
 		{"ksh", "\x01", "\x05"},
 		{"tcsh", "\x1bOH", "\x1bOF"},
 		{"csh", "\x1bOH", "\x1bOF"},
-		{"fish", "\x1b[H", "\x1b[F"}, // fish is a shell but not in homeEndSeq switch, so default
-		{"vim", "\x1b[H", "\x1b[F"},  // non-shell
-		{"", "\x1b[H", "\x1b[F"},     // empty: isShellProcess=true, Base("")=".", default case
+		{"fish", "", ""},
+		{"vim", "", ""},
+		{"", "", ""},
 	}
 	for _, tt := range tests {
 		home, end := homeEndSeq(tt.cmd)
@@ -1536,38 +1465,6 @@ func TestHomeEndSeqVariousShells(t *testing.T) {
 		}
 		if end != tt.wantEnd {
 			t.Errorf("homeEndSeq(%q) end = %q, want %q", tt.cmd, end, tt.wantEnd)
-		}
-	}
-}
-
-// ──────────────────────────────────────────────
-// isShellProcess tests
-// ──────────────────────────────────────────────
-
-func TestIsShellProcessCoverage(t *testing.T) {
-	tests := []struct {
-		cmd  string
-		want bool
-	}{
-		{"", true},
-		{"bash", true},
-		{"zsh", true},
-		{"fish", true},
-		{"sh", true},
-		{"dash", true},
-		{"ksh", true},
-		{"tcsh", true},
-		{"csh", true},
-		{"vim", false},
-		{"htop", false},
-		{"/usr/bin/bash", true},
-		{"/usr/local/bin/fish", true},
-		{"/usr/bin/nvim", false},
-	}
-	for _, tt := range tests {
-		got := isShellProcess(tt.cmd)
-		if got != tt.want {
-			t.Errorf("isShellProcess(%q) = %v, want %v", tt.cmd, got, tt.want)
 		}
 	}
 }

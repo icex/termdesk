@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/icex/termdesk/internal/notification"
+	"github.com/icex/termdesk/internal/terminal"
 	"github.com/icex/termdesk/internal/window"
 )
 
@@ -527,8 +528,7 @@ func (m Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		if !m.prefixPending || key == m.keybindings.Prefix {
 			m.prefixPending = false
-			k := tea.Key(msg)
-			m.quakeTerminal.SendKey(k.Code, k.Mod, k.Text)
+			sendKey(m.quakeTerminal, tea.Key(msg))
 			return m, nil
 		}
 		// Fall through to normal prefix handling below
@@ -629,22 +629,8 @@ func (m Model) handleTerminalModeKey(msg tea.KeyPressMsg, key string) (tea.Model
 
 	// Forward everything else to the focused terminal
 	if fw, term := m.focusedTerminal(); fw != nil && term != nil {
-		k := tea.Key(msg)
-		// Handle Home/End explicitly for terminals that don't map these reliably.
-		if k.Code == tea.KeyHome || k.Code == tea.KeyKpHome {
-			homeSeq, _ := homeEndSeq(term.ForegroundCommand())
-			term.WriteInput([]byte(homeSeq))
-			m.syncPanesForward(fw.ID, k)
-			return m, nil
-		}
-		if k.Code == tea.KeyEnd || k.Code == tea.KeyKpEnd {
-			_, endSeq := homeEndSeq(term.ForegroundCommand())
-			term.WriteInput([]byte(endSeq))
-			m.syncPanesForward(fw.ID, k)
-			return m, nil
-		}
-		term.SendKey(k.Code, k.Mod, k.Text)
-		m.syncPanesForward(fw.ID, k)
+		sendKey(term, tea.Key(msg))
+		m.syncPanesForward(term, tea.Key(msg))
 		return m, nil
 	}
 
@@ -653,40 +639,49 @@ func (m Model) handleTerminalModeKey(msg tea.KeyPressMsg, key string) (tea.Model
 	return m, nil
 }
 
-// syncPanesForward broadcasts a key to all visible terminals except the focused one.
-func (m *Model) syncPanesForward(focusID string, k tea.Key) {
+// syncPanesForward passes a key on to all visible terminals but the focused one.
+func (m *Model) syncPanesForward(focused *terminal.Terminal, k tea.Key) {
 	if !m.syncPanes {
 		return
 	}
 	for _, w := range m.wm.Windows() {
-		if w.ID == focusID || !w.Visible || w.Minimized {
+		if !w.Visible || w.Minimized {
 			continue
 		}
-		if t := m.terminals[w.ID]; t != nil {
-			t.SendKey(k.Code, k.Mod, k.Text)
+		ids := []string{w.ID}
+		if w.IsSplit() {
+			ids = w.SplitRoot.AllTermIDs()
+		}
+		for _, id := range ids {
+			if term := m.terminals[id]; term != nil && term != focused {
+				sendKey(term, k)
+			}
 		}
 	}
 }
 
-func isShellProcess(cmd string) bool {
-	if cmd == "" {
-		return true
+// sendKey passes a key on to the program in a terminal.
+func sendKey(term *terminal.Terminal, k tea.Key) {
+	text := ""
+	if k.Mod&^(tea.ModCapsLock|tea.ModNumLock|tea.ModScrollLock) == 0 {
+		switch k.Code {
+		case tea.KeyHome, tea.KeyKpHome:
+			text, _ = homeEndSeq(term.ForegroundCommand())
+		case tea.KeyEnd, tea.KeyKpEnd:
+			_, text = homeEndSeq(term.ForegroundCommand())
+		}
 	}
-	base := filepath.Base(cmd)
-	switch base {
-	case "bash", "zsh", "fish", "sh", "dash", "ksh", "tcsh", "csh":
-		return true
-	default:
-		return false
+	if text != "" {
+		term.SendText(text)
+	} else {
+		term.SendKey(k.Code, k.Mod, k.Text)
 	}
 }
 
-func homeEndSeq(cmd string) (string, string) {
-	if !isShellProcess(cmd) {
-		return "\x1b[H", "\x1b[F"
-	}
-	base := filepath.Base(cmd)
-	switch base {
+// homeEndSeq returns what to send for Home and End to a shell that may not
+// understand what terminals usually send, or "" for other programs.
+func homeEndSeq(cmd string) (home, end string) {
+	switch filepath.Base(cmd) {
 	case "zsh", "tcsh", "csh":
 		// zsh defaults often bind Home/End to SS3 ESC O H/F.
 		return "\x1bOH", "\x1bOF"
@@ -696,10 +691,8 @@ func homeEndSeq(cmd string) (string, string) {
 	case "sh", "dash", "ksh":
 		// Minimal shells often don't bind Home/End; use Ctrl+A/Ctrl+E.
 		return "\x01", "\x05"
-	default:
-		// Fallback to common ANSI Home/End.
-		return "\x1b[H", "\x1b[F"
 	}
+	return "", ""
 }
 
 func parseAltNumber(key string) (int, bool) {
@@ -722,8 +715,7 @@ func (m Model) handlePrefixAction(msg tea.KeyPressMsg, key string) (tea.Model, t
 	// Double-prefix: send prefix key to terminal (like tmux Ctrl+b Ctrl+b)
 	if key == m.keybindings.Prefix {
 		if _, term := m.focusedTerminal(); term != nil {
-			k := tea.Key(msg)
-			term.SendKey(k.Code, k.Mod, k.Text)
+			sendKey(term, tea.Key(msg))
 		}
 		return m, nil
 	}
@@ -821,8 +813,7 @@ func (m Model) handlePrefixAction(msg tea.KeyPressMsg, key string) (tea.Model, t
 	// Unrecognized key — forward to terminal (prefix consumed, matches tmux behavior)
 	if action == "" {
 		if _, term := m.focusedTerminal(); term != nil {
-			k := tea.Key(msg)
-			term.SendKey(k.Code, k.Mod, k.Text)
+			sendKey(term, tea.Key(msg))
 		}
 		return m, nil
 	}

@@ -2,6 +2,8 @@ package app
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,12 +16,23 @@ import (
 // mouseProgram starts a program that tracks the mouse and shows its input.
 func mouseProgram(t *testing.T, m Model, termID string, modes string) geometry.Rect {
 	t.Helper()
+	return startProgram(t, m, termID, modes, "cat")
+}
+
+// startProgram starts a program with this name that sets terminal modes and
+// shows its input.
+func startProgram(t *testing.T, m Model, termID, modes, name string) geometry.Rect {
+	t.Helper()
 	area := geometry.Rect{Width: m.width, Height: m.quakeFullHeight() - 1}
 	if termID != quakeTermID {
 		area = m.paneRectForTerm(m.windowForTerminal(termID), termID)
 	}
-	script := `stty raw -echo; printf '\033[?` + modes + `hready'; exec cat -v`
-	term, err := terminal.New("/bin/sh", []string{"-c", script}, area.Width, area.Height, 0, 0, "")
+	program := filepath.Join(t.TempDir(), name)
+	script := "#!/bin/sh\nstty raw -echo; printf '\\033[?" + modes + "hready'; cat -v"
+	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	term, err := terminal.New(program, nil, area.Width, area.Height, 0, 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}

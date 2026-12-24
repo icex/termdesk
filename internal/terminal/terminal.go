@@ -1599,6 +1599,16 @@ func (t *Terminal) SendKey(code rune, mod uv.KeyMod, text string) {
 	t.emu.SendKey(uv.KeyPressEvent(uv.Key{Code: code, Mod: mod, Text: text}))
 }
 
+// SendText passes text on to the program, in order with keys and mouse events.
+func (t *Terminal) SendText(text string) {
+	t.mu.Lock()
+	closed := t.closed
+	t.mu.Unlock()
+	if !closed && text != "" {
+		io.WriteString(t.emu.InputPipe(), text)
+	}
+}
+
 // SendMouse passes a mouse event on to the program, if it has asked for them.
 // Positions count from 0 at the top left corner of the terminal.
 func (t *Terminal) SendMouse(ev uv.MouseEvent) {

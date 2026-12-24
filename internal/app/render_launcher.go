@@ -125,11 +125,12 @@ func RenderLauncher(buf *Buffer, l *launcher.Launcher, theme config.Theme) {
 		suggStr = suggStyle.Render(suggText)
 	}
 
-	// Footer
+	// Footer (never wrapped: launcherBounds counts one line)
 	footerStyle := lipgloss.NewStyle().
 		Foreground(subtleFg).
 		Background(bgColor).
 		Width(innerW).
+		MaxHeight(1).
 		Align(lipgloss.Center)
 	footerStr := footerStyle.Render("Tab complete │ ↑↓ navigate │ Ctrl+P pin │ Enter launch")
 

@@ -165,3 +165,23 @@ func TestLauncherPinsHighlightedApp(t *testing.T) {
 		t.Errorf("pinning twice leaves favorites %v", m.launcher.Favorites)
 	}
 }
+
+func TestLauncherRowsMatchMouseAtAnySize(t *testing.T) {
+	m := scrolledLauncher(t)
+	for _, width := range []int{20, 45, 57, 58, 120} {
+		for height := 20; height <= 50; height++ {
+			m = resizeTo(m, width, height)
+			rows, _ := shownApps(m)
+			if len(rows) != 8 {
+				t.Fatalf("%dx%d shows %v", width, height, rows)
+			}
+			for y, app := range rows {
+				ret, _ := m.Update(tea.MouseMotionMsg(tea.Mouse{X: width / 2, Y: y}))
+				m = ret.(Model)
+				if got := m.launcher.SelectedEntry().Name; got != app {
+					t.Fatalf("%dx%d: hovering %s selects %s", width, height, app, got)
+				}
+			}
+		}
+	}
+}

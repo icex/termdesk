@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -276,6 +277,20 @@ func TestClientReadLoopConnectionError(t *testing.T) {
 	_ = serverConn
 }
 
+// openPipe returns a pipe that stays open during the test.
+func openPipe(t *testing.T) *os.File {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		r.Close()
+		w.Close()
+	})
+	return r
+}
+
 func TestClientWriteLoop(t *testing.T) {
 	tmp := t.TempDir()
 	sockPath := filepath.Join(tmp, "test.sock")
@@ -306,7 +321,7 @@ func TestClientWriteLoop(t *testing.T) {
 
 	writeDone := make(chan error, 1)
 	go func() {
-		writeDone <- clientWriteLoop(inR, clientConn)
+		writeDone <- clientWriteLoop(inR, clientConn, openPipe(t))
 	}()
 
 	// Write some data to the "stdin" pipe.
@@ -341,6 +356,51 @@ func TestClientWriteLoop(t *testing.T) {
 	clientConn.Close()
 }
 
+func TestClientWriteLoopStops(t *testing.T) {
+	conns := socketPair(t)
+	in, keyboard, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer keyboard.Close()
+	stopped, stop, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- clientWriteLoop(in, conns[0], stopped) }()
+	arrives := func(input string) {
+		t.Helper()
+		conns[1].SetReadDeadline(time.Now().Add(20 * time.Second))
+		if typ, got, err := ReadMsg(conns[1]); err != nil || typ != MsgInput || string(got) != input {
+			t.Fatalf("got %c %q, %v, want %q", typ, got, err, input)
+		}
+	}
+
+	for range 5 {
+		runtime.GC() // closes files that nobody uses any more
+		time.Sleep(5 * time.Millisecond)
+	}
+	keyboard.WriteString("k\x1b[")
+	arrives("k\x1b[")
+	stop.Close()
+	select {
+	case err := <-ended:
+		t.Fatalf("stopped within a key: %v", err)
+	case <-time.After(keyTimeout / 2):
+	}
+	keyboard.WriteString("A")
+	arrives("A")
+	if err := <-ended; err != nil {
+		t.Error(err)
+	}
+
+	keyboard.WriteString("next") // is for the next client
+	if got, err := io.ReadAll(io.LimitReader(in, 4)); err != nil || string(got) != "next" {
+		t.Errorf("left is %q, %v", got, err)
+	}
+}
+
 func TestClientWriteLoopMultipleWrites(t *testing.T) {
 	tmp := shortTempDir(t)
 	sockPath := filepath.Join(tmp, "test.sock")
@@ -370,7 +430,7 @@ func TestClientWriteLoopMultipleWrites(t *testing.T) {
 
 	writeDone := make(chan error, 1)
 	go func() {
-		writeDone <- clientWriteLoop(inR, clientConn)
+		writeDone <- clientWriteLoop(inR, clientConn, openPipe(t))
 	}()
 
 	// Send multiple writes.

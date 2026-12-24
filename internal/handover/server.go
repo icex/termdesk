@@ -6,8 +6,9 @@ type Server struct {
 	Pty               int // descriptor of the terminal that the app runs on
 	Requester         int // descriptor of who waits for the end of the restart
 
-	App    int    // process ID
-	Output []byte // short output of the app with the effect of all that it has written
+	App     int    // process ID
+	Output  []byte // short output of the app with the effect of all that it has written
+	Pasting bool   // the user has not finished pasting something
 }
 
 // Fds returns all descriptors.

@@ -58,9 +58,10 @@ func Restart(name, binary string) error {
 }
 
 // AwaitRestart runs in the app. It calls restart when the server wants another
-// build to go on as the app; that returns only if it fails. In a process that is
-// not the app of the session it returns.
-func AwaitRestart(restart func(binary string) error) {
+// build to go on as the app; that returns only if it fails. Once restart calls ready,
+// the last input is on its way: a report for InputEnd. What comes later is for the
+// other build. In a process that is not the app of the session it returns.
+func AwaitRestart(restart func(binary string, ready func() error) error) {
 	path, inSession := strings.CutSuffix(os.Getenv(clientenv.PathVar), ".env")
 	for inSession {
 		conn, err := net.Dial("unix", path+".ctl")
@@ -78,7 +79,8 @@ func AwaitRestart(restart func(binary string) error) {
 				inSession = false
 				break
 			}
-			err = WriteMsg(conn, MsgResult, []byte(restart(string(binary)).Error()))
+			err = restart(string(binary), func() error { return WriteMsg(conn, MsgReady, nil) })
+			err = WriteMsg(conn, MsgResult, []byte(err.Error()))
 		}
 		conn.Close()
 		time.Sleep(20 * time.Millisecond) // the server has been replaced

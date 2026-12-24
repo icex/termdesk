@@ -14,7 +14,7 @@ import (
 )
 
 // appTimeout is how long the app may take to connect, and half of the time that
-// it may take to refuse a restart.
+// it may take to refuse a restart. The user may take as long to paste something.
 var appTimeout = 10 * time.Second
 
 // controlLoop accepts requests to the session.
@@ -83,18 +83,33 @@ func (s *Server) restart(binary string, requester *net.UnixConn) error {
 	return fmt.Errorf("the desktop was restarted, but not the server of the session: %w", err)
 }
 
-// restartApp asks the app to replace itself, and waits for its successor.
+// restartApp asks the app to replace itself, and waits for its successor. The app
+// reads ahead, so what the user types from now on waits for the successor.
 func (s *Server) restartApp(binary string) error {
 	app, err := s.connectedApp()
 	if err != nil {
 		return fmt.Errorf("the desktop %w", err)
 	}
+	release, err := s.holdInput()
+	if err != nil {
+		s.keepApp(app)
+		return err
+	}
+	defer release()
 	if err := WriteMsg(app, MsgRestart, []byte(binary)); err != nil {
 		app.Close()
 		return fmt.Errorf("the desktop %w: %w", errNoAnswer, err)
 	}
 	app.SetReadDeadline(time.Now().Add(2 * appTimeout))
-	_, reason, err := ReadMsg(app)
+	typ, reason, err := ReadMsg(app)
+	if err == nil && typ == MsgReady {
+		s.ptmx.SetWriteDeadline(time.Now().Add(appTimeout))
+		_, err = s.ptmx.WriteString(inputEnd)
+		s.ptmx.SetWriteDeadline(time.Time{})
+		if err == nil {
+			_, reason, err = ReadMsg(app)
+		}
+	}
 	app.SetReadDeadline(time.Time{})
 	if err == nil {
 		s.keepApp(app)
@@ -111,6 +126,23 @@ func (s *Server) restartApp(binary string) error {
 	}
 	s.keepApp(app)
 	return nil
+}
+
+// holdInput stops the input of the app where another one can go on with it. The
+// rest waits until release is called.
+func (s *Server) holdInput() (release func(), err error) {
+	err = fmt.Errorf("the desktop %w", errNoAnswer) // it takes no input
+	for end := time.Now().Add(appTimeout); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if !s.ptyMu.TryLock() {
+			continue
+		}
+		if !s.input.torn() && !s.input.pasting {
+			return s.ptyMu.Unlock, nil
+		}
+		s.ptyMu.Unlock()
+		err = errors.New("something is being pasted")
+	}
+	return nil, err
 }
 
 var errNoAnswer = errors.New("does not answer")
@@ -136,7 +168,7 @@ func (s *Server) keepApp(app *net.UnixConn) {
 }
 
 // moveClient makes the attached client go on as another build, which connects
-// anew. The app still gets what the user has typed before that.
+// anew. What it has sent before that is still passed on.
 func (s *Server) moveClient(binary string) {
 	s.writeMu.Lock()
 	s.clientMu.Lock()
@@ -151,10 +183,13 @@ func (s *Server) moveClient(binary string) {
 	if client == nil {
 		return
 	}
-	select {
-	case <-gone:
-	case <-time.After(time.Second): // it does not know the message, or is stuck
-		client.Close()
+	for range 2 {
+		select {
+		case <-gone:
+			return
+		case <-time.After(time.Second): // it does not know the message, or is stuck
+			client.Close()
+		}
 	}
 }
 
@@ -169,13 +204,15 @@ func (s *Server) save(requester *net.UnixConn) (path string, fds []int, err erro
 			return "", nil, err
 		}
 	}
+	state := handover.Server{Listener: fds[0], Control: fds[1], Pty: fds[2], Requester: fds[3], App: s.proc.Pid}
 	s.clientMu.Lock()
-	output := s.received()
+	state.Output = s.received()
 	s.clientMu.Unlock()
-	path, err = handover.Save(SocketDir(), handover.State{Server: &handover.Server{
-		Listener: fds[0], Control: fds[1], Pty: fds[2], Requester: fds[3],
-		App: s.proc.Pid, Output: output,
-	}})
+	if s.ptyMu.TryLock() { // otherwise the app takes no input
+		state.Pasting = s.input.pasting
+		s.ptyMu.Unlock()
+	}
+	path, err = handover.Save(SocketDir(), handover.State{Server: &state})
 	return path, fds, err
 }
 
@@ -199,6 +236,7 @@ func ResumeServer(name, stateFile string) (*Server, error) {
 		done:     make(chan struct{}),
 	}
 	s.receive(old.Output)
+	s.input.pasting = old.Pasting
 	if s.listener, err = inheritedListener(old.Listener); err != nil {
 		return nil, err
 	}

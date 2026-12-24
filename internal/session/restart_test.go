@@ -9,12 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -72,6 +72,9 @@ func standIn(args []string) error {
 	case "--app":
 		return standInApp(build, len(args) > 2)
 	default:
+		if len(args) > 3 {
+			return ResumeClient(args[2], args[4])
+		}
 		return Attach(args[2])
 	}
 	return nil
@@ -88,9 +91,9 @@ func standInApp(build string, resumed bool) error {
 	if build == "vanishing" {
 		os.Remove(os.Args[0])
 	}
-	var reading sync.Mutex
+	ended := make(chan struct{}, 1)
 	if build != "silent" {
-		go AwaitRestart(func(binary string) error {
+		go AwaitRestart(func(binary string, ready func() error) error {
 			next := filepath.Base(binary)
 			note("asked for %s", next)
 			switch next {
@@ -101,27 +104,39 @@ func standInApp(build string, resumed bool) error {
 					time.Sleep(time.Millisecond)
 				}
 			}
-			reading.Lock()
-			defer reading.Unlock()
+			if err := ready(); err != nil {
+				return err
+			}
+			<-ended
 			return handover.Exec(binary, []string{"--app", "--resume", "-"}, nil)
 		})
 	}
 	note("app %d %s", os.Getpid(), build)
-	key := make([]byte, 1)
+	input, buf := "", make([]byte, 4096) // like the real one, it reads ahead
 	for {
-		unix.Poll([]unix.PollFd{{Fd: 0, Events: unix.POLLIN}}, 1000)
-		reading.Lock()
-		if n, _ := unix.FcntlInt(0, unix.F_GETFL, 0); n&unix.O_NONBLOCK == 0 {
-			unix.SetNonblock(0, true)
+		n, err := os.Stdin.Read(buf)
+		if err != nil {
+			return err
 		}
-		if n, _ := unix.Read(0, key); n > 0 {
-			note("key %c", key[0])
-			fmt.Printf("[%s got %c]", build, key[0])
-			if key[0] == 'q' {
+		input += string(buf[:n])
+		keys, end := input, 0
+		for i := range min(len(input), len(inputEnd)) {
+			if strings.HasSuffix(input, inputEnd[:i+1]) {
+				keys, end = input[:len(input)-i-1], i+1
+			}
+		}
+		input = input[len(keys):]
+		for _, key := range []byte(keys) {
+			note("key %c", key)
+			fmt.Printf("[%s got %c]", build, key)
+			if key == 'q' {
 				return nil
 			}
 		}
-		reading.Unlock()
+		if end == len(inputEnd) {
+			input = ""
+			ended <- struct{}{}
+		}
 	}
 }
 
@@ -240,11 +255,14 @@ func (s *testSession) attach() *attachClient {
 	return c
 }
 
-// waitAttached waits until a client has been attached n times. It swallows what
-// is typed before that, together with the answers of the terminal.
+// attached is what only a client that attaches gets, among other modes.
+const attached = "\x1b[<1u\x1b[>1u"
+
+// waitAttached waits until a client has been attached n times. The first time, it
+// swallows what is typed before that, together with the answers of the terminal.
 func (s *testSession) waitAttached(c *attachClient, n int) {
 	s.t.Helper()
-	for end := time.Now().Add(20 * time.Second); strings.Count(c.output(), focusTerminalModes) < n; time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(20 * time.Second); strings.Count(c.output(), attached) < n; time.Sleep(time.Millisecond) {
 		if time.Now().After(end) {
 			s.t.Fatalf("not attached %d times: %q", n, c.output())
 		}
@@ -334,7 +352,7 @@ func TestOnlyTheAppIsAsked(t *testing.T) {
 	refused := make(chan struct{})
 	go func() {
 		defer close(refused)
-		AwaitRestart(func(string) error { return errors.New("this is another process") })
+		AwaitRestart(func(string, func() error) error { return errors.New("this is another process") })
 	}()
 	select {
 	case <-refused:
@@ -422,20 +440,219 @@ func TestClientFollowsRestart(t *testing.T) {
 	s.waitAttached(c, 2)
 	c.ptmx.Write([]byte("b"))
 	s.waitNote("key b")
-	if got, want := processArgs(c.cmd.Process.Pid), s.build("second")+" attach work"; got != want {
+	if got, want := processArgs(c.cmd.Process.Pid), s.build("second")+" attach work --resume "; !strings.HasPrefix(got, want) {
 		t.Errorf("the client runs as %q, want %q", got, want)
 	}
 	for !strings.Contains(c.output(), "[second got b]") {
 		time.Sleep(time.Millisecond)
 	}
-	// The modes must be set once for each client, and reset between them.
-	if got := regexp.MustCompile(`\x1b\[\?1049[hl]|\x1b\[[<>]1u`).FindAllString(c.output(), -1); !slices.Equal(got, []string{
-		"\x1b[?1049h", "\x1b[>1u", "\x1b[<1u", "\x1b[?1049l", "\x1b[?1049h", "\x1b[>1u",
-	}) {
-		t.Errorf("the terminal gets %q", got)
-	}
 	c.ptmx.Write([]byte("q"))
 	c.waitExit(t, `[session "work" ended]`)
+}
+
+// typeAlong types, points and pastes until stop is called, which returns all of it.
+func (c *attachClient) typeAlong() (stop func() string) {
+	parts := []string{"a", "b", "\r", "é", "漢", "\x1b[A", "\x1b[1;5C", "\x1b[<35;10;20M"}
+	for range 4 {
+		parts = append(parts, "\x1b[200~first line\r", "second line\r", "漢\r", "k", "last line\x1b[201~")
+	}
+	end, ended := make(chan struct{}), make(chan struct{})
+	var typed []byte
+	go func() {
+		defer close(ended)
+		for i := 0; ; i = (i + 1) % len(parts) {
+			select {
+			case <-end:
+				if i == 0 {
+					return
+				}
+			default:
+			}
+			c.ptmx.Write([]byte(parts[i]))
+			typed = append(typed, parts[i]...)
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	return func() string {
+		close(end)
+		<-ended
+		return string(typed)
+	}
+}
+
+// input returns what all apps have got together, and checks that none of them was
+// replaced in the middle of something.
+func (s *testSession) input() string {
+	s.t.Helper()
+	var got []byte
+	var stream inputStream
+	for _, match := range regexp.MustCompile(`(?m)^(?:key (.+)|(app .+))$`).FindAllStringSubmatch(notes(), -1) {
+		if match[2] != "" && (stream.pasting || stream.torn()) {
+			s.t.Errorf("%s has replaced the app after %q", match[2], got)
+		}
+		for _, key := range match[1] {
+			got = append(got, byte(key))
+			stream.track([]byte{byte(key)})
+		}
+	}
+	return string(got)
+}
+
+// waitInput checks that the apps get want and nothing else.
+func (s *testSession) waitInput(want string) {
+	s.t.Helper()
+	if !strings.HasPrefix(want, "\x1b[?2026;2$y") {
+		want = "\x1b[?2026;2$y\x1b[?2027;2$y" + want // the first app always gets that
+	}
+	for end := time.Now().Add(10 * time.Second); strings.Count(notes(), "key ") < len(want) && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := s.input(); got != want {
+		n := 0
+		for n < min(len(got), len(want)) && got[n] == want[n] {
+			n++
+		}
+		s.t.Errorf("of %d bytes %d have arrived, and after %d they differ:\n got %.100q\nwant %.100q", len(want), len(got), n, got[n:], want[n:])
+	}
+}
+
+func TestTypingGoesOnDuringRestart(t *testing.T) {
+	for name, knowsSync := range map[string]bool{"knows mode 2026": true, "does not answer": false} {
+		t.Run(name, func(t *testing.T) {
+			s := startSession(t)
+			c := startAttach(t, "work")
+			c.knowsSync.Store(knowsSync)
+			s.waitAttached(c, 1)
+			time.Sleep(150 * time.Millisecond) // the question for the mode is answered by now
+			stop := c.typeAlong()
+			for i, build := range []string{"second", "third", "first", "second"} {
+				s.restart(build)
+				s.waitAttached(c, i+2)
+			}
+			time.Sleep(50 * time.Millisecond)
+			s.waitInput(stop())
+		})
+	}
+}
+
+func TestRestartWaitsForEndOfPaste(t *testing.T) {
+	s := startSession(t)
+	conn, _ := s.connect()
+	WriteMsg(conn, MsgInput, []byte("\x1b[200~one\r"))
+	s.waitNote("key \r")
+	restarted := make(chan error)
+	go func() { restarted <- Restart("work", s.build("second")) }()
+	time.Sleep(300 * time.Millisecond)
+	if strings.Contains(notes(), "second") {
+		t.Error("the app is asked in the middle of a paste")
+	}
+	for _, part := range []string{"two", "\x1b[20", "1~", "k"} {
+		WriteMsg(conn, MsgInput, []byte(part))
+	}
+	if err := <-restarted; err != nil {
+		t.Error(err)
+	}
+	s.waitInput("\x1b[200~one\rtwo\x1b[201~k")
+	s.quit()
+}
+
+// The rest of a paste may never come. Until its end the app takes everything for a
+// part of it, also what another client sends.
+func TestPasteEndsWithItsClient(t *testing.T) {
+	t.Setenv(appTimeoutVar, "300ms")
+	s := startSession(t)
+	conn, _ := s.connect()
+	WriteMsg(conn, MsgInput, []byte("\x1b[200~k"))
+	s.waitNote("key k")
+	if err := Restart("work", s.build("second")); err == nil || err.Error() != "something is being pasted" {
+		t.Errorf("got %v", err)
+	}
+	WriteMsg(conn, MsgInput, []byte("l"))
+	readUntil(t, conn, "[first got l]")
+	conn.Close()
+	s.restart("second")
+	s.waitInput("\x1b[200~kl\x1b[201~")
+
+	for _, leave := range []func(conn net.Conn){
+		func(conn net.Conn) { WriteMsg(conn, MsgDetach, nil) },
+		func(net.Conn) { s.connect() }, // takes its place
+	} {
+		os.Truncate(os.Getenv(logVar), 0)
+		conn, _ := s.connect()
+		WriteMsg(conn, MsgInput, []byte("\x1b[200~k"))
+		s.waitNote("key k")
+		leave(conn)
+		s.waitNote("key ~\nkey k(?:\nkey .){5}\nkey ~")
+	}
+	s.quit()
+}
+
+// In the meantime the terminal must neither change what is typed nor act on it,
+// and a paste needs the marks around it, or its lines are typed as commands.
+func TestTerminalStaysReadyDuringRestart(t *testing.T) {
+	s := startSession(t)
+	c := s.attach()
+	stop, cooked := make(chan struct{}), make(chan bool)
+	go func() {
+		seen := false
+		for {
+			select {
+			case <-stop:
+				cooked <- seen
+				return
+			default:
+				state, err := term.GetState(c.tty.Fd())
+				seen = seen || err != nil || state.Lflag&(unix.ICANON|unix.ECHO|unix.ISIG) != 0
+			}
+		}
+	}()
+	s.restart("second")
+	s.waitAttached(c, 2)
+	close(stop)
+	if <-cooked {
+		t.Error("the terminal was not in raw mode all the time")
+	}
+	off := func() []string {
+		_, output, _ := strings.Cut(c.output(), attached)
+		output = strings.ReplaceAll(output, attached, "") // the flags stay on
+		return regexp.MustCompile(`\x1b\[\?(1049|2004|1003|1006|1004)l|\x1b\[>4m|\x1b\[<1u`).FindAllString(output, -1)
+	}
+	if got := off(); len(got) != 0 {
+		t.Errorf("switched off are %q", got)
+	}
+	c.ptmx.Write([]byte("q"))
+	c.waitExit(t, `[session "work" ended]`) // the terminal is as it was before the first client
+	if got := off(); len(got) != 7 {
+		t.Errorf("at the end switched off are %q", got)
+	}
+}
+
+// The next client finds the terminal in the modes of the app.
+func TestSessionEndsBeforeNextClientConnects(t *testing.T) {
+	ln := listenAs(t, "work")
+	t.Setenv(logVar, filepath.Join(SocketDir(), "log"))
+	c := startAttach(t, "work")
+	conn := acceptTyping(t, ln, c)
+	ln.Close()
+	WriteMsg(conn, MsgRestart, []byte(os.Args[0]))
+	select {
+	case <-c.exited:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("client still running, output %q", c.output())
+	}
+	for _, want := range []string{"\x1b[?1049l", "cannot connect"} {
+		for end := time.Now().Add(5 * time.Second); !strings.Contains(c.output(), want); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("no %q in %q", want, c.output())
+			}
+		}
+	}
+	if after, err := term.GetState(c.tty.Fd()); err != nil || !reflect.DeepEqual(after, c.before) {
+		t.Errorf("terminal settings not restored: %+v, %v, want %+v", after, err, c.before)
+	}
+	if left, err := filepath.Glob(filepath.Join(SocketDir(), "restart-*")); err != nil || len(left) != 0 {
+		t.Errorf("left behind: %v, %v", left, err)
+	}
 }
 
 // What a client has sent before it leaves must not get lost, and one that does

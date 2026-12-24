@@ -15,10 +15,12 @@ import (
 const (
 	firstFrame = "\x1b[>4m\x1b[?1049h\x1b[?2026h\x1b[?25l\x1b[?2027h\x1b[?5W\x1b[?2004h\x1b[?1004h" +
 		"\x1b[?1003h\x1b[?1006h\x1b[>4;2m\x1b[>1u\x1b[?u\x1b[4;2mMenü\x1b[m\x1b[?2026l"
-	firstFrameModes = "\x1b[?1049h\x1b[?25l\x1b[?2027h\x1b[?2004h\x1b[?1004h\x1b[?1003h\x1b[?1006h\x1b[>4;2m\x1b[>1u"
+	firstFrameModes = "\x1b[?1049h\x1b[?25l\x1b[?2027h\x1b[?2004h\x1b[?1004h\x1b[?1003h\x1b[?1006h\x1b[>4;2m\x1b[<1u\x1b[>1u" +
+		"\x1b[?2026l"
 
 	focusTerminal      = "\x1b[?2026h\x1b]12;#61afef\x07\x1b[1 q\x1b[5;7H\x1b[?25h\x1b[?2026l"
-	focusTerminalModes = firstFrameModes + "\x1b]12;#61afef\x07\x1b[1 q\x1b[?25h"
+	focusTerminalModes = "\x1b[?1049h\x1b[?25l\x1b[?2027h\x1b[?2004h\x1b[?1004h\x1b[?1003h\x1b[?1006h\x1b[>4;2m\x1b[<1u\x1b[>1u" +
+		"\x1b]12;#61afef\x07\x1b[1 q\x1b[?25h\x1b[?2026l"
 )
 
 func TestTermModesReplay(t *testing.T) {
@@ -26,11 +28,12 @@ func TestTermModesReplay(t *testing.T) {
 		{"before the first frame", "", "\x1b[?1049h\x1b[?25l"},
 		{"first frame", firstFrame, firstFrameModes},
 		{"terminal focused", firstFrame + focusTerminal, focusTerminalModes},
-		{"cursor hidden again", firstFrame + focusTerminal + "\x1b]112\x07\x1b[?25l", firstFrameModes + "\x1b[1 q"},
+		{"cursor hidden again", "\x1b]12;#61afef\x07\x1b[1 q\x1b[?25h\x1b]112\x07\x1b[?25l", "\x1b[?1049h\x1b[?25l\x1b[1 q\x1b]112\x07"},
 		{"cursor color replaced", "\x1b]12;#111111\x07\x1b]12;#222222\x1b\\", "\x1b[?1049h\x1b[?25l\x1b]12;#222222\x07"},
-		{"several modes in one sequence", "\x1b[?1002;1006h\x1b[?1002l", "\x1b[?1049h\x1b[?25l\x1b[?1006h"},
-		{"keyboard flags changed in place", "\x1b[>1u\x1b[=3;1u", "\x1b[?1049h\x1b[?25l\x1b[>3u"},
-		{"keyboard flags popped", "\x1b[>4;2m\x1b[>1u\x1b[>4m\x1b[<1u", "\x1b[?1049h\x1b[?25l"},
+		{"several modes in one sequence", "\x1b[?1002;1006h\x1b[?1002l", "\x1b[?1049h\x1b[?25l\x1b[?1006h\x1b[?1002l"},
+		{"keyboard flags changed in place", "\x1b[>1u\x1b[=3;1u", "\x1b[?1049h\x1b[?25l\x1b[<1u\x1b[>3u"},
+		{"keyboard flags popped", "\x1b[>4;2m\x1b[>1u\x1b[>4m\x1b[<1u", "\x1b[?1049h\x1b[?25l\x1b[>4m\x1b[<1u"},
+		{"alt screen left", "\x1b[?1049h\x1b[?1049l", "\x1b[?1049h\x1b[?25l"},
 		{"attached inside a frame", "\x1b[?2026hhalf", "\x1b[?1049h\x1b[?25l\x1b[?2026h"},
 	}
 	for _, tt := range tests {

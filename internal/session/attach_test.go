@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ type attachClient struct {
 	ptmx, tty *os.File
 	before    *term.State
 	exited    chan struct{}
+	knowsSync atomic.Bool // the terminal answers the question for mode 2026
 
 	mu  sync.Mutex
 	out bytes.Buffer
@@ -55,6 +57,9 @@ func startAttach(t *testing.T, name string) *attachClient {
 			c.mu.Lock()
 			c.out.Write(buf[:n])
 			c.mu.Unlock()
+			if c.knowsSync.Load() && bytes.Contains(buf[:n], []byte("\x1b[?2026$p")) {
+				ptmx.Write([]byte("\x1b[?2026;2$y"))
+			}
 			if err != nil {
 				return
 			}

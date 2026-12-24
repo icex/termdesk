@@ -125,7 +125,8 @@ Everything that `View()` calls must cope with a screen of one cell
 
 - dtach-style client/server over Unix sockets.
 - TLV framing: `I` input, `O` output, `R` resize, `D` detach, `S` redraw. Restarts:
-  `U` go on as another build, `H` hello of the app, `E` result.
+  `U` go on as another build, `H` hello of the app, `Y` ready for the end of the input,
+  `E` result.
 - Requests to a running session go to its control socket `<session>.ctl`. A connection
   to the main socket takes the place of the attached client.
 - Detach via prefix+d → server writes OSC `\x1b]666;detach\x07`.
@@ -164,6 +165,16 @@ inherited.
   (`session/server_restart.go`). Until its exec each process goes on if something fails.
   After the exec nothing can bring programs back, so whatever can fail belongs into the
   check.
+- What the user types or pastes meanwhile must arrive once, whole and with the same
+  meaning: a paste that is cut turns into typed Enters. So the server holds the input
+  (`holdInput`), but never within a key or a paste, and refuses if a paste does not end.
+  Bubble Tea reads ahead: the restart begins only when the app gets the report of the
+  mode `session.InputEnd`, which the server writes behind the last input
+  (`restarts.filter`). `inputStream` uses the decoder of the app, to agree with it on
+  where a key ends.
+- The client leaves between two keys and gives its successor the terminal as it is: raw,
+  in the modes of the app. Don't reset or probe the terminal in between, bracketed paste
+  must stay on. `termModes.replay()` therefore also sends what the app has switched off.
 - What is not in `handover.App` or `handover.Terminal` is lost in a restart. New state of
   a model or a terminal that must survive needs a field there, in the capture and in the
   restore. Fields of `window.Window` come along by themselves.

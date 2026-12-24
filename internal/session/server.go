@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/creack/pty"
 	"github.com/icex/termdesk/internal/clientenv"
 	"github.com/icex/termdesk/internal/fileutil"
@@ -41,6 +42,7 @@ type Server struct {
 
 	ptmx  *os.File    // master side of the PTY
 	ptyMu sync.Mutex  // protects ptmx.Write and pty.Setsize calls
+	input inputStream // what the clients have sent; guarded by ptyMu
 	proc  *os.Process // the child termdesk --app process
 
 	listener *net.UnixListener
@@ -337,6 +339,7 @@ func (s *Server) handleClient(conn net.Conn) {
 		typ, payload, err := ReadMsg(conn)
 		if err != nil {
 			s.disconnectIfCurrent(conn)
+			s.endPaste()
 			return
 		}
 
@@ -344,6 +347,7 @@ func (s *Server) handleClient(conn net.Conn) {
 		case MsgInput:
 			s.ptyMu.Lock()
 			s.ptmx.Write(payload)
+			s.input.track(payload)
 			s.ptyMu.Unlock()
 
 		case MsgResize:
@@ -365,8 +369,25 @@ func (s *Server) handleClient(conn net.Conn) {
 
 		case MsgDetach:
 			s.disconnectIfCurrent(conn)
+			s.endPaste()
+			return
+
+		case MsgRestart:
+			// A paste goes on when it connects again.
+			s.disconnectIfCurrent(conn)
 			return
 		}
+	}
+}
+
+// endPaste ends a paste of a client that is gone. For the app everything else would
+// be a part of it, whoever types it.
+func (s *Server) endPaste() {
+	s.ptyMu.Lock()
+	defer s.ptyMu.Unlock()
+	if s.input.pasting {
+		s.ptmx.WriteString(ansi.BracketedPasteEnd)
+		s.input.track([]byte(ansi.BracketedPasteEnd))
 	}
 }
 

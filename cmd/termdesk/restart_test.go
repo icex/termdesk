@@ -2,23 +2,27 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/cvt"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/creack/pty"
 
+	"github.com/icex/termdesk/internal/app"
 	"github.com/icex/termdesk/internal/clientenv"
 	"github.com/icex/termdesk/internal/handover"
 	"github.com/icex/termdesk/internal/session"
@@ -223,9 +227,10 @@ func TestRestartCommandFindsSession(t *testing.T) {
 	}
 }
 
-func TestCheckOfServerState(t *testing.T) {
+func TestCheckOfOtherStates(t *testing.T) {
 	for name, state := range map[string]handover.State{
 		"server": {Server: &handover.Server{Pty: 5}},
+		"client": {Client: &handover.Client{Sync: true}},
 		"empty":  {},
 	} {
 		path, err := handover.Save(t.TempDir(), state)
@@ -235,8 +240,86 @@ func TestCheckOfServerState(t *testing.T) {
 		cmd := exec.Command(os.Args[0], "--check-handover", path)
 		cmd.Env = append(os.Environ(), testRunsMain+"=1")
 		out, err := cmd.Output()
-		if accepted := err == nil && string(out) == handover.Accepted; accepted != (name == "server") {
+		if accepted := err == nil && string(out) == handover.Accepted; accepted != (name != "empty") {
 			t.Errorf("%s: got %q, %v", name, out, err)
 		}
+	}
+}
+
+// history is a model that notes what it gets.
+type history struct{ got *[]string }
+
+func (h history) Init() tea.Cmd  { return nil }
+func (h history) View() tea.View { return tea.NewView("") }
+
+func (h history) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		time.Sleep(time.Millisecond) // more is read in the meantime
+		*h.got = append(*h.got, msg.String())
+		if msg.String() == "q" {
+			return h, tea.Quit
+		}
+	case tea.PasteMsg:
+		*h.got = append(*h.got, msg.Content)
+	case tea.ModeReportMsg:
+		*h.got = append(*h.got, "a report")
+	case app.RestartMsg:
+		*h.got = append(*h.got, "restart")
+		msg.Failed <- errors.New("no such build")
+	}
+	return h, nil
+}
+
+// Bubble Tea reads ahead, and what it has read is lost with it.
+func TestRestartComesAfterEarlierInput(t *testing.T) {
+	in, keyboard, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer keyboard.Close()
+	var r restarts
+	var got []string
+	p := tea.NewProgram(history{&got}, tea.WithInput(in), tea.WithOutput(io.Discard), tea.WithFilter(r.filter))
+	ended := make(chan error, 1)
+	go func() {
+		_, err := p.Run()
+		ended <- err
+	}()
+	mark := ansi.ReportMode(session.InputEnd, ansi.ModeNotRecognized)
+	err = r.request("/some/build", func() error {
+		_, err := keyboard.WriteString(strings.Repeat("k", 100) + "\x1b[200~text\x1b[201~\x1b" + mark)
+		return err
+	})
+	if err == nil || err.Error() != "no such build" {
+		t.Errorf("got %v", err)
+	}
+	keyboard.WriteString(mark + "q") // nobody has asked for that one
+	if err := <-ended; err != nil {
+		t.Error(err)
+	}
+	if want := append(slices.Repeat([]string{"k"}, 100), "text", "esc", "restart", "q"); !slices.Equal(got, want) {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestRestartDoesNotWaitForever(t *testing.T) {
+	defer func(d time.Duration) { inputTimeout = d }(inputTimeout)
+	inputTimeout = 20 * time.Millisecond
+	var r restarts
+	if err := r.request("/some/build", func() error { return nil }); err == nil || err.Error() != "the desktop is busy" {
+		t.Errorf("got %v", err)
+	}
+	mark := tea.ModeReportMsg{Mode: session.InputEnd}
+	if msg := r.filter(nil, mark); msg != nil {
+		t.Errorf("begins although it was given up: %#v", msg)
+	}
+	err := r.request("/some/build", func() error {
+		restart := r.filter(nil, mark).(app.RestartMsg)
+		time.AfterFunc(5*inputTimeout, func() { restart.Failed <- errors.New("no such build") })
+		return nil
+	})
+	if err == nil || err.Error() != "no such build" {
+		t.Errorf("one that has begun ends with %v", err)
 	}
 }

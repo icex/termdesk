@@ -20,6 +20,7 @@ import struct
 import subprocess
 import tempfile
 import termios
+import threading
 import time
 
 REPO = Path(__file__).resolve().parents[1]
@@ -567,6 +568,67 @@ def check_restart(root, first, second, incompatible):
         d.close()
 
 
+# Notes what it gets.
+INPUT_LOG = """
+import os, tty
+tty.setraw(0)
+os.write(1, b'\\x1b[?2004h')
+print('started', file=open('log.started', 'w'))
+with open('log.input', 'ab', 0) as log:
+    while True:
+        log.write(os.read(0, 65536))
+"""
+
+
+def check_input_during_restart(root, first, second):
+    """What the user types and pastes meanwhile arrives once, in order, and pasted
+    text does not become keys."""
+    d = Desktop(first, root / 'input')
+    typed, stop = bytearray(), threading.Event()
+
+    def type_along():
+        n = 0
+        while not stop.is_set():
+            n += 1
+            pieces = [b'%d' % int(digit) for digit in str(n)] + [b'.']
+            if n % 15 == 0:
+                text = b''.join(b'line %d of paste %d\r' % (line, n) for line in range(200))
+                paste = b'\x1b[200~' + text + b'\x1b[201~'
+                pieces = [paste[i:i+100] for i in range(0, len(paste), 100)]
+            for piece in pieces:
+                os.write(d.client.fd, piece)
+                typed.extend(piece)
+                time.sleep(0.001)
+
+    user = threading.Thread(target=type_along)
+    try:
+        for i in range(4):  # a full history makes the switch take longer
+            d.open_window(f'full {i}', f'seq 12000; echo done > full{i}')
+            d.file(f'full{i}')
+        (d.root / 'log.py').write_text(INPUT_LOG)
+        d.open_window('log', 'exec python3 log.py')
+        d.file('log.started')
+        user.start()
+        for build in (second, first) * 4:
+            code, said = d.run(build, 'restart', 'desk')
+            assert (code, said) == (0, 'Restarted session "desk"\n'), f'{code} {said}'
+            d.client.drain(0.2)
+        stop.set()
+        while user.is_alive():
+            d.client.drain(0.02)
+        log = d.root / 'log.input'
+        d.keys(b'the end')
+        typed.extend(b'the end')
+        d.wait(lambda: log.read_bytes().endswith(b'the end'), 'the last keys do not arrive')
+        got = log.read_bytes()
+        same = len(os.path.commonprefix([got, bytes(typed)]))
+        assert got == typed, f'{len(typed)} bytes typed, {len(got)} arrived; after {same} of them ' \
+            f'{bytes(typed[same:same+60])} became {got[same:same+60]}'
+    finally:
+        stop.set()
+        d.close()
+
+
 def check_restart_of_old_session(root, old, new):
     """The session of a build that knows no restart is left alone."""
     d = Desktop(old, root / 'old')
@@ -790,6 +852,8 @@ def main():
         if Path('/proc/self/exe').exists():
             second = root / 'td-second'
             subprocess.run(['go', 'build', '-ldflags=-s -w', '-o', second, './cmd/termdesk'], cwd=REPO, check=True)
+            check_input_during_restart(root, binary, second)
+            results.append('keys and pastes during restarts arrive unchanged')
             check_restart(root, binary, second, build_incompatible(root))
             results.append('programs go on while the build is replaced')
             if old := build_old(root):

@@ -121,6 +121,9 @@ func main() {
 			if len(os.Args) > 2 {
 				name = os.Args[2]
 			}
+			if resume := resumeFile(os.Args[2:]); resume != "" {
+				sess = resumedClient{sess, resume}
+			}
 			attachSession(sess, name)
 			return
 		case "kill":
@@ -196,8 +199,10 @@ func runApp(resume string) {
 	// including markers and payloads fragmented across reads.
 	// Color profile is auto-detected from COLORTERM env var set by the
 	// session server (preserves the connecting client's capabilities).
+	var restarts restarts
 	opts := []tea.ProgramOption{
 		tea.WithEnvironment(append(os.Environ(), "SSH_TTY=/dev/pts/proxy")),
+		tea.WithFilter(restarts.filter),
 	}
 	// Force TrueColor only when COLORTERM confirms support; otherwise let
 	// Bubble Tea auto-detect from TERM/COLORTERM (supports 256-color etc).
@@ -222,7 +227,7 @@ func runApp(resume string) {
 			p.Send(tea.ModeReportMsg{Mode: ansi.ModeUnicodeCore, Value: ansi.ModeReset})
 		}()
 	}
-	go awaitRestart(p)
+	go session.AwaitRestart(restarts.request)
 	_, err := p.Run()
 	widget.StopCommands()
 	if err != nil {

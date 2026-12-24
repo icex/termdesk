@@ -22,6 +22,7 @@ import (
 type State struct {
 	App    *App
 	Server *Server
+	Client *Client
 }
 
 // Save writes a state to a new private file in dir.

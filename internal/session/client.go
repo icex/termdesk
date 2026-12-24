@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/term"
+	"golang.org/x/sys/unix"
+
 	"github.com/icex/termdesk/internal/clientenv"
 	"github.com/icex/termdesk/internal/handover"
 	"github.com/icex/termdesk/internal/logging"
@@ -27,7 +29,24 @@ func Attach(name string) error {
 	if err := validateSocketDir(); err != nil {
 		return err
 	}
+	return attach(name, nil)
+}
 
+// ResumeClient goes on in the process of a client that has saved its state in a
+// file. The terminal is as that has left it, in the modes of the app.
+func ResumeClient(name, stateFile string) error {
+	state, err := handover.Load(stateFile)
+	if err != nil {
+		return err
+	}
+	if state.Client == nil {
+		return errors.New("the state is not that of a client")
+	}
+	return attach(name, state.Client)
+}
+
+// attach does the work of Attach, or goes on with that of an old client.
+func attach(name string, old *handover.Client) error {
 	// At a logout, or when the terminal is closed, detach as usual instead of
 	// leaving the terminal in the modes of the app.
 	sigStop := make(chan os.Signal, 1)
@@ -41,9 +60,19 @@ func Attach(name string) error {
 	if err != nil {
 		return fmt.Errorf("raw mode: %w", err)
 	}
+	if old != nil {
+		oldState.Termios = old.Terminal
+	}
 
-	conn, err := net.Dial("unix", SocketPath(name))
+	var conn net.Conn
+	stopped, stop, err := os.Pipe()
+	if err == nil {
+		conn, err = net.Dial("unix", SocketPath(name))
+	}
 	if err != nil {
+		if old != nil {
+			resetTerminal(os.Stdout)
+		}
 		term.Restore(fd, oldState)
 		return fmt.Errorf("cannot connect to session %q: %w", name, err)
 	}
@@ -60,42 +89,56 @@ func Attach(name string) error {
 	// Probe the terminal for mode 2026 (synchronized output) support.
 	// Must be done AFTER raw mode (so we can read the response) and
 	// BEFORE starting the I/O goroutines (so the response isn't consumed
-	// by clientWriteLoop).
-	termHasSync := probeSync2026(os.Stdin, os.Stdout)
+	// by clientWriteLoop). It takes what the user types meanwhile, so do not
+	// ask again after a restart.
+	state := handover.Client{Terminal: oldState.Termios}
+	if old != nil {
+		state.Sync = old.Sync
+	} else {
+		state.Sync = probeSync2026(os.Stdin, os.Stdout)
+	}
 
 	// Handle SIGWINCH for resize forwarding
 	sigWinch := make(chan os.Signal, 1)
 	signal.Notify(sigWinch, syscall.SIGWINCH)
 
-	done := make(chan error, 2)
-
 	// Read from server, write to stdout
+	shown := make(chan error, 1)
 	go func() {
-		done <- clientReadLoop(conn, os.Stdout, termHasSync)
+		shown <- clientReadLoop(conn, os.Stdout, state.Sync)
 	}()
 
 	// Handle SIGWINCH in its own goroutine so resize is forwarded
-	// immediately, even when stdin.Read() is blocking (which it always
-	// is when the user isn't typing). Without this, resize only takes
-	// effect after the next keystroke/click.
+	// immediately, even while the user isn't typing. Without this, resize
+	// only takes effect after the next keystroke/click.
 	go func() {
 		for range sigWinch {
 			sendCurrentSize(conn)
 		}
 	}()
 
-	// Read from stdin, write to server.
-	// Note: clientWriteLoop may leak until process exit since os.Stdin.Read()
-	// cannot be interrupted. This is acceptable as Attach() is the last call
-	// before process exit in normal usage.
+	// Read from stdin, write to server
+	typed := make(chan error, 1)
 	go func() {
-		done <- clientWriteLoop(os.Stdin, conn)
+		typed <- clientWriteLoop(os.Stdin, conn, stopped)
 	}()
 
 	select {
-	case err = <-done:
+	case err = <-shown:
+	case err = <-typed:
 	case <-sigStop:
 		signal.Stop(sigStop) // a second signal ends a client that is stuck
+	}
+
+	var next goOnAs
+	if errors.As(err, &next) {
+		// What has been read here must arrive, the next client reads the rest.
+		stop.Close()
+		select {
+		case <-typed:
+		case <-time.After(time.Second): // the server does not wait longer
+		}
+		WriteMsg(conn, MsgRestart, nil)
 	}
 
 	// Close connection first to stop both goroutines — prevents the read
@@ -104,22 +147,22 @@ func Attach(name string) error {
 	close(sigWinch) // unblocks the for-range goroutine
 	conn.Close()
 
-	// Give the read goroutine a moment to drain and exit
-	time.Sleep(20 * time.Millisecond)
+	if next != "" {
+		err = goOn(name, string(next), state)
+	} else {
+		if err != nil {
+			logging.Info("connection to session %q: %v", name, err)
+			err = nil
+		}
+		// Give the read goroutine a moment to drain and exit
+		time.Sleep(20 * time.Millisecond)
+	}
 
 	// Reset terminal state: undo everything the BT app has enabled.
 	resetTerminal(os.Stdout)
 
 	// Restore terminal (raw → cooked mode)
 	term.Restore(fd, oldState)
-
-	var next goOnAs
-	if errors.As(err, &next) {
-		err = handover.Exec(string(next), []string{"attach", name}, nil)
-	} else if err != nil {
-		logging.Info("connection to session %q: %v", name, err)
-		err = nil
-	}
 
 	// A server that ends removes its socket before it disconnects the client.
 	// If the session is still there, the user has detached, another client has
@@ -132,19 +175,37 @@ func Attach(name string) error {
 	return err
 }
 
+// goOn makes another build go on as the client, in this process. It returns only if
+// that fails. The terminal stays in the modes of the app: what the user types now
+// must mean the same as before, and a paste needs its marks.
+func goOn(name, binary string, state handover.Client) error {
+	os.Stdout.WriteString(endOutput)
+	path, err := handover.Save(SocketDir(), handover.State{Client: &state})
+	if err != nil {
+		return err
+	}
+	defer os.Remove(path)
+	if err := handover.Check(binary, path); err != nil {
+		return err
+	}
+	return handover.Exec(binary, []string{"attach", name, "--resume", path}, nil)
+}
+
 // goOnAs is how the read loop ends when the server wants another build to go on
 // as the client: the path of the build.
 type goOnAs string
 
 func (binary goOnAs) Error() string { return "go on as " + string(binary) }
 
+// endOutput ends what a replaced client may have been cut off in: an image, a frame,
+// a link, colored text, or a scroll region.
+const endOutput = "\x1b\\\x1b[?2026l\x1b]8;;\x1b\\\x1b[m\x1b[r"
+
 // resetTerminal writes ANSI escape sequences to undo the modes enabled by
 // the Bubble Tea app: alt screen, keyboard protocols, mouse tracking, focus
 // reports, bracketed paste, custom colors, and the cursor.
 func resetTerminal(f *os.File) {
-	var seq []byte
-	// A replaced client may have been cut off inside a frame or an image.
-	seq = append(seq, "\x1b\\\x1b[?2026l"...)
+	seq := []byte(endOutput)
 	seq = append(seq, "\x1b[>4m"...) // reset modifyOtherKeys
 	// The alt screen has its own stack of Kitty keyboard flags, so clear them
 	// before leaving it. Sessions older than Bubble Tea 2.0.9 set the flags
@@ -256,6 +317,9 @@ func clientReadLoopSync(conn net.Conn, out *os.File) error {
 			}
 			mu.Unlock()
 		case MsgRestart:
+			mu.Lock()
+			buf.WriteTo(out)
+			mu.Unlock()
 			return goOnAs(payload)
 		}
 	}
@@ -317,6 +381,9 @@ func clientReadLoopBasic(conn net.Conn, out *os.File) error {
 			}
 			mu.Unlock()
 		case MsgRestart:
+			mu.Lock()
+			basicFlush(&buf, out, &lastFlush)
+			mu.Unlock()
 			return goOnAs(payload)
 		}
 	}
@@ -337,20 +404,43 @@ func basicFlush(buf *bytes.Buffer, out *os.File, lastFlush *time.Time) {
 	*lastFlush = time.Now()
 }
 
-// clientWriteLoop reads from stdin and sends to the server.
-func clientWriteLoop(in *os.File, conn net.Conn) error {
+// clientWriteLoop reads from stdin and sends to the server. Once the other end of
+// stop is closed, it returns where another client can go on: the app does not wait
+// for the rest of a key until that is there.
+func clientWriteLoop(in *os.File, conn net.Conn, stop *os.File) error {
+	defer stop.Close() // not earlier, by the garbage collector
 	buf := make([]byte, 4096)
-	for {
+	var sent inputStream
+	forward := func() error {
 		n, err := in.Read(buf)
 		if n > 0 {
 			if err := WriteMsg(conn, MsgInput, buf[:n]); err != nil {
 				return err
 			}
+			sent.track(buf[:n])
 		}
-		if err != nil {
+		return err
+	}
+	fds := []unix.PollFd{{Fd: int32(in.Fd()), Events: unix.POLLIN}, {Fd: int32(stop.Fd()), Events: unix.POLLIN}}
+	for {
+		if _, err := unix.Poll(fds, -1); err == unix.EINTR {
+			continue
+		}
+		if fds[1].Revents != 0 {
+			break
+		}
+		if err := forward(); err != nil {
 			return err
 		}
 	}
+	for sent.torn() {
+		if n, _ := unix.Poll(fds[:1], 10); n > 0 {
+			if err := forward(); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func sendCurrentSize(conn net.Conn) {

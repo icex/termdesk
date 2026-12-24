@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"sync/atomic"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -30,7 +32,7 @@ func checkHandover(path string) error {
 	if err != nil {
 		return err
 	}
-	if s.App == nil && s.Server == nil {
+	if s.App == nil && s.Server == nil && s.Client == nil {
 		return errors.New("the state is empty")
 	}
 	if s.App != nil {
@@ -55,16 +57,45 @@ func restartSession(name string) {
 	fmt.Printf("Restarted session %q\n", name)
 }
 
-// awaitRestart makes another build go on as the app when the session is restarted.
-func awaitRestart(p *tea.Program) {
-	session.AwaitRestart(func(binary string) error {
-		failed := make(chan error, 1)
-		p.Send(app.RestartMsg{
-			Start:  func(s handover.App) error { return execApp(binary, s) },
-			Failed: failed,
-		})
-		return <-failed
+// inputTimeout is how long the app may take to handle what was typed before a restart.
+var inputTimeout = 5 * time.Second
+
+// restarts are the requests of the server for another build to go on as the app.
+type restarts struct {
+	next atomic.Pointer[app.RestartMsg] // begins at the end of the input
+}
+
+// request makes another build go on as the app. It returns only if that fails.
+func (r *restarts) request(binary string, ready func() error) error {
+	failed := make(chan error, 1)
+	r.next.Store(&app.RestartMsg{
+		Start:  func(s handover.App) error { return execApp(binary, s) },
+		Failed: failed,
 	})
+	if err := ready(); err != nil {
+		return err
+	}
+	select {
+	case err := <-failed:
+		return err
+	case <-time.After(inputTimeout):
+		if r.next.Swap(nil) != nil {
+			return errors.New("the desktop is busy")
+		}
+		return <-failed
+	}
+}
+
+// filter lets a restart begin when the app gets the report that marks the end of its
+// input. Bubble Tea reads ahead, but by then everything typed before has been handled.
+func (r *restarts) filter(_ tea.Model, msg tea.Msg) tea.Msg {
+	if report, ok := msg.(tea.ModeReportMsg); !ok || report.Mode != session.InputEnd {
+		return msg
+	}
+	if restart := r.next.Swap(nil); restart != nil {
+		return *restart
+	}
+	return nil
 }
 
 // execApp makes another build go on as the app, in this process. It returns only
@@ -96,3 +127,11 @@ func resumedApp(path string) (app.Model, error) {
 	fmt.Print("\x1b\\\x1b]8;;\x1b\\\x1b[m")
 	return app.NewResumed(*s.App, terminal.Adopt), nil
 }
+
+// resumedClient goes on with the state in a file when it attaches to a session.
+type resumedClient struct {
+	session.Adapter
+	resume string
+}
+
+func (c resumedClient) Attach(name string) error { return session.ResumeClient(name, c.resume) }

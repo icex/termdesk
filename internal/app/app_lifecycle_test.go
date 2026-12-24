@@ -566,3 +566,23 @@ func TestInputModeAfterWorkspaceSwitch(t *testing.T) {
 	waitSaved(t, first, start)
 	check("in a new workspace", ModeNormal)
 }
+
+func TestSwitchToUnreadableWorkspaceKeepsItsFile(t *testing.T) {
+	d := newLiveDesk(t)
+	d.inWorkspace()
+	dir := t.TempDir()
+	path := workspace.GetWorkspacePath(dir)
+	const damaged = "version = 99\nmy windows, damaged by a bad edit\n"
+	if err := os.WriteFile(path, []byte(damaged), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.switchTo(dir)
+	d.openWindow("/bin/sh")
+
+	if err := workspace.SaveWorkspace(d.m.captureWorkspaceState(), d.m.workspaceProjectDir()); err == nil {
+		t.Error("the auto-save was not refused")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != damaged {
+		t.Errorf("the unreadable file was replaced with %q (%v)", data, err)
+	}
+}

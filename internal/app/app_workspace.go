@@ -686,7 +686,7 @@ func (m *Model) switchToWorkspace(workspacePath string) tea.Cmd {
 				recordWorkspaceAccess(workspacePath)
 			}
 		} else if err != nil {
-			m.notifications.Push("Load Failed", fmt.Sprintf("Could not load workspace %s: %s", wsName, err.Error()), notification.Error)
+			m.blockUnreadableWorkspace(workspacePath, err)
 		}
 	}
 

@@ -1152,6 +1152,10 @@ func TestCaptureWorkspaceStateClipboardTruncation(t *testing.T) {
 	if !strings.HasSuffix(state.Clipboard[0], "... [truncated]") {
 		t.Error("expected truncated suffix on long clipboard item")
 	}
+	m.clipboard.Copy("ab" + strings.Repeat("漢", 400)) // 3 bytes each
+	if got, want := m.captureWorkspaceState().Clipboard[0], "ab"+strings.Repeat("漢", 332)+"... [truncated]"; got != want {
+		t.Errorf("a character is cut: %q", got[990:])
+	}
 }
 
 func TestCaptureWorkspaceStateFallbackCommand(t *testing.T) {

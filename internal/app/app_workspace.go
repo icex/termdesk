@@ -223,9 +223,9 @@ func (m *Model) captureWorkspaceState() workspace.WorkspaceState {
 	if m.clipboard != nil {
 		rawHistory := m.clipboard.GetHistory()
 		for _, item := range rawHistory {
-			// Limit each clipboard item to 1000 characters
+			// Limit each clipboard item to 1000 bytes, without half a character
 			if len(item) > 1000 {
-				item = item[:1000] + "... [truncated]"
+				item = strings.ToValidUTF8(item[:1000], "") + "... [truncated]"
 			}
 			state.Clipboard = append(state.Clipboard, item)
 		}

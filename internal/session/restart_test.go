@@ -306,8 +306,10 @@ func TestRestartKeepsAppAndSocket(t *testing.T) {
 		for _, pid := range []int{s.server.Process.Pid, s.app} {
 			links, _ := filepath.Glob(fmt.Sprintf("/proc/%d/fd/*", pid))
 			for _, link := range links {
-				file, _ := os.Readlink(link)
-				files = append(files, number.ReplaceAllString(file, "N"))
+				// What has just been closed does not count, nor do the notes of the app.
+				if file, err := os.Readlink(link); err == nil && file != os.Getenv(logVar) {
+					files = append(files, number.ReplaceAllString(file, "N"))
+				}
 			}
 		}
 		slices.Sort(files)

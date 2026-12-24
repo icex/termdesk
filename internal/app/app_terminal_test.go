@@ -552,9 +552,13 @@ func TestHasActiveOverlayWorkspacePicker(t *testing.T) {
 
 func TestHasActiveOverlayContextMenu(t *testing.T) {
 	m := setupReadyModel()
-	m.contextMenu = &contextmenu.Menu{}
+	m.contextMenu = &contextmenu.Menu{Visible: true}
 	if !m.hasActiveOverlay() {
-		t.Error("expected active overlay when context menu is set")
+		t.Error("expected active overlay when context menu is visible")
+	}
+	m.contextMenu.Hide()
+	if m.hasActiveOverlay() {
+		t.Error("expected no active overlay after the context menu closed")
 	}
 }
 

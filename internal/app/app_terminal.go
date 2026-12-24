@@ -1274,7 +1274,7 @@ func (m *Model) pruneStaleKittyOnly() {
 	if m.kittyPass == nil || !m.kittyPass.HasPlacements() {
 		return
 	}
-	if m.hasImageBlockingOverlay() || m.imageState.hidden {
+	if m.hasActiveOverlay() || m.imageState.hidden {
 		return
 	}
 	evicted := m.kittyPass.PruneStalePlacements(func(winID string, p *terminal.KittyPlacement) bool {
@@ -1296,11 +1296,9 @@ func (m *Model) refreshKittyPlacements() {
 		return
 	}
 
-	// Hide all Kitty images when a fullscreen overlay is active (dialogs,
-	// launcher, settings, etc.). Kitty images render at z=10 (above text)
-	// and would cover UI overlays. Context menus excluded — they're small
-	// title-bar popups that don't overlap with content-area images.
-	if m.hasImageBlockingOverlay() {
+	// Hide all Kitty images when an overlay is active (dialogs, launcher,
+	// settings, menus). They render at z=10 (above text) and would cover it.
+	if m.hasActiveOverlay() {
 		m.kittyPass.HideAllPlacements()
 		if out := m.kittyPass.FlushPending(); len(out) > 0 {
 			m.kittyPending.data = append(m.kittyPending.data, out...)
@@ -1408,7 +1406,7 @@ func (m *Model) refreshImagePlacements() {
 	}
 
 	// Don't render during overlays — images would cover them.
-	if m.hasImageBlockingOverlay() {
+	if m.hasActiveOverlay() {
 		return
 	}
 
@@ -1477,6 +1475,8 @@ func (m *Model) refreshImagePlacements() {
 }
 
 // hasActiveOverlay returns true when any overlay/dialog is blocking the view.
+// Images are hidden meanwhile, even for small menus: Kitty draws them above the
+// text, and sixel and iTerm2 images are sent after the frame.
 func (m *Model) hasActiveOverlay() bool {
 	return m.modal != nil ||
 		m.confirmClose != nil ||
@@ -1490,26 +1490,7 @@ func (m *Model) hasActiveOverlay() bool {
 		m.clipboard.Visible ||
 		m.notifications.CenterVisible() ||
 		m.workspacePickerVisible ||
-		m.contextMenu != nil
-}
-
-// hasImageBlockingOverlay returns true for overlays that should hide images.
-// Includes context menus because both Kitty (z=10) and sixel (re-rendered
-// after frame) would appear ON TOP of the menu, making it unreadable.
-func (m *Model) hasImageBlockingOverlay() bool {
-	return m.modal != nil ||
-		m.confirmClose != nil ||
-		m.renameDialog != nil ||
-		m.bufferNameDialog != nil ||
-		m.newWorkspaceDialog != nil ||
-		m.themePicker != nil ||
-		m.launcher.Visible ||
-		m.exposeMode ||
-		m.settings.Visible ||
-		m.clipboard.Visible ||
-		m.notifications.CenterVisible() ||
-		m.workspacePickerVisible ||
-		m.contextMenu != nil
+		(m.contextMenu != nil && m.contextMenu.Visible)
 }
 
 // closeAllTerminals closes all active terminals.

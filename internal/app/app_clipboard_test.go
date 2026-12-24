@@ -1,7 +1,9 @@
 package app
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/icex/termdesk/internal/terminal"
@@ -112,5 +114,36 @@ func TestEmptyClipboardReplyDoesNotPasteStaleFallback(t *testing.T) {
 	m = updated.(Model)
 	if len(m.notifications.History()) != 1 {
 		t.Fatal("empty clipboard was not reported exactly once")
+	}
+}
+
+// A closed context menu stays allocated. While it counted as an overlay, one
+// right-click blocked pasting and hid images for the rest of the session.
+func TestPasteFromContextMenu(t *testing.T) {
+	m := clipboardModel(t)
+	term := m.pasteTarget()
+	go term.ReadPtyLoop()
+	m.inputMode = ModeCopy
+	updated, _ := m.Update(tea.MouseClickMsg{X: 5, Y: 5, Button: tea.MouseRight})
+	m = updated.(Model)
+	for i, item := range m.contextMenu.Items {
+		if item.Action == "paste" {
+			updated, _ = m.Update(tea.MouseClickMsg{X: m.contextMenu.X + 2, Y: m.contextMenu.Y + 1 + i, Button: tea.MouseLeft})
+			m = updated.(Model)
+			break
+		}
+	}
+	if m.pasteRequest == nil {
+		t.Fatal("the menu entry did not request a paste")
+	}
+	if m.hasActiveOverlay() {
+		t.Error("the closed menu still counts as an overlay")
+	}
+	updated, _ = m.Update(tea.ClipboardMsg{Content: "from the menu", Selection: 'c'})
+	m = updated.(Model)
+	for deadline := time.Now().Add(3 * time.Second); !strings.Contains(term.Render(), "from the menu"); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the text did not reach the terminal")
+		}
 	}
 }

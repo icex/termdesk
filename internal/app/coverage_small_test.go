@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/icex/termdesk/internal/contextmenu"
 	"github.com/icex/termdesk/internal/launcher"
 	"github.com/icex/termdesk/internal/terminal"
 	"github.com/icex/termdesk/internal/window"
@@ -174,81 +173,6 @@ func TestCSCloseQuakeTerminal(t *testing.T) {
 	}
 	if m.terminals[quakeTermID] != nil {
 		t.Error("expected quake entry removed from terminals map")
-	}
-}
-
-// ══════════════════════════════════════════════
-// hasImageBlockingOverlay
-// ══════════════════════════════════════════════
-
-func TestCSHasImageBlockingOverlayNone(t *testing.T) {
-	m := setupReadyModel()
-	if m.hasImageBlockingOverlay() {
-		t.Error("expected false with no overlays")
-	}
-}
-
-func TestCSHasImageBlockingOverlayModal(t *testing.T) {
-	m := setupReadyModel()
-	m.modal = &ModalOverlay{Title: "test"}
-	if !m.hasImageBlockingOverlay() {
-		t.Error("expected true with modal")
-	}
-}
-
-func TestCSHasImageBlockingOverlayConfirmClose(t *testing.T) {
-	m := setupReadyModel()
-	m.confirmClose = &ConfirmDialog{}
-	if !m.hasImageBlockingOverlay() {
-		t.Error("expected true with confirmClose")
-	}
-}
-
-func TestCSHasImageBlockingOverlayLauncher(t *testing.T) {
-	m := setupReadyModel()
-	m.launcher.Visible = true
-	if !m.hasImageBlockingOverlay() {
-		t.Error("expected true with launcher visible")
-	}
-}
-
-func TestCSHasImageBlockingOverlayExpose(t *testing.T) {
-	m := setupReadyModel()
-	m.exposeMode = true
-	if !m.hasImageBlockingOverlay() {
-		t.Error("expected true with expose mode")
-	}
-}
-
-func TestCSHasImageBlockingOverlaySettings(t *testing.T) {
-	m := setupReadyModel()
-	m.settings.Visible = true
-	if !m.hasImageBlockingOverlay() {
-		t.Error("expected true with settings visible")
-	}
-}
-
-func TestCSHasImageBlockingOverlayClipboard(t *testing.T) {
-	m := setupReadyModel()
-	m.clipboard.Visible = true
-	if !m.hasImageBlockingOverlay() {
-		t.Error("expected true with clipboard visible")
-	}
-}
-
-func TestCSHasImageBlockingOverlayWorkspacePicker(t *testing.T) {
-	m := setupReadyModel()
-	m.workspacePickerVisible = true
-	if !m.hasImageBlockingOverlay() {
-		t.Error("expected true with workspace picker visible")
-	}
-}
-
-func TestCSHasImageBlockingOverlayContextMenu(t *testing.T) {
-	m := setupReadyModel()
-	m.contextMenu = &contextmenu.Menu{Visible: true}
-	if !m.hasImageBlockingOverlay() {
-		t.Error("expected true with context menu")
 	}
 }
 

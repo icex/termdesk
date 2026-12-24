@@ -77,9 +77,15 @@ func (f *pasteFilter) filter(input []byte) []byte {
 	f.last = time.Now()
 	out := make([]byte, 0, len(input)+16)
 	report := 0 // where the position in an old mouse report begins
-	for _, b := range input {
+	for i, b := range input {
 		mark := ansi.BracketedPasteStart
 		if !f.pasting {
+			// The decoder holds back an Alt key as long as there is more input, so one that
+			// is held down has no effect. With a second ESC it is the same key, but longer
+			// than what the decoder waits for. These characters begin or end something else.
+			if i > 0 && f.before == ansi.ESC && b < 0x80 && strings.IndexByte("\x1b[]OPX^_\\", b) < 0 {
+				out = append(out, ansi.ESC)
+			}
 			out = append(out, b)
 			if f.before == 0x9b && b == 'M' {
 				report = len(out)

@@ -112,6 +112,7 @@ type pieces struct {
 	*Input
 	keyboard *os.File
 	next     []string
+	plain    bool // without the filter
 }
 
 func (p *pieces) Read(buf []byte) (int, error) {
@@ -125,11 +126,20 @@ func (p *pieces) Read(buf []byte) (int, error) {
 		p.keyboard.WriteString(p.next[0])
 		p.next = p.next[1:]
 	}
+	if p.plain {
+		return p.File.Read(buf)
+	}
 	return p.Input.Read(buf)
 }
 
 // appEvents returns what the app gets for its whole input, which comes in pieces.
-func appEvents(t *testing.T, input ...string) (events []uv.Event) {
+func appEvents(t *testing.T, input ...string) []uv.Event {
+	t.Helper()
+	return decode(t, false, input)
+}
+
+// decode returns what the decoder makes of input, with the filter or without it.
+func decode(t *testing.T, plain bool, input []string) (events []uv.Event) {
 	t.Helper()
 	input = slices.DeleteFunc(slices.Clone(input), func(piece string) bool { return piece == "" })
 	for range 100 {
@@ -138,7 +148,7 @@ func appEvents(t *testing.T, input ...string) (events []uv.Event) {
 			t.Fatal(err)
 		}
 		in, start := NewInput(r), time.Now()
-		events = readEvents(t, in, &pieces{in, keyboard, input})
+		events = readEvents(t, in, &pieces{in, keyboard, input, plain})
 		r.Close()
 		if slices.Contains(input, pause) || time.Since(start) < uv.DefaultEscTimeout {
 			return events
@@ -292,6 +302,75 @@ func TestInputIsPassedOnAtOnce(t *testing.T) {
 		if n, err := in.Read(buf); err != nil || string(buf[:n]) != typed {
 			t.Errorf("%q is read as %q, %v", typed, buf[:n], err)
 		}
+	}
+}
+
+// movingMouse is a terminal in which the user types something and goes on moving the mouse
+// until the app has got it.
+type movingMouse struct {
+	*Input
+	typed string
+	got   chan struct{}
+	moves int
+}
+
+func (m *movingMouse) Read(buf []byte) (int, error) {
+	input := m.typed
+	if m.typed = "\x1b[<35;1;1M"; input == m.typed {
+		m.moves++
+		select {
+		case <-m.got:
+			return 0, io.EOF
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	if m.moves > 200 {
+		return 0, io.EOF
+	}
+	return copy(buf, m.pastes.filter([]byte(input))), nil
+}
+
+// The decoder would hold them back as long as there is more input, so a key that is held
+// down would have no effect until it is released.
+func TestAltKeysDoNotWaitForOtherInput(t *testing.T) {
+	for typed, want := range map[string]string{"\x1bb": "alt+b", "\x1b\x7f": "alt+backspace", "\x1b\r": "alt+enter", "\x1bB": "alt+shift+b"} {
+		mouse := &movingMouse{Input: NewInput(nil), typed: typed, got: make(chan struct{})}
+		events := make(chan uv.Event)
+		go func() {
+			defer close(events)
+			uv.NewTerminalReader(mouse, "xterm-256color").StreamEvents(context.Background(), events)
+		}()
+		if got := describe([]uv.Event{<-events}); got != want {
+			t.Errorf("%q: got %s, want %s", typed, got, want)
+		}
+		close(mouse.got)
+		for range events {
+		}
+		if mouse.moves > 100 {
+			t.Errorf("%s comes after %d moves of the mouse", want, mouse.moves)
+		}
+	}
+}
+
+// ESC and a character are an Alt key, but also the beginning of much else, or its end.
+func TestAltKeysKeepTheirMeaning(t *testing.T) {
+	inputs := []string{"\x1bb\x1bb\x1b\x1bb\x1b漢\x1b\xc3\x1b", "\x1b[A\x1b\x1b[A\x1b[1;3A\x1b[98;3u", "\x1bOP\x1b\x1bOP",
+		"\x1b]11;#000001\x1b\\", "\x1bP>|foot\x1b\\", "\x1b_Gi=1;OK\x1b\\", "\x1b[<35;1;1M\x1b[I"}
+	for char := range rune(0x80) {
+		inputs = append(inputs, "\x1b"+string(char))
+	}
+	for _, input := range inputs {
+		for _, next := range []string{"", "k"} {
+			for split := range len(input) + 1 {
+				pieces := []string{input[:split], input[split:] + next}
+				if got, want := appEvents(t, pieces...), decode(t, true, pieces); !reflect.DeepEqual(got, want) {
+					t.Errorf("%q: got %s, want %s", pieces, describe(got), describe(want))
+				}
+			}
+		}
+	}
+	if got := describe(appEvents(t, "\x1b", pause, "b")); got != "esc b" {
+		t.Errorf("Escape and later b: got %s", got)
 	}
 }
 

@@ -2011,6 +2011,11 @@ func (t *Terminal) RestoreBuffer(content string) {
 // Paste respects the application's bracketed-paste mode so pasted newlines do
 // not become Enter keystrokes. Strip embedded terminators from protected paste.
 func (t *Terminal) Paste(text string) {
+	if t.emu != nil {
+		// Keys typed before it are on their way through inputForwardLoop. It has
+		// passed them on when it reads again.
+		_, _ = t.emu.InputPipe().Write(nil)
+	}
 	t.mu.Lock()
 	protected := t.bracketedPaste
 	t.mu.Unlock()

@@ -54,6 +54,12 @@ func (p *scriptedPty) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
+func (p *scriptedPty) input() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return string(p.typed)
+}
+
 func (p *scriptedPty) Resize(rows, cols uint16) error { return nil }
 func (p *scriptedPty) Close() error                   { p.once.Do(func() { close(p.stop) }); return nil }
 func (p *scriptedPty) Signal(os.Signal) error         { return nil }
@@ -228,6 +234,20 @@ func TestLargePasteReachesSlowProgram(t *testing.T) {
 	waitFor(t, "the checksum "+string(want), func() bool {
 		return strings.Contains(tr.CaptureBufferText(), strings.TrimSpace(string(want)))
 	})
+}
+
+func TestPasteStaysBehindKeys(t *testing.T) {
+	p := &scriptedPty{open: true}
+	tr := newScriptedTerminal(t, p, 20, 5)
+	for range 100 {
+		tr.SendKey('k', 0, "k")
+		tr.Paste("paste")
+	}
+	want := strings.Repeat("kpaste", 100)
+	waitFor(t, "the input", func() bool { return len(p.input()) >= len(want) })
+	if got := p.input(); got != want {
+		t.Errorf("the program gets %.60q…, want %.60q…", got, want)
+	}
 }
 
 func TestStateAfterResets(t *testing.T) {

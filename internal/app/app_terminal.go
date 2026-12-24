@@ -465,6 +465,40 @@ func (m *Model) spawnPTYReader(windowID string, term *terminal.Terminal) {
 		return
 	}
 	p := m.progRef.p
+	m.connectTerminal(windowID, term)
+
+	// PTY read loop — reads chunks and feeds to terminal's emuCh.
+	// PtyOutputMsg is NOT sent here; it's sent from the onOutput callback
+	// after the emulator has processed the data.
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				// Only send close on panic — normal path sends its own
+				safeSend(p, PtyClosedMsg{WindowID: windowID, Err: fmt.Errorf("internal panic: %v", r), term: term})
+			}
+		}()
+		readBuf := make([]byte, 32768)
+		for {
+			_, err := term.ReadOnce(readBuf)
+			if err != nil {
+				// Dispatch notification + close in goroutines so we don't
+				// stall the reader exit on BT's unbuffered message channel
+				// (the same pattern used everywhere else in this file).
+				go safeSend(p, PtyOutputMsg{WindowID: windowID})
+				go safeSend(p, PtyClosedMsg{WindowID: windowID, Err: err, term: term})
+				return
+			}
+		}
+	}()
+}
+
+// connectTerminal makes a terminal report its output, bells, copies and images
+// under the given ID. Called again when the ID of a running terminal changes.
+func (m *Model) connectTerminal(windowID string, term *terminal.Terminal) {
+	if m.progRef == nil || m.progRef.p == nil {
+		return
+	}
+	p := m.progRef.p
 
 	// Set up rate-limited notification from emuWriteLoop (fires AFTER emulator
 	// processes data — no more stale snapshot race condition).
@@ -639,35 +673,6 @@ func (m *Model) spawnPTYReader(windowID string, term *terminal.Terminal) {
 			}
 		})
 	}
-
-	// PTY read loop — reads chunks and feeds to terminal's emuCh.
-	// PtyOutputMsg is NOT sent here; it's sent from the onOutput callback
-	// after the emulator has processed the data.
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				// Only send close on panic — normal path sends its own
-				safeSend(p, PtyClosedMsg{WindowID: windowID, Err: fmt.Errorf("internal panic: %v", r), term: term})
-			}
-		}()
-		readBuf := make([]byte, 32768)
-		for {
-			_, err := term.ReadOnce(readBuf)
-			if err != nil {
-				mu.Lock()
-				if pending != nil {
-					pending.Stop()
-				}
-				mu.Unlock()
-				// Dispatch notification + close in goroutines so we don't
-				// stall the reader exit on BT's unbuffered message channel
-				// (the same pattern used everywhere else in this file).
-				go safeSend(p, PtyOutputMsg{WindowID: windowID})
-				go safeSend(p, PtyClosedMsg{WindowID: windowID, Err: err, term: term})
-				return
-			}
-		}
-	}()
 }
 
 // safeSend forwards msg to the tea.Program, swallowing the panic that

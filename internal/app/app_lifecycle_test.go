@@ -717,3 +717,30 @@ func TestLastPaneWithoutTerminal(t *testing.T) {
 		t.Error("the window cannot be closed")
 	}
 }
+
+const kittyImage = `\033_Ga=T,f=24,s=1,v=1,c=4,r=2,i=7;AAAA\033\\`
+
+// The pane that is left becomes the terminal of the window, with its ID.
+func TestLastPaneActsAsItsWindow(t *testing.T) {
+	t.Setenv("TERMDESK_GRAPHICS", "kitty")
+	d := newLiveDesk(t)
+	w := d.openWindow("/bin/sh")
+	pane := d.split()
+	w.FocusedPane = w.ID
+	d.prefix(tea.Key{Code: 'x', Text: "x"})
+	d.waitClosed(w.ID)
+	d.openWindow("/bin/sh") // takes the focus
+
+	d.typeLine(w.ID, "printf '\\a"+kittyImage+"'")
+	d.waitFor("a bell mark", func() bool { return w.HasBell })
+	d.waitFor("the image", d.m.kittyPass.HasPlacements)
+	d.m.refreshKittyPlacements()
+	if !d.m.kittyPass.HasPlacements() {
+		t.Error("the image is gone")
+	}
+
+	d.m.wm.FocusWindow(w.ID)
+	d.closeWindow()
+	d.m = completeAnimations(d.m)
+	d.checkForgotten(w.ID, pane)
+}

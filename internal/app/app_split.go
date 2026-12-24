@@ -161,11 +161,12 @@ func (m *Model) closePane(w *window.Window, termID string) {
 			// Remap: the remaining pane terminal must be keyed by window ID
 			// for compatibility with all existing code paths
 			if term := m.terminals[remainingID]; term != nil {
+				delete(m.terminals, remainingID)
 				m.terminals[w.ID] = term
+				updateKittyGeom(w.ID, w)
+				m.connectTerminal(w.ID, term)
 			}
-			delete(m.terminals, remainingID)
-			delete(m.termCreatedAt, remainingID)
-			delete(m.termHasOutput, remainingID)
+			m.closeTerminal(remainingID) // only forgets what is kept for the old ID
 			// Track redirect so PtyClosedMsg from old goroutine finds the window
 			m.paneRedirect[remainingID] = w.ID
 			// Update any active copy snapshot

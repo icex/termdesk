@@ -29,6 +29,8 @@ func completeAnimations(m Model) Model {
 func setupReadyModel() Model {
 	m := New()
 	m.tour.Skip() // skip tour for tests
+	// The project config is that of this repository, and tests would save into it.
+	m.projectConfig = nil
 	m.width = 120
 	m.height = 40
 	m.wm.SetBounds(120, 40)

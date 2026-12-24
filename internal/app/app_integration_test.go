@@ -1,7 +1,6 @@
 package app
 
 import (
-	"os"
 	"testing"
 	"time"
 
@@ -75,19 +74,10 @@ func TestIntegration_RestoreAndAutosaveNotTinyAfterTransientSize(t *testing.T) {
 	m2.workspaceAutoSave = true
 	m2.workspaceAutoSaveMin = 1
 	m2.lastWorkspaceSave = time.Now().Add(-2 * time.Minute)
+	start := time.Now()
 	updated, _ = m2.Update(WorkspaceAutoSaveMsg{})
 	m2 = updated.(Model)
-	wsPath := workspace.GetWorkspacePath("")
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for {
-		if _, err := os.Stat(wsPath); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("workspace autosave file not written: %s", wsPath)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitSaved(t, "", start)
 
 	loaded, err := workspace.LoadWorkspace("")
 	if err != nil {

@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -568,6 +570,41 @@ func TestPercentParseError(t *testing.T) {
 	// Should silently return without changing display
 	if m.display != "abc" {
 		t.Fatalf("percent parse error: display=%q want %q", m.display, "abc")
+	}
+}
+
+// Every cell must hit the button drawn there, whatever the window size.
+func TestHitButtonMatchesView(t *testing.T) {
+	for _, size := range [][2]int{
+		{38, 20}, // default window
+		{80, 24},
+		{81, 25},
+		{37, 20}, // exactly the calculator
+		{36, 19},
+		{20, 10},
+	} {
+		m := newModel()
+		m.width, m.height = size[0], size[1]
+		for r, row := range buttonGrid {
+			for c, btn := range row {
+				m.hoverR, m.hoverC = r, c
+				screen := uv.NewScreenBuffer(m.width, m.height)
+				uv.NewStyledString(m.View().Content).Draw(screen, screen.Bounds())
+				wrong := 0
+				for y := range m.height {
+					for x := range m.width {
+						drawn := screen.CellAt(x, y).Style.Bg == lipgloss.Color("#585B70") // hovered
+						hitR, hitC, ok := m.hitButton(x, y)
+						if drawn != (ok && hitR == r && hitC == c) {
+							wrong++
+						}
+					}
+				}
+				if wrong > 0 {
+					t.Errorf("%dx%d: %d cells do not match button %s", m.width, m.height, wrong, btn.label)
+				}
+			}
+		}
 	}
 }
 

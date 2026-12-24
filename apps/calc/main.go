@@ -235,15 +235,16 @@ func gridButton(r, c int) *button {
 
 // hitButton checks if screen coords (mx, my) fall on a button.
 func (m model) hitButton(mx, my int) (int, int, bool) {
-	// Compute frame origin
+	// Compute frame origin; a frame larger than the window starts at its corner
 	totalW := gridCols*btnW + (gridCols - 1) + padX*2
-	totalH := displayH + gridRows*btnH + (gridRows - 1) + padY*2 + 2 // +2 for display border
-	originX := (m.width - totalW) / 2
-	originY := (m.height - totalH) / 2
+	frameW := totalW + padX*2 + 2                                        // +2 for border
+	frameH := displayH + 1 + gridRows*btnH + (gridRows - 1) + padY*2 + 2 // +1 for gap below display
+	originX := max(0, (m.width-frameW)/2)
+	originY := max(0, (m.height-frameH)/2)
 
 	// Button grid starts below display
 	gridStartY := originY + displayH + 2 + padY
-	gridStartX := originX + padX
+	gridStartX := originX + 1 + padX
 
 	// Relative position in grid area
 	relX := mx - gridStartX

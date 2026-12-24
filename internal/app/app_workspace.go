@@ -635,8 +635,8 @@ func (m *Model) switchToWorkspace(workspacePath string) tea.Cmd {
 		wsName = filepath.Base(projectDir)
 	}
 
-	// Don't switch to the same workspace
-	if workspacePath == m.activeWorkspacePath {
+	// Don't switch to the same workspace, unless its file could not be loaded
+	if workspacePath == m.activeWorkspacePath && !m.workspaceSaveBlocked {
 		m.notifications.Push("Already Active", fmt.Sprintf("%s is already the active workspace", wsName), notification.Info)
 		return nil
 	}
@@ -653,10 +653,10 @@ func (m *Model) switchToWorkspace(workspacePath string) tea.Cmd {
 	}
 	var cmd tea.Cmd
 	// Check if target workspace is already in background (previously opened)
-	if bg, ok := m.backgroundWorkspaces[workspacePath]; ok {
+	bg, resumed := m.backgroundWorkspaces[workspacePath]
+	if resumed {
 		// Restore from background — processes are still alive
 		delete(m.backgroundWorkspaces, workspacePath)
-		m.workspaceSaveBlocked = bg.saveBlocked
 		m.wm = bg.wm
 		m.terminals = bg.terminals
 		m.paneRedirect = bg.paneRedirect
@@ -667,19 +667,21 @@ func (m *Model) switchToWorkspace(workspacePath string) tea.Cmd {
 		m.updateDockReserved()
 		m.wm.ClampAllWindows()
 		m.resizeAllTerminals()
-		m.activeWorkspacePath = workspacePath
-		m.notifications.Push("Workspace Resumed", fmt.Sprintf("Resumed: %s (%d window(s))", wsName, len(m.wm.Windows())), notification.Info)
-		recordWorkspaceAccess(workspacePath)
 	} else {
-		// Fresh load from disk
-		m.workspaceSaveBlocked = false
 		m.wm = window.NewManager(m.width, m.height)
 		m.wm.SetBounds(m.width, m.height)
 		m.wm.SetReserved(1, 1)
 		m.terminals = make(map[string]*terminal.Terminal)
 		m.paneRedirect = make(map[string]string)
-		m.activeWorkspacePath = workspacePath
+	}
+	m.activeWorkspacePath = workspacePath
+	m.workspaceSaveBlocked = false
 
+	if resumed && !bg.saveBlocked {
+		m.notifications.Push("Workspace Resumed", fmt.Sprintf("Resumed: %s (%d window(s))", wsName, len(m.wm.Windows())), notification.Info)
+		recordWorkspaceAccess(workspacePath)
+	} else {
+		// Load from disk. A file that failed before may be repaired or approved now.
 		if ws, err := workspace.LoadWorkspace(projectDir); err == nil && ws != nil {
 			if m.restoreWorkspace(ws, projectDir) {
 				m.notifications.Push("Workspace Loaded", fmt.Sprintf("Loaded: %s (%d window(s))", wsName, len(ws.Windows)), notification.Info)

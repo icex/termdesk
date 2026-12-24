@@ -206,9 +206,11 @@ func (d *liveDesk) inWorkspace() string {
 // switchTo opens the workspace in dir and waits until the old one is saved.
 func (d *liveDesk) switchTo(dir string) {
 	d.t.Helper()
-	old, start := d.m.workspaceProjectDir(), time.Now()
+	old, blocked, start := d.m.workspaceProjectDir(), d.m.workspaceSaveBlocked, time.Now()
 	d.m.progRef.p.Send(runMsg{d.m.switchToWorkspace(workspace.GetWorkspacePath(dir))})
-	waitSaved(d.t, old, start)
+	if !blocked {
+		waitSaved(d.t, old, start)
+	}
 }
 
 // waitSaved waits for the end of a workspace save that began after start.
@@ -584,5 +586,40 @@ func TestSwitchToUnreadableWorkspaceKeepsItsFile(t *testing.T) {
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != damaged {
 		t.Errorf("the unreadable file was replaced with %q (%v)", data, err)
+	}
+}
+
+// A file that cannot be loaded has to be repaired or approved, and the workspace
+// opened again.
+func TestReopeningLoadsRepairedWorkspace(t *testing.T) {
+	for _, visitOther := range []bool{false, true} {
+		t.Run(fmt.Sprintf("visit other workspace %v", visitOther), func(t *testing.T) {
+			d := newLiveDesk(t)
+			first, second := d.inWorkspace(), t.TempDir()
+			saved := d.openWindow("/bin/sh")
+			state := d.m.captureWorkspaceState()
+			path := workspace.GetWorkspacePath(second)
+			if err := os.WriteFile(path, []byte("damaged"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			d.switchTo(second)
+			opened := d.openWindow("/bin/sh") // to repair the file in
+			if err := workspace.SaveWorkspace(state, second); err != nil {
+				t.Fatal(err)
+			}
+			if visitOther {
+				d.switchTo(first)
+			}
+			d.switchTo(second)
+
+			if d.m.workspaceSaveBlocked {
+				t.Error("the workspace is still not saved")
+			}
+			if d.m.wm.WindowByID(saved.ID) == nil {
+				t.Fatal("the repaired file was not loaded")
+			}
+			d.waitAnswer(saved.ID)
+			d.waitAnswer(opened.ID)
+		})
 	}
 }

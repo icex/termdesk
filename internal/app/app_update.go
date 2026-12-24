@@ -558,6 +558,7 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 				switch name {
 				case "disk":
 					msg.DiskPct = widget.ReadDiskInfo()
+					msg.Refreshed[name] = msg.DiskPct > 0 // 0: df failed or timed out
 				case "load":
 					msg.LoadAvg, msg.NumCPU = widget.ReadLoadAvg()
 				case "git":

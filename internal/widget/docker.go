@@ -2,7 +2,6 @@ package widget
 
 import (
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -43,7 +42,7 @@ func (w *DockerWidget) MarkRefreshed() {
 // ReadDockerCount returns the number of running containers.
 // Returns -1 if docker is not available.
 func ReadDockerCount() int {
-	out, err := exec.Command("docker", "ps", "-q").Output()
+	out, err := commandOutput(builtinTimeout, "docker", "ps", "-q")
 	if err != nil {
 		return -1
 	}

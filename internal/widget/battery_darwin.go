@@ -3,7 +3,6 @@
 package widget
 
 import (
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -13,7 +12,7 @@ var batteryPctRe = regexp.MustCompile(`(\d+)%`)
 
 // ReadBattery reads battery status via pmset on macOS.
 func ReadBattery() BatteryInfo {
-	out, err := exec.Command("pmset", "-g", "batt").Output()
+	out, err := commandOutput(builtinTimeout, "pmset", "-g", "batt")
 	if err != nil {
 		return BatteryInfo{}
 	}

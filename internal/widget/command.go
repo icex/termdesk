@@ -14,6 +14,9 @@ import (
 // a background child that a finished command left behind to release its output.
 const commandGrace = 500 * time.Millisecond
 
+// builtinTimeout limits the commands of built-in widgets. Tests shorten it.
+var builtinTimeout = 5 * time.Second
+
 var runningGroups sync.Map // process group ID of every running command
 
 // commandOutput runs a command and returns its standard output. After the

@@ -3,7 +3,6 @@
 package widget
 
 import (
-	"os/exec"
 	"strconv"
 	"strings"
 )
@@ -21,7 +20,7 @@ func ReadDiskInfo() int {
 }
 
 func readDFPercent(path string) int {
-	out, err := exec.Command("df", "-h", path).Output()
+	out, err := commandOutput(builtinTimeout, "df", "-h", path)
 	if err != nil {
 		return 0
 	}

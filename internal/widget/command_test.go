@@ -115,3 +115,60 @@ func TestRunCommandWithBackgroundChild(t *testing.T) {
 		}
 	}
 }
+
+// fakeCommand puts a shell script under the given name first in PATH.
+func fakeCommand(t *testing.T, name, script string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+}
+
+func setBuiltinTimeout(t *testing.T, timeout time.Duration) {
+	old := builtinTimeout
+	builtinTimeout = timeout
+	t.Cleanup(func() { builtinTimeout = old })
+}
+
+func TestBuiltinCommandsTimeOut(t *testing.T) {
+	setBuiltinTimeout(t, 100*time.Millisecond)
+	for _, name := range []string{"docker", "df", "git"} {
+		fakeCommand(t, name, "exec sleep 3")
+	}
+	for name, read := range map[string]func() bool{
+		"docker": func() bool { return ReadDockerCount() == -1 },
+		"df":     func() bool { return ReadDiskInfo() == 0 },
+		"git":    func() bool { branch, dirty := ReadGitBranch(); return branch == "" && !dirty },
+	} {
+		start := time.Now()
+		failed := read()
+		if took := time.Since(start); took > 2500*time.Millisecond {
+			t.Errorf("%s: waited %v for a hanging command", name, took.Round(100*time.Millisecond))
+		}
+		if !failed {
+			t.Errorf("%s: a hanging command counts as a result", name)
+		}
+	}
+}
+
+func TestReadGitBranchDirty(t *testing.T) {
+	setBuiltinTimeout(t, time.Second)
+	for _, tt := range []struct {
+		name, diff string
+		dirty      bool
+	}{
+		{"no changes", "exit 0", false},
+		{"changes", "exit 1", true},
+		{"bare repository", "exit 128", false},
+		{"timeout", "exec sleep 5", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fakeCommand(t, "git", `[ "$1" = diff ] || { echo main; exit; }`+"\n"+tt.diff)
+			if branch, dirty := ReadGitBranch(); branch != "main" || dirty != tt.dirty {
+				t.Fatalf("branch=%q dirty=%v, want main %v", branch, dirty, tt.dirty)
+			}
+		})
+	}
+}

@@ -3,7 +3,6 @@
 package widget
 
 import (
-	"os/exec"
 	"strconv"
 	"strings"
 )
@@ -11,7 +10,7 @@ import (
 // ReadMemoryInfo reads used and total memory in GB on macOS.
 func ReadMemoryInfo() (usedGB, totalGB float64) {
 	// Total physical memory via sysctl.
-	totalOut, err := exec.Command("sysctl", "-n", "hw.memsize").Output()
+	totalOut, err := commandOutput(builtinTimeout, "sysctl", "-n", "hw.memsize")
 	if err != nil {
 		return 0, 0
 	}
@@ -22,7 +21,7 @@ func ReadMemoryInfo() (usedGB, totalGB float64) {
 	totalGB = totalBytes / 1024 / 1024 / 1024
 
 	// Page statistics via vm_stat.
-	vmOut, err := exec.Command("vm_stat").Output()
+	vmOut, err := commandOutput(builtinTimeout, "vm_stat")
 	if err != nil {
 		return 0, totalGB
 	}

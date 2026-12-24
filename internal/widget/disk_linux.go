@@ -3,14 +3,13 @@
 package widget
 
 import (
-	"os/exec"
 	"strconv"
 	"strings"
 )
 
 // ReadDiskInfo reads disk usage percentage on Linux.
 func ReadDiskInfo() int {
-	out, err := exec.Command("df", "-h", "/").Output()
+	out, err := commandOutput(builtinTimeout, "df", "-h", "/")
 	if err != nil {
 		return 0
 	}

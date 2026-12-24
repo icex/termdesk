@@ -3,14 +3,13 @@
 package widget
 
 import (
-	"os/exec"
 	"strconv"
 	"strings"
 )
 
 // ReadCPUPercent reads CPU usage via top on macOS.
 func ReadCPUPercent() float64 {
-	out, err := exec.Command("top", "-l", "2", "-n", "0", "-F").Output()
+	out, err := commandOutput(builtinTimeout, "top", "-l", "2", "-n", "0", "-F")
 	if err != nil {
 		return 0
 	}

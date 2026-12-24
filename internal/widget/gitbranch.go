@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"errors"
 	"os/exec"
 	"strings"
 	"time"
@@ -49,7 +50,7 @@ func (w *GitBranchWidget) MarkRefreshed() {
 // ReadGitBranch returns the current branch name and dirty state.
 // Returns empty branch if not in a git repo.
 func ReadGitBranch() (branch string, dirty bool) {
-	out, err := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD").Output()
+	out, err := commandOutput(builtinTimeout, "git", "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		return "", false
 	}
@@ -57,8 +58,9 @@ func ReadGitBranch() (branch string, dirty bool) {
 	if branch == "" {
 		return "", false
 	}
-	// Check dirty state.
-	err = exec.Command("git", "diff", "--quiet", "HEAD").Run()
-	dirty = err != nil
+	// Check dirty state. Only exit status 1 means changes, other errors say nothing.
+	_, err = commandOutput(builtinTimeout, "git", "diff", "--quiet", "HEAD")
+	var exit *exec.ExitError
+	dirty = errors.As(err, &exit) && exit.ExitCode() == 1
 	return branch, dirty
 }

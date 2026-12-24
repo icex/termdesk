@@ -135,3 +135,16 @@ func TestCustomWidgetRunsOnceAtATime(t *testing.T) {
 		t.Fatalf("command ran %d times, want 2 after the failed run was delivered", got)
 	}
 }
+
+func TestFailedDiskReadKeepsLastValue(t *testing.T) {
+	fakeCommands(t, map[string]string{"df": "exit 1"})
+	m := setupReadyModel()
+	m.widgetBar = &widget.Bar{Widgets: []widget.Widget{&widget.DiskWidget{UsedPct: 42}}}
+
+	results := make(chan tea.Msg, 16)
+	m = startWidgets(m, results)
+	updated, _ := m.Update(nextWidgetResult(t, results))
+	if bar := updated.(Model).widgetBar.Render(); !strings.Contains(bar, "42%") {
+		t.Fatalf("bar=%q, want the last value", bar)
+	}
+}

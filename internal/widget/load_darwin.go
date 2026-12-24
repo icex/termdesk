@@ -3,7 +3,6 @@
 package widget
 
 import (
-	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
@@ -12,7 +11,7 @@ import (
 // ReadLoadAvg reads the 1-minute load average and CPU count on macOS.
 func ReadLoadAvg() (avg float64, numCPU int) {
 	numCPU = runtime.NumCPU()
-	out, err := exec.Command("sysctl", "-n", "vm.loadavg").Output()
+	out, err := commandOutput(builtinTimeout, "sysctl", "-n", "vm.loadavg")
 	if err != nil {
 		return 0, numCPU
 	}

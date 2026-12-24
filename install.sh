@@ -131,7 +131,9 @@ check_nerd_font() {
             found=true
         fi
     elif command -v fc-list &>/dev/null; then
-        if fc-list 2>/dev/null | grep -qi "nerd\|nf-"; then
+        # No pipe: grep -q quits at the first match, and with pipefail the
+        # writer it cuts off would turn that into "not found".
+        if grep -qi "nerd\|nf-" <<< "$(fc-list 2>/dev/null)"; then
             found=true
         fi
     fi
@@ -139,7 +141,7 @@ check_nerd_font() {
     # On macOS also check the font directories directly
     if [[ "${OS}" == "macos" ]] && [[ "${found}" == false ]]; then
         for dir in ~/Library/Fonts /Library/Fonts /System/Library/Fonts; do
-            if ls "${dir}" 2>/dev/null | grep -qi "nerd\|NF"; then
+            if grep -qi "nerd\|NF" <<< "$(ls "${dir}" 2>/dev/null)"; then
                 found=true
                 break
             fi
@@ -361,7 +363,7 @@ install_binary() {
     done
 
     # Warn if the directory is not in PATH
-    if ! echo "${PATH}" | tr ':' '\n' | grep -qx "${install_dir}"; then
+    if [[ ":${PATH}:" != *":${install_dir}:"* ]]; then
         warn "${install_dir} is not in your PATH."
         echo ""
         echo "  Add it by appending this to your shell profile (~/.bashrc, ~/.zshrc, etc.):"

@@ -71,3 +71,29 @@ func TestInstallReplacesRunningBinary(t *testing.T) {
 		t.Errorf("installed files = %v, want %v", files, want)
 	}
 }
+
+// The next two tests put the match at the start of far more output than a pipe
+// holds, so that a reader that stops there kills the writer.
+
+func TestInstallFindsNerdFont(t *testing.T) {
+	for _, system := range []string{"linux", "macos"} {
+		out := runInstallStep(t, t.TempDir(), t.TempDir(), `
+			fonts() { echo JetBrainsMonoNerdFont-Regular.ttf; printf 'other-font-%060d.ttf\n' {1..5000}; }
+			fc-list() { [[ "${OS}" == linux ]] && fonts; }
+			ls() { fonts; }
+			OS=`+system+`; check_nerd_font`)
+		if strings.Contains(out, "No Nerd Font") {
+			t.Errorf("%s: installed Nerd Font not found:\n%s", system, out)
+		}
+	}
+}
+
+func TestInstallFindsItsDirInPath(t *testing.T) {
+	out := runInstallStep(t, t.TempDir(), t.TempDir(), `
+		export -n PATH # too long to pass on
+		PATH="${HOME}/.local/bin:${PATH}:$(printf '/opt/other-dir-%060d:' {1..5000})"
+		OS=linux; install_binary`)
+	if strings.Contains(out, "not in your PATH") {
+		t.Errorf("PATH contains the install directory:\n%s", out)
+	}
+}

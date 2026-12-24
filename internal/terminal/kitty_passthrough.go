@@ -192,12 +192,8 @@ func detectKittyByTTYQuery() bool {
 	defer term.Restore(fd, oldState)
 
 	// Send Kitty graphics query with a unique image ID
-	_, err = tty.Write([]byte("\x1b_Ga=q,i=31415926,s=1,v=1,t=d,f=24;AAAA\x1b\\"))
-	if err != nil {
-		return false
-	}
-
-	resp := ttyprobe.ReadUntil(tty, 500*time.Millisecond, func(b []byte) bool { return bytes.Contains(b, []byte("\x1b\\")) })
+	query := "\x1b_Ga=q,i=31415926,s=1,v=1,t=d,f=24;AAAA\x1b\\"
+	resp := ttyprobe.Ask(tty, tty, query, `\x1b_G[^\x1b]*\x1b\\`, 500*time.Millisecond)
 	return bytes.Contains(resp, []byte("OK"))
 }
 

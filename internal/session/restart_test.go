@@ -258,8 +258,7 @@ func (s *testSession) attach() *attachClient {
 // attached is what only a client that attaches gets, among other modes.
 const attached = "\x1b[<1u\x1b[>1u"
 
-// waitAttached waits until a client has been attached n times. The first time, it
-// swallows what is typed before that, together with the answers of the terminal.
+// waitAttached waits until a client has been attached n times.
 func (s *testSession) waitAttached(c *attachClient, n int) {
 	s.t.Helper()
 	for end := time.Now().Add(20 * time.Second); strings.Count(c.output(), attached) < n; time.Sleep(time.Millisecond) {
@@ -519,13 +518,11 @@ func (s *testSession) waitInput(want string) {
 }
 
 func TestTypingGoesOnDuringRestart(t *testing.T) {
-	for name, knowsSync := range map[string]bool{"knows mode 2026": true, "does not answer": false} {
+	for name, whenAsked := range map[string][]string{"knows mode 2026": {syncAnswer}, "does not answer": nil} {
 		t.Run(name, func(t *testing.T) {
 			s := startSession(t)
-			c := startAttach(t, "work")
-			c.knowsSync.Store(knowsSync)
+			c := startAttach(t, "work", whenAsked...)
 			s.waitAttached(c, 1)
-			time.Sleep(150 * time.Millisecond) // the question for the mode is answered by now
 			stop := c.typeAlong()
 			for i, build := range []string{"second", "third", "first", "second"} {
 				s.restart(build)

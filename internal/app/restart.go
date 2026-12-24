@@ -51,7 +51,7 @@ func (m *Model) restart(start func(handover.App) error) (cmd tea.Cmd, err error)
 // pauseForRestart stops all terminals and returns what another build needs to go
 // on with them, and a function that lets them go on here.
 func (m *Model) pauseForRestart() (s handover.App, resume func(), err error) {
-	if !m.ready || m.workspaceRestorePending {
+	if !m.ready || m.starting() {
 		return s, nil, errors.New("termdesk is still starting")
 	}
 	m.leaveCopyMode()

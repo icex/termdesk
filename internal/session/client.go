@@ -2,12 +2,14 @@ package session
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/signal"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -89,8 +91,8 @@ func attach(name string, old *handover.Client) error {
 	// Probe the terminal for mode 2026 (synchronized output) support.
 	// Must be done AFTER raw mode (so we can read the response) and
 	// BEFORE starting the I/O goroutines (so the response isn't consumed
-	// by clientWriteLoop). It takes what the user types meanwhile, so do not
-	// ask again after a restart.
+	// by clientWriteLoop, which sends what the user has typed meanwhile).
+	// After a restart the answer is known.
 	state := handover.Client{Terminal: oldState.Termios}
 	if old != nil {
 		state.Sync = old.Sync
@@ -239,24 +241,11 @@ var (
 // probeSync2026 queries the terminal for mode 2026 support via DECRQM.
 // Returns true if the terminal responds positively within 100ms.
 // Must be called in raw mode before I/O goroutines start.
-// Accumulates reads until the full DECRQM response ($y) is found or the
-// deadline expires, handling partial responses on high-latency connections.
 func probeSync2026(in *os.File, out *os.File) bool {
-	// Send DECRQM query for mode 2026
-	out.Write([]byte("\x1b[?2026$p"))
-
-	resp := ttyprobe.ReadUntil(in, 100*time.Millisecond, func(b []byte) bool { return bytes.Contains(b, []byte("$y")) })
-
-	if len(resp) > 0 {
-		// Any valid DECRQM response means the terminal knows mode 2026.
-		// Value 0 = not recognized, anything else = supported.
-		if bytes.Contains(resp, []byte("2026")) && bytes.Contains(resp, []byte("$y")) {
-			if !bytes.Contains(resp, []byte(";0$y")) {
-				return true
-			}
-		}
-	}
-	return false
+	resp := ttyprobe.Ask(in, out, "\x1b[?2026$p", `\x1b\[\?2026[;\d]*\$y`, 100*time.Millisecond)
+	// Any valid DECRQM response means the terminal knows mode 2026.
+	// Value 0 = not recognized, anything else = supported.
+	return resp != nil && !bytes.Contains(resp, []byte(";0$y"))
 }
 
 // clientReadLoop dispatches to sync or basic read loop based on terminal capability.
@@ -411,14 +400,20 @@ func clientWriteLoop(in *os.File, conn net.Conn, stop *os.File) error {
 	defer stop.Close() // not earlier, by the garbage collector
 	buf := make([]byte, 4096)
 	var sent inputStream
-	forward := func() error {
-		n, err := in.Read(buf)
-		if n > 0 {
-			if err := WriteMsg(conn, MsgInput, buf[:n]); err != nil {
+	send := func(input []byte) error {
+		for part := range slices.Chunk(ttyprobe.Typed(input), len(buf)) {
+			if err := WriteMsg(conn, MsgInput, part); err != nil {
 				return err
 			}
-			sent.track(buf[:n])
+			sent.track(part)
 		}
+		return nil
+	}
+	forward := func() error {
+		n, err := in.Read(buf)
+		return cmp.Or(send(buf[:n]), err)
+	}
+	if err := send(nil); err != nil { // typed while the terminal was asked
 		return err
 	}
 	fds := []unix.PollFd{{Fd: int32(in.Fd()), Events: unix.POLLIN}, {Fd: int32(stop.Fd()), Events: unix.POLLIN}}

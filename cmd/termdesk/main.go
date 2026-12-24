@@ -294,9 +294,7 @@ func probeEmojiWidth() {
 	defer goterm.Restore(fd, oldState)
 
 	// Save cursor, move to col 1, print test char, query position
-	os.Stdout.Write([]byte("\x1b7\x1b[1G☀\x1b[6n"))
-
-	resp := ttyprobe.ReadUntil(os.Stdin, 100*time.Millisecond, func(b []byte) bool { return bytes.ContainsRune(b, 'R') })
+	resp := ttyprobe.Ask(os.Stdin, os.Stdout, "\x1b7\x1b[1G☀\x1b[6n", `\x1b\[\??\d+;[\d;]+R`, 100*time.Millisecond)
 
 	// Restore cursor and clear the test character
 	os.Stdout.Write([]byte("\x1b8\x1b[K"))

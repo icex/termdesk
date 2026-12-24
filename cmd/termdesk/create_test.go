@@ -1,14 +1,20 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/creack/pty"
+
 	"github.com/icex/termdesk/internal/session"
+	"github.com/icex/termdesk/internal/ttyprobe"
 )
 
 // TestMain lets the test binary stand in for the server that createAndAttach
@@ -75,6 +81,85 @@ func createTestSession(t *testing.T, ready func() bool, attach func(pid int)) {
 		exists:  func() bool { return serverPid() > 0 && ready() },
 		attach:  func() { attach(serverPid()) },
 	}, "test")
+}
+
+// knownTerminal creates a session on the terminal of this process and prints what it
+// knows about it, and what the user has typed meanwhile.
+func knownTerminal() {
+	pidFile := os.Getenv("TEST_SERVER_PID")
+	exists := func() bool {
+		data, _ := os.ReadFile(pidFile)
+		return len(data) > 0
+	}
+	attach := func() {
+		fmt.Printf("emoji %q, graphics %q, sixel %q, typed %q\n", os.Getenv("TERMDESK_EMOJI_WIDTH"),
+			os.Getenv("TERMDESK_GRAPHICS"), os.Getenv("TERMDESK_SIXEL"), ttyprobe.Typed(nil))
+	}
+	createOrAttach(fakeSession{Adapter: session.NewAdapter(), exists: exists, attach: attach}, "test")
+}
+
+// A new session asks the terminal how wide emoji are and which images it can show. Keys
+// that are typed meanwhile and look like the end of an answer must not change that.
+func TestNewSessionKnowsItsTerminal(t *testing.T) {
+	if os.Getenv(testIsApp) != "" {
+		knownTerminal()
+		return
+	}
+	const position, graphics, attributes = "\x1b[6n", "\x1b_Ga=q", "\x1b[c"
+	for name, tt := range map[string]struct {
+		answers map[string]string
+		want    string
+	}{
+		"silent": {nil, `emoji "", graphics "", sixel "", typed ""`},
+		"kitty graphics": {map[string]string{position: "\x1b[1;2R", graphics: "\x1b_Gi=31415926;OK\x1b\\", attributes: "\x1b[?62;c"},
+			`emoji "", graphics "kitty", sixel "", typed ""`},
+		"both kinds, wide emoji": {map[string]string{position: "\x1b[24;3R", graphics: "\x1b_Gi=31415926;OK\x1b\\", attributes: "\x1b[?62;4;22c"},
+			`emoji "2", graphics "kitty", sixel "1", typed ""`},
+		"sixel at the end": {map[string]string{position: "\x1b[?24;3R", attributes: "\x1b[?63;1;4c"},
+			`emoji "2", graphics "sixel", sixel "1", typed ""`},
+		"kitty graphics refused": {map[string]string{position: "\x1b[24;3;1R", graphics: "\x1b_Gi=31415926;ENOTSUP:no\x1b\\", attributes: "\x1b[?62;14;40c"},
+			`emoji "", graphics "", sixel "", typed ""`},
+		"typed before the answers": {map[string]string{position: "Rc;3\x1b[24;3R", graphics: "OK\\\x1b_Gi=31415926;EINVAL\x1b\\", attributes: "cd ;4;c\x1b[?62;4c"},
+			`emoji "2", graphics "sixel", sixel "1", typed "Rc;3OK\\cd ;4;c"`},
+		"typed but not answered": {map[string]string{position: ";3R", graphics: "OK\x1b\\", attributes: "a;4;c"},
+			`emoji "", graphics "", sixel "", typed ";3ROK\x1b\\a;4;c"`},
+		"slow connection": {map[string]string{graphics: "a\x1b[24;3Rb", attributes: "c\x1b_Gi=31415926;OK\x1b\\d"},
+			`emoji "", graphics "", sixel "", typed "abcd"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			client := exec.Command(os.Args[0], "-test.run=^TestNewSessionKnowsItsTerminal$")
+			client.Dir = dir
+			client.Env = []string{testIsApp + "=1", "TEST_SERVER_PID=" + filepath.Join(dir, "server"), "PATH=" + os.Getenv("PATH"),
+				"HOME=" + dir, "XDG_RUNTIME_DIR=" + dir, "TERMDESK_HOME=" + dir}
+			host, err := pty.Start(client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer host.Close()
+			defer client.Wait()
+			defer client.Process.Kill()
+
+			var output string
+			buf := make([]byte, 4096)
+			for !strings.Contains(output, "typed ") || !strings.HasSuffix(output, "\n") {
+				n, err := host.Read(buf)
+				if err != nil {
+					t.Fatalf("%v after %q", err, output)
+				}
+				output += string(buf[:n])
+				for question, answer := range tt.answers {
+					if strings.Contains(string(buf[:n]), question) {
+						host.WriteString(answer)
+					}
+				}
+			}
+			if !strings.Contains(output, tt.want+"\r\n") {
+				t.Errorf("the session gets %q, want %s", output, tt.want)
+			}
+		})
+	}
 }
 
 func TestCreateWaitsForSlowServer(t *testing.T) {

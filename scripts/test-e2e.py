@@ -22,6 +22,7 @@ import tempfile
 import termios
 import threading
 import time
+from types import SimpleNamespace
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -209,10 +210,16 @@ def terminal_modes(output):
             'cursor style': style, 'cursor color': color}
 
 
+# The questions of a client that starts, and what a terminal that can do everything answers.
+ANSWERS = {b'\x1b[6n': b'\x1b[1;3R', b'\x1b_Ga=q': b'\x1b_Gi=31415926;OK\x1b\\',
+           b'\x1b[c': b'\x1b[?62;4c', b'\x1b[?2026$p': b'\x1b[?2026;2$y'}
+
+
 class Client:
-    """A real client on its own controlling PTY, with a terminal that knows mode 2026."""
-    def __init__(self, session, *args):
-        self.output, self.status = b'', None
+    """A real client on its own controlling PTY. The terminal answers these questions, by
+    default only the one for mode 2026."""
+    def __init__(self, session, *args, answers={b'\x1b[?2026$p': b'\x1b[?2026;2$y'}):
+        self.output, self.status, self.answers = b'', None, answers
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir(session.root)
@@ -228,8 +235,9 @@ class Client:
                 except OSError:  # the client has closed its terminal
                     return
                 self.output += data
-                if b'\x1b[?2026$p' in data:
-                    os.write(self.fd, b'\x1b[?2026;2$y')
+                for question, answer in self.answers.items():
+                    if question in data:
+                        os.write(self.fd, answer)
 
     def wait_drawn(self):
         wait_for(lambda: (self.drain(), b'File' in self.output)[1], 'no menu bar', timeout=20)
@@ -313,6 +321,46 @@ def check_clients(session):
             c.close()
         subprocess.run([session.binary, 'kill', 'modes'], env=session.env, cwd=session.root,
                        capture_output=True, timeout=20)
+
+
+def check_typing_at_start(home, binary, answered):
+    """What the user types while a client starts gets to the program in the session, once and
+    in order, although the client asks its terminal several questions meanwhile."""
+    home.mkdir()
+    session = SimpleNamespace(binary=binary, root=home, env=isolated_env(home))
+    for name in list(session.env):  # with these it knows some answers already
+        if name.startswith(('TERMDESK_GRAPHICS', 'TERMDESK_SIXEL', 'TERM_PROGRAM', 'KITTY_', 'WEZTERM_', 'KONSOLE_')):
+            del session.env[name]
+    path = home / 'typed'
+
+    def start(kind, first, questions, leave, message):
+        path.unlink(missing_ok=True)
+        client = Client(session, answers={
+            question: b'Rc$y\\' + (answer if answered else b'') + b'+' for question, answer in ANSWERS.items()})
+        try:
+            os.write(client.fd, first + b"echo '")
+            client.wait_drawn()
+            os.write(client.fd, b"' > typed\r")
+            wait_for(lambda: (client.drain(), path.exists() and path.read_text())[1],
+                     f'{kind}: the command did not arrive', timeout=20)
+            asked = [question for question in ANSWERS if question in client.output]
+            assert asked == questions, f'{kind}: the client has asked {asked}'
+            got, want = path.read_text(), 'Rc$y\\+' * len(asked) + '\n'
+            assert got == want, f'{kind}: {got!r} has arrived, not {want!r}'
+            for keys in leave:
+                os.write(client.fd, keys)
+                client.drain(0.3)
+            client.wait_clean_exit(f'{kind} was left', message)
+        finally:
+            client.close()
+
+    detach, quit = ([b'\x01d'], b'still running'), ([b'\x01\x11', b'\r'], b'ended')
+    try:
+        start('new session', b'\x0e', list(ANSWERS), *detach)  # opens a window
+        start('existing session', b'', [b'\x1b[6n', b'\x1b[?2026$p'], *quit)
+        start('restored window', b'', list(ANSWERS), *quit)
+    finally:
+        subprocess.run([binary, 'kill', 'default'], env=session.env, cwd=home, capture_output=True, timeout=20)
 
 
 ESCAPE_SEQUENCE = re.compile(rb'\x1b(?:\[[0-?]*[ -/]*[@-~]|[\]P_][^\x07\x1b]*(?:\x07|\x1b\\)|[ -/]*[0-~])')
@@ -746,6 +794,9 @@ def main():
             results.append('clients get the app\'s modes, give them back and tell detach from end')
         finally:
             s.close()
+        check_typing_at_start(root / 'answers', binary, answered=True)
+        check_typing_at_start(root / 'silent', binary, answered=False)
+        results.append('what is typed while a client starts arrives in the session')
 
         # An inspected project config may autostart; an unapproved one may not.
         project = root / 'project'; project.mkdir()

@@ -37,6 +37,7 @@ func setupReadyModel() Model {
 	m.wm.SetReserved(1, 1) // menu bar at top, dock at bottom
 	m.menuBar.SetWidth(120)
 	m.ready = true
+	m.workspaceRestorePending = false
 	return m
 }
 

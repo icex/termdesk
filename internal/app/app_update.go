@@ -243,6 +243,15 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.dismissTooltip()
 	}
 
+	// What the user types while the session starts is for the windows that it will have.
+	switch msg.(type) {
+	case tea.KeyPressMsg, tea.PasteMsg:
+		if m.starting() {
+			m.typedEarly = append(m.typedEarly, msg)
+			return m, nil
+		}
+	}
+
 	switch msg := msg.(type) {
 	case tooltipExpiredMsg:
 		if uint64(msg) != m.tooltipGeneration || m.tooltipText == "" {
@@ -751,15 +760,19 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// workspace state is fully committed before new windows are created.
 			m.autoStartTriggered = true
 			if m.projectConfig != nil && len(m.projectConfig.AutoStart) > 0 {
+				m.autoStartPending = true
 				return m, func() tea.Msg { return AutoStartMsg{} }
 			}
+			return m.handleTypedEarly(nil)
 		}
 		return m, nil
 
 	case AutoStartMsg:
 		// Run project auto-start in its own Update cycle (after workspace restore).
 		// Skips commands already running from the restored workspace.
-		return m, m.runProjectAutoStart()
+		cmd := m.runProjectAutoStart()
+		m.autoStartPending = false
+		return m.handleTypedEarly(cmd)
 
 	case QuitSaveMsg:
 		state := m.captureWorkspaceState()
@@ -985,6 +998,24 @@ func (m *Model) setScreenSize(width, height int) {
 	m.dock.SetWidth(width)
 	m.launcher.SetRows(height - 8) // the list starts on row 8
 	m.ready = true
+}
+
+// starting tells whether windows of the workspace or the project are still to come.
+func (m *Model) starting() bool {
+	return m.workspaceRestorePending || m.autoStartPending
+}
+
+// handleTypedEarly handles the input that has waited for these windows.
+func (m Model) handleTypedEarly(cmd tea.Cmd) (tea.Model, tea.Cmd) {
+	cmds := []tea.Cmd{cmd}
+	early := m.typedEarly
+	m.typedEarly = nil
+	for _, msg := range early {
+		next, cmd := m.Update(msg)
+		m = next.(Model)
+		cmds = append(cmds, cmd)
+	}
+	return m, tea.Batch(cmds...)
 }
 
 // appendCmd batches a new command with an existing one (which may be nil).

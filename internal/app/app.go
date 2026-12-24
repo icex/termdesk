@@ -147,6 +147,8 @@ type Model struct {
 	projectConfig           *config.ProjectConfig           // project-specific config
 	autoStartTriggered      bool                            // whether autostart has run
 	workspaceRestorePending bool                            // whether workspace needs to be restored
+	autoStartPending        bool                            // whether autostart follows in the next Update cycle
+	typedEarly              []tea.Msg                       // keys and pastes that wait for both
 	workspacePickerVisible  bool                            // whether workspace picker is shown
 	workspacePickerSelected int                             // selected index in workspace picker
 	workspaceList           []string                        // discovered workspace files

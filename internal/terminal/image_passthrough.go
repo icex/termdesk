@@ -1128,10 +1128,6 @@ func DetectSixelTTY() bool {
 	defer term.Restore(fd, oldState)
 
 	// Send DA1 (primary device attributes) query
-	if _, err := tty.Write([]byte("\x1b[c")); err != nil {
-		return false
-	}
-
-	resp := string(ttyprobe.ReadUntil(tty, 150*time.Millisecond, func(b []byte) bool { return bytes.ContainsRune(b, 'c') }))
+	resp := string(ttyprobe.Ask(tty, tty, "\x1b[c", `\x1b\[\?[\d;]*c`, 150*time.Millisecond))
 	return strings.Contains(resp, ";4;") || strings.HasSuffix(resp, ";4c")
 }

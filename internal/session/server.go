@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/term"
 	"github.com/creack/pty"
 	"github.com/icex/termdesk/internal/clientenv"
 	"github.com/icex/termdesk/internal/fileutil"
@@ -130,6 +131,20 @@ func newServer(name string, cols, rows int, opts ServerOptions) (_ *Server, err 
 		ptmx.Close()
 		tty.Close()
 		return nil, fmt.Errorf("pty.Setsize: %w", err)
+	}
+
+	// What the user types is for the app from the start, before it has set the raw
+	// mode itself: Ctrl+C must not end it. The mode of the output stays, for the
+	// lines of a crash report.
+	mode, err := term.GetState(tty.Fd())
+	if err == nil {
+		mode.Iflag, mode.Lflag = 0, 0
+		err = term.SetState(tty.Fd(), mode)
+	}
+	if err != nil {
+		ptmx.Close()
+		tty.Close()
+		return nil, fmt.Errorf("raw mode: %w", err)
 	}
 
 	// Launch child app process.

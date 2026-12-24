@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -1251,6 +1252,51 @@ func TestNewServerAndRunChildExits(t *testing.T) {
 		// Force cleanup.
 		srv.proc.Kill()
 		srv.cleanup()
+	}
+}
+
+// The app needs a moment to set up its terminal. What the user types before that is
+// input for it like any other: Ctrl+C must not end it, and Enter must stay Enter.
+func TestInputBeforeAppIsReady(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", shortTempDir(t))
+	const typed = "\x03\x04ls\r"
+	replies := len(decrqmSyncReply) + len(decrqmGraphemeReply)
+	srv, err := NewServer("early", 80, 24, ServerOptions{
+		AppCommand: "/bin/sh",
+		AppArgs: []string{"-c", fmt.Sprintf("sleep 0.3; head -c %d | tail -c %d | od -An -tx1; sleep 60",
+			replies+len(typed), len(typed))},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- srv.Run() }()
+	defer func() {
+		srv.proc.Kill()
+		<-ended
+	}()
+
+	conn, err := net.Dial("unix", SocketPath("early"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	WriteMsg(conn, MsgInput, []byte(typed))
+	var output string
+	for want := fmt.Sprintf("% x", typed); ; {
+		typ, payload, err := ReadMsg(conn)
+		if err != nil {
+			t.Fatalf("the app did not get %s: %v, the terminal shows %q", want, err, output)
+		}
+		if typ == MsgOutput {
+			output += string(payload)
+		}
+		// Lines still start at the left, for messages of an app that fails.
+		line, complete := strings.CutSuffix(output, "\r\n")
+		if complete && strings.Join(strings.Fields(line), " ") == want {
+			break
+		}
 	}
 }
 

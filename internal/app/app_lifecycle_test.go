@@ -11,6 +11,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/internal/fileutil"
 	"github.com/icex/termdesk/internal/terminal"
 	"github.com/icex/termdesk/internal/window"
@@ -743,4 +744,60 @@ func TestLastPaneActsAsItsWindow(t *testing.T) {
 	d.closeWindow()
 	d.m = completeAnimations(d.m)
 	d.checkForgotten(w.ID, pane)
+}
+
+// What the user types while a session starts is meant for the windows that are about to
+// be there. On the empty desktop its letters would open the launcher or a new window.
+func TestTypingWaitsForWorkspace(t *testing.T) {
+	for name, before := range map[string]string{"saved workspace": "echo new-", "auto-start": "echo new-", "just before auto-start": ""} {
+		t.Run(name, func(t *testing.T) {
+			d := newLiveDesk(t)
+			var project *config.ProjectConfig
+			if name != "saved workspace" {
+				project = &config.ProjectConfig{ProjectDir: t.TempDir(), AutoStart: []config.AutoStartItem{{Command: "/bin/sh"}}}
+			} else {
+				d.openWindow("")
+				if err := workspace.SaveWorkspace(d.m.captureWorkspaceState(), ""); err != nil {
+					t.Fatal(err)
+				}
+				d.m.closeAllTerminals()
+			}
+
+			program := d.m.progRef
+			d.m = New()
+			d.m.tour.Skip()
+			d.m.progRef, d.m.projectConfig, d.m.defaultTerminalMode = program, project, true
+			d.update(tea.WindowSizeMsg{Width: 120, Height: 40})
+			typeText := func(text string) {
+				for _, r := range text {
+					d.press(tea.Key{Code: r, Text: string(r)})
+				}
+			}
+			if before != "" {
+				typeText(before)
+				d.update(tea.PasteMsg{Content: "$((40+2))"})
+			}
+
+			d.m.lastWindowSizeAt = time.Now().Add(-time.Second) // the size has settled
+			ret, cmd := d.m.Update(WorkspaceRestoreMsg{})
+			d.m = ret.(Model)
+			if before == "" {
+				typeText("echo new-42")
+			}
+			typeText("-quick")
+			if project != nil {
+				if _, _, err := d.m.pauseForRestart(); err == nil {
+					t.Error("another build would go on without what was typed")
+				}
+				d.update(cmd())
+			}
+			d.press(tea.Key{Code: tea.KeyEnter})
+
+			if n := d.m.wm.Count(); n != 1 || d.m.hasActiveOverlay() {
+				t.Fatalf("there are %d windows, and an overlay: %v", n, d.m.hasActiveOverlay())
+			}
+			id := d.m.wm.FocusedWindow().ID
+			d.waitFor("the command to run", func() bool { return strings.Contains(d.screen(id), "new-42-quick") })
+		})
+	}
 }

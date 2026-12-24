@@ -357,6 +357,11 @@ func TestClientWriteLoop(t *testing.T) {
 }
 
 func TestClientWriteLoopStops(t *testing.T) {
+	t.Run("typed in the loop", func(t *testing.T) { testClientWriteLoopStops(t, false) })
+	t.Run("typed while the terminal was asked", func(t *testing.T) { testClientWriteLoopStops(t, true) })
+}
+
+func testClientWriteLoopStops(t *testing.T, early bool) {
 	conns := socketPair(t)
 	in, keyboard, err := os.Pipe()
 	if err != nil {
@@ -366,6 +371,15 @@ func TestClientWriteLoopStops(t *testing.T) {
 	stopped, stop, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if early {
+		null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer null.Close()
+		keyboard.WriteString("k\x1b[")
+		probeSync2026(in, null)
 	}
 	ended := make(chan error, 1)
 	go func() { ended <- clientWriteLoop(in, conns[0], stopped) }()
@@ -381,7 +395,9 @@ func TestClientWriteLoopStops(t *testing.T) {
 		runtime.GC() // closes files that nobody uses any more
 		time.Sleep(5 * time.Millisecond)
 	}
-	keyboard.WriteString("k\x1b[")
+	if !early {
+		keyboard.WriteString("k\x1b[")
+	}
 	arrives("k\x1b[")
 	stop.Close()
 	select {

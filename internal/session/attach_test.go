@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -23,13 +22,21 @@ type attachClient struct {
 	ptmx, tty *os.File
 	before    *term.State
 	exited    chan struct{}
-	knowsSync atomic.Bool // the terminal answers the question for mode 2026
 
 	mu  sync.Mutex
 	out bytes.Buffer
 }
 
-func startAttach(t *testing.T, name string) *attachClient {
+// The question of the client for mode 2026, and the answer of a terminal that knows it.
+const (
+	syncQuestion = "\x1b[?2026$p"
+	syncAnswer   = "\x1b[?2026;2$y"
+)
+
+// startAttach starts a client. When it asks its terminal for mode 2026, the terminal
+// sends whenAsked, piece by piece. For an empty piece it pauses until the client has
+// given up.
+func startAttach(t *testing.T, name string, whenAsked ...string) *attachClient {
 	t.Helper()
 	ptmx, tty, err := pty.Open()
 	if err != nil {
@@ -57,8 +64,13 @@ func startAttach(t *testing.T, name string) *attachClient {
 			c.mu.Lock()
 			c.out.Write(buf[:n])
 			c.mu.Unlock()
-			if c.knowsSync.Load() && bytes.Contains(buf[:n], []byte("\x1b[?2026$p")) {
-				ptmx.Write([]byte("\x1b[?2026;2$y"))
+			if bytes.Contains(buf[:n], []byte(syncQuestion)) {
+				for _, piece := range whenAsked {
+					if piece == "" {
+						time.Sleep(200 * time.Millisecond)
+					}
+					ptmx.WriteString(piece)
+				}
 			}
 			if err != nil {
 				return
@@ -143,6 +155,70 @@ func acceptTyping(t *testing.T, ln *net.UnixListener, c *attachClient) net.Conn 
 		if typ == MsgInput {
 			return conn
 		}
+	}
+}
+
+// readInput returns what a client sends as input until it ends with last.
+func readInput(t *testing.T, conn net.Conn, last string) string {
+	t.Helper()
+	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	var input []byte
+	for !bytes.HasSuffix(input, []byte(last)) {
+		typ, payload, err := ReadMsg(conn)
+		if err != nil {
+			t.Fatalf("no %q: %v after %.200q", last, err, input)
+		}
+		if typ == MsgInput {
+			input = append(input, payload...)
+		}
+	}
+	return string(input)
+}
+
+// The client asks the terminal whether it knows mode 2026. What the user types before
+// that and in the meantime is meant for the session, whatever it looks like.
+func TestTypingDuringAttachArrives(t *testing.T) {
+	for name, tt := range map[string]struct {
+		whenAsked []string
+		typed     string
+		sync      bool
+	}{
+		"answered at once":      {[]string{syncAnswer}, "", true},
+		"typed before":          {[]string{"ls\r" + syncAnswer}, "ls\r", true},
+		"typed after":           {[]string{syncAnswer + "ls\r"}, "ls\r", true},
+		"typed in between":      {[]string{"l", "s", syncAnswer, "\r"}, "ls\r", true},
+		"no answer":             {[]string{"l", "s\r"}, "ls\r", false},
+		"mode not known":        {[]string{"l", "\x1b[?2026;0$y", "s\r"}, "ls\r", false},
+		"looks like the answer": {[]string{"2026 ;0$y ", syncAnswer, "$y"}, "2026 ;0$y $y", true},
+		"escape and answer":     {[]string{"\x1b", syncAnswer, "\x1b[A"}, "\x1b\x1b[A", true},
+		"late answer":           {[]string{"l", "", "s" + syncAnswer + "\r"}, "ls\r", false},
+		"answer in a paste":     {[]string{"\x1b[200~one\r", syncAnswer, "two\x1b[201~"}, "\x1b[200~one\rtwo\x1b[201~", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ln := listenAs(t, "work")
+			c := startAttach(t, "work", tt.whenAsked...)
+			c.ptmx.WriteString("early ")
+			ln.SetDeadline(time.Now().Add(20 * time.Second))
+			conn, err := ln.Accept()
+			if err != nil {
+				t.Fatalf("client did not connect: %v, output %q", err, c.output())
+			}
+			defer conn.Close()
+			frame := string(syncStart) + "desktop" + string(syncEnd)
+			WriteMsg(conn, MsgOutput, []byte(frame))
+			want := "early " + tt.typed
+			got := readInput(t, conn, want) // without another key
+			c.ptmx.WriteString("late")
+			if got += readInput(t, conn, "late"); got != want+"late" {
+				t.Errorf("the session gets %q, want %q", got, want+"late")
+			}
+			for !strings.Contains(c.output(), "desktop") {
+				time.Sleep(time.Millisecond)
+			}
+			if got := strings.Contains(c.output(), frame); got != tt.sync {
+				t.Errorf("the terminal gets the marks of a frame: %v, want %v", got, tt.sync)
+			}
+		})
 	}
 }
 

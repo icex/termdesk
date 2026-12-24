@@ -1406,6 +1406,7 @@ func TestCloseAnimationSchedulesRetileTicks(t *testing.T) {
 	m.tilingLayout = "rows"
 	m.applyTilingLayout()
 	m.animationsOn = true
+	m = completeAnimations(m)
 
 	wins := m.wm.Windows()
 	if len(wins) < 3 {

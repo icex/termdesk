@@ -368,6 +368,7 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 
 	case "move_left":
 		if fw := m.wm.FocusedWindow(); fw != nil && !fw.Minimized {
+			m.finishWindowAnimation(fw.ID)
 			window.MoveWindow(fw, -window.MoveStep, 0, m.wm.WorkArea())
 			m.resizeTerminalForWindow(fw)
 		}
@@ -375,6 +376,7 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 
 	case "move_right":
 		if fw := m.wm.FocusedWindow(); fw != nil && !fw.Minimized {
+			m.finishWindowAnimation(fw.ID)
 			window.MoveWindow(fw, window.MoveStep, 0, m.wm.WorkArea())
 			m.resizeTerminalForWindow(fw)
 		}
@@ -382,6 +384,7 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 
 	case "move_up":
 		if fw := m.wm.FocusedWindow(); fw != nil && !fw.Minimized {
+			m.finishWindowAnimation(fw.ID)
 			window.MoveWindow(fw, 0, -window.MoveStep, m.wm.WorkArea())
 			m.resizeTerminalForWindow(fw)
 		}
@@ -389,6 +392,7 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 
 	case "move_down":
 		if fw := m.wm.FocusedWindow(); fw != nil && !fw.Minimized {
+			m.finishWindowAnimation(fw.ID)
 			window.MoveWindow(fw, 0, window.MoveStep, m.wm.WorkArea())
 			m.resizeTerminalForWindow(fw)
 		}
@@ -396,6 +400,7 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 
 	case "grow_width":
 		if fw := m.wm.FocusedWindow(); fw != nil && fw.Resizable && !fw.Minimized {
+			m.finishWindowAnimation(fw.ID)
 			window.ResizeWindow(fw, window.ResizeStepW, 0, m.wm.WorkArea())
 			m.resizeTerminalForWindow(fw)
 		}
@@ -403,6 +408,7 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 
 	case "shrink_width":
 		if fw := m.wm.FocusedWindow(); fw != nil && fw.Resizable && !fw.Minimized {
+			m.finishWindowAnimation(fw.ID)
 			window.ResizeWindow(fw, -window.ResizeStepW, 0, m.wm.WorkArea())
 			m.resizeTerminalForWindow(fw)
 		}
@@ -414,6 +420,7 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 			return m, nil
 		}
 		if fw := m.wm.FocusedWindow(); fw != nil && fw.Resizable && !fw.Minimized {
+			m.finishWindowAnimation(fw.ID)
 			window.ResizeWindow(fw, 0, window.ResizeStepH, m.wm.WorkArea())
 			m.resizeTerminalForWindow(fw)
 		}
@@ -425,6 +432,7 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 			return m, nil
 		}
 		if fw := m.wm.FocusedWindow(); fw != nil && fw.Resizable && !fw.Minimized {
+			m.finishWindowAnimation(fw.ID)
 			window.ResizeWindow(fw, 0, -window.ResizeStepH, m.wm.WorkArea())
 			m.resizeTerminalForWindow(fw)
 		}

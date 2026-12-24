@@ -66,7 +66,7 @@ func isLocalShellTitle(title string) bool {
 }
 
 // animateLayout saves current rects, applies a layout function, then animates
-// all windows from their old position to the new one.
+// the windows it moved from their old position to the new one.
 func (m *Model) animateLayout(animType AnimationType, layoutFn func([]*window.Window, geometry.Rect)) {
 	windows := m.wm.Windows()
 	fromRects := make(map[string]geometry.Rect, len(windows))
@@ -75,7 +75,9 @@ func (m *Model) animateLayout(animType AnimationType, layoutFn func([]*window.Wi
 	}
 	layoutFn(windows, m.wm.WorkArea())
 	for _, w := range windows {
-		if from, ok := fromRects[w.ID]; ok {
+		// A window that is still on its way elsewhere has to turn around.
+		from := fromRects[w.ID]
+		if !w.Minimized && (from != w.Rect || m.hasActiveAnimation(w.ID)) {
 			m.startWindowAnimation(w.ID, animType, from, w.Rect)
 		}
 	}
@@ -98,26 +100,14 @@ func (m *Model) applyTilingLayout() {
 		m.resizeAllTerminals()
 		return
 	}
-	if m.animationsOn {
-		switch m.tilingLayout {
-		case "rows":
-			m.animateTileRows()
-		case "all":
-			m.animateTileAll()
-		default:
-			m.animateTileColumns()
-		}
-		return
-	}
 	switch m.tilingLayout {
 	case "rows":
-		window.TileRows(m.wm.Windows(), m.wm.WorkArea())
+		m.animateTileRows()
 	case "all":
-		window.TileAll(m.wm.Windows(), m.wm.WorkArea())
+		m.animateTileAll()
 	default:
-		window.TileColumns(m.wm.Windows(), m.wm.WorkArea())
+		m.animateTileColumns()
 	}
-	m.resizeAllTerminals()
 }
 
 // currentTilingSlotByRect returns a stable tile slot based on on-screen geometry
@@ -347,13 +337,11 @@ func (m *Model) minimizeWindow(w *window.Window) {
 		}
 	}
 	w.Minimized = true
-	// Save original rect before animation overwrites it
-	savedRect := w.Rect
 
 	// Animate shrink to dock bar center
 	dockY := m.height - 1
 	dockX := m.width / 2
-	m.startWindowAnimation(w.ID, AnimMinimize, savedRect,
+	m.startWindowAnimation(w.ID, AnimMinimize, w.Rect,
 		geometry.Rect{X: dockX, Y: dockY, Width: 1, Height: 1})
 
 	// Unfocus the minimized window and focus next visible one.

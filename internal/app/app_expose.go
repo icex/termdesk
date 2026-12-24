@@ -66,12 +66,12 @@ func (m *Model) relayoutExpose() {
 
 	// Animate focused to center
 	focTarget := exposeTargetRect(focusedWin, wa, true)
-	m.startExposeAnimation(focusedWin.ID, AnimExpose, focTarget, focTarget)
+	m.startWindowAnimation(focusedWin.ID, AnimExpose, focTarget, focTarget)
 
 	// Animate others to strip
 	bgTargets := exposeBgTargets(filtered, focusedWin.ID, wa)
 	for id, target := range bgTargets {
-		m.startExposeAnimation(id, AnimExpose, target, target)
+		m.startWindowAnimation(id, AnimExpose, target, target)
 	}
 }
 
@@ -100,13 +100,13 @@ func (m *Model) enterExpose() {
 
 	// Animate focused window to center
 	focTarget := exposeTargetRect(focusedWin, wa, true)
-	m.startExposeAnimation(focusedWin.ID, AnimExpose, focusedWin.Rect, focTarget)
+	m.startWindowAnimation(focusedWin.ID, AnimExpose, focusedWin.Rect, focTarget)
 
 	// Animate unfocused windows to bottom strip
 	bgTargets := exposeBgTargets(visible, focusedWin.ID, wa)
 	for id, target := range bgTargets {
 		if w := m.wm.WindowByID(id); w != nil {
-			m.startExposeAnimation(id, AnimExpose, w.Rect, target)
+			m.startWindowAnimation(id, AnimExpose, w.Rect, target)
 		}
 	}
 }
@@ -136,13 +136,13 @@ func (m *Model) exitExpose() {
 
 	// Animate focused window from center back to its real position
 	focFrom := exposeTargetRect(focusedWin, wa, true)
-	m.startExposeAnimation(focusedWin.ID, AnimExposeExit, focFrom, focusedWin.Rect)
+	m.startWindowAnimation(focusedWin.ID, AnimExposeExit, focFrom, focusedWin.Rect)
 
 	// Animate unfocused windows from bottom strip back to their positions
 	bgTargets := exposeBgTargets(visible, focusedWin.ID, wa)
 	for id, from := range bgTargets {
 		if w := m.wm.WindowByID(id); w != nil {
-			m.startExposeAnimation(id, AnimExposeExit, from, w.Rect)
+			m.startWindowAnimation(id, AnimExposeExit, from, w.Rect)
 		}
 	}
 }
@@ -190,11 +190,11 @@ func (m *Model) cycleExposeWindow(direction int) {
 	newOldBgRect := oldBgTargets[newFocused.ID]
 
 	// Animate: old focused → shrink to its new bg position
-	m.startExposeAnimation(oldFocused.ID, AnimExpose, oldCenterRect, newBgRect)
+	m.startWindowAnimation(oldFocused.ID, AnimExpose, oldCenterRect, newBgRect)
 
 	// Animate: new focused → grow from its old bg position to center
 	newCenterRect := exposeTargetRect(newFocused, wa, true)
-	m.startExposeAnimation(newFocused.ID, AnimExpose, newOldBgRect, newCenterRect)
+	m.startWindowAnimation(newFocused.ID, AnimExpose, newOldBgRect, newCenterRect)
 
 	// Animate all other windows repositioning in the bg strip
 	for _, w := range visible {
@@ -204,7 +204,7 @@ func (m *Model) cycleExposeWindow(direction int) {
 		oldPos := oldBgTargets[w.ID]
 		newPos := bgTargets[w.ID]
 		if oldPos != newPos {
-			m.startExposeAnimation(w.ID, AnimExpose, oldPos, newPos)
+			m.startWindowAnimation(w.ID, AnimExpose, oldPos, newPos)
 		}
 	}
 }

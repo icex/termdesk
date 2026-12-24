@@ -275,8 +275,10 @@ clients should negotiate direct transmission. Images and partial APCs are bounde
 - On Termux, `go run` fails with `unexpected e_type: 2`. Build with
   `GOOS=android` (Bionic linker needs 64-byte TLS alignment).
 - Minimum window size is 40×10, enforced in `window/drag.go` `ApplyDrag`.
-- Minimize animation: set `w.Minimized = true` *before* starting the animation
-  so the dock entry appears immediately.
+- Animations only draw. Set `w.Rect`, `w.Minimized`, … *before*
+  `startWindowAnimation()`: the dock entry appears immediately and the end of an
+  animation cannot undo what the user did meanwhile. To place a window without an
+  animation, call `finishWindowAnimation()` first.
 - Never override `TERM` for child PTYs. `ssh` forwards `$TERM` verbatim, so a
   host-specific terminfo name (`xterm-kitty`) breaks every ncurses app on
   remotes that lack the entry — `htop` over ssh dies with "Error opening

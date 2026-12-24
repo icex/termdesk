@@ -201,6 +201,9 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.wm.SetBounds(msg.Width, msg.Height)
 		m.wm.ClampAllWindows()
 		m.updateDockReserved()
+		for _, w := range m.wm.Windows() {
+			m.finishWindowAnimation(w.ID) // it was heading for a place on the old screen
+		}
 		m.menuBar.SetWidth(msg.Width)
 		m.dock.SetWidth(msg.Width)
 		m.ready = true

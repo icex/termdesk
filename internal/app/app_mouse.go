@@ -746,6 +746,8 @@ func (m Model) handleMouseMotion(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	m.finishWindowAnimation(w.ID)
+
 	// Un-maximize on drag move
 	if m.drag.Mode == window.DragMove && w.IsMaximized() {
 		window.Restore(w, m.wm.WorkArea())

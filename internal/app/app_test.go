@@ -927,12 +927,12 @@ func TestHasExposeAnimations(t *testing.T) {
 	if w == nil {
 		t.Fatal("expected window")
 	}
-	m.startExposeAnimation(w.ID, AnimExpose,
+	m.startWindowAnimation(w.ID, AnimExpose,
 		w.Rect,
 		geometry.Rect{X: 10, Y: 10, Width: 30, Height: 10})
 
 	if !m.hasExposeAnimations() {
-		t.Error("expected expose animations after startExposeAnimation")
+		t.Error("expected expose animations after starting one")
 	}
 }
 
@@ -944,7 +944,7 @@ func TestViewWithExposeAnimations(t *testing.T) {
 	if w == nil {
 		t.Fatal("expected window")
 	}
-	m.startExposeAnimation(w.ID, AnimExpose,
+	m.startWindowAnimation(w.ID, AnimExpose,
 		w.Rect,
 		geometry.Rect{X: 10, Y: 5, Width: 30, Height: 10})
 

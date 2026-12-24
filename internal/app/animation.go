@@ -36,7 +36,6 @@ type Animation struct {
 	Type      AnimationType
 	WindowID  string        // which window is animating (or "" for dock)
 	DockIndex int           // dock item index for dock pulse
-	StartRect geometry.Rect // original rect (kept for minimize recovery)
 	EndRect   geometry.Rect // target position/size
 
 	// Spring state per dimension (used for window animations)
@@ -257,7 +256,9 @@ func (m *Model) finishAnimations() {
 	}
 }
 
-// finalizeAnimation sets the window to its final state when animation completes.
+// finalizeAnimation completes a transition when its animation ends. The window got
+// its new rect and state before the animation and may have been placed elsewhere
+// since, so neither is set here.
 func (m *Model) finalizeAnimation(a *Animation) {
 	if a.WindowID == "" {
 		return // dock animation, no window to update
@@ -271,21 +272,13 @@ func (m *Model) finalizeAnimation(a *Animation) {
 		m.closeWindow(w)
 	case AnimMinimize:
 		// w.Minimized is set immediately in minimizeWindow() for instant dock update.
-		w.Rect = a.StartRect // restore to pre-minimize rect for later unminimize
-		window.Fit(w, m.wm.WorkArea())
-	case AnimRestore2:
-		w.Rect = a.EndRect
-		w.Minimized = false
-		window.Fit(w, m.wm.WorkArea())
-		m.resizeTerminalForWindow(w)
 	case AnimExpose:
 		// Window stays at its real rect; exposé rendering handles display
 	case AnimExposeExit:
 		// Window returns to its actual rect (already stored in w.Rect)
 		m.resizeTerminalForWindow(w)
 	default:
-		w.Rect = a.EndRect
-		// The screen may have been resized while the animation ran.
+		// A restored or fixed-size window can be larger than the screen.
 		window.Fit(w, m.wm.WorkArea())
 		m.resizeTerminalForWindow(w)
 		m.updateDockReserved()
@@ -324,18 +317,26 @@ func (m *Model) dockPulseProgress(dockIdx int) float64 {
 }
 
 // startWindowAnimation creates a new spring-based animation for a window transition.
-// If animations are disabled, immediately finalizes the animation.
+// It continues from where a running animation shows the window, except that a
+// closing window keeps closing. If animations are disabled, immediately
+// finalizes the animation.
 func (m *Model) startWindowAnimation(windowID string, typ AnimationType, from, to geometry.Rect) {
+	if m.isAnimatingClose(windowID) {
+		return
+	}
+	if r, ok := m.animatedRect(windowID); ok {
+		from = r
+	}
+	m.finishWindowAnimation(windowID)
 	a := Animation{
-		Type:      typ,
-		WindowID:  windowID,
-		StartRect: from,
-		EndRect:   to,
-		X:         float64(from.X),
-		Y:         float64(from.Y),
-		W:         float64(from.Width),
-		H:         float64(from.Height),
-		Spring:    m.springForType(typ),
+		Type:     typ,
+		WindowID: windowID,
+		EndRect:  to,
+		X:        float64(from.X),
+		Y:        float64(from.Y),
+		W:        float64(from.Width),
+		H:        float64(from.Height),
+		Spring:   m.springForType(typ),
 	}
 	if !m.animationsOn {
 		a.Done = true
@@ -345,26 +346,17 @@ func (m *Model) startWindowAnimation(windowID string, typ AnimationType, from, t
 	m.animations = append(m.animations, a)
 }
 
-// startExposeAnimation creates a spring-based animation with the expose spring preset.
-// If animations are disabled, immediately finalizes the animation.
-func (m *Model) startExposeAnimation(windowID string, typ AnimationType, from, to geometry.Rect) {
-	a := Animation{
-		Type:      typ,
-		WindowID:  windowID,
-		StartRect: from,
-		EndRect:   to,
-		X:         float64(from.X),
-		Y:         float64(from.Y),
-		W:         float64(from.Width),
-		H:         float64(from.Height),
-		Spring:    m.springForType(AnimExpose),
+// finishWindowAnimation completes a window's running animation at once. Call it
+// before placing a window without an animation, which would otherwise be drawn
+// on its way to the previous place. Closing windows keep closing.
+func (m *Model) finishWindowAnimation(windowID string) {
+	for i := range m.animations {
+		a := &m.animations[i]
+		if a.WindowID == windowID && a.Type != AnimClose && !a.Done {
+			a.Done = true
+			m.finalizeAnimation(a)
+		}
 	}
-	if !m.animationsOn {
-		a.Done = true
-		m.finalizeAnimation(&a)
-		return
-	}
-	m.animations = append(m.animations, a)
 }
 
 // startDockPulse starts a dock item pulse animation (time-based, not spring).

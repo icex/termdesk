@@ -3,6 +3,7 @@ package session
 import (
 	"bytes"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -65,6 +66,7 @@ type pasteFilter struct {
 	text    strings.Builder // of the paste that has begun
 	texts   *sync.Map       // of the others by their character; nil if nobody needs them
 	count   rune
+	before  byte // the last one of the typed input
 }
 
 // filter returns the next piece of input as the decoder gets it.
@@ -74,10 +76,15 @@ func (f *pasteFilter) filter(input []byte) []byte {
 	}
 	f.last = time.Now()
 	out := make([]byte, 0, len(input)+16)
+	report := 0 // where the position in an old mouse report begins
 	for _, b := range input {
 		mark := ansi.BracketedPasteStart
 		if !f.pasting {
 			out = append(out, b)
+			if f.before == 0x9b && b == 'M' {
+				report = len(out)
+			}
+			f.before = b
 		} else {
 			mark = ansi.BracketedPasteEnd
 			if f.texts != nil {
@@ -97,6 +104,12 @@ func (f *pasteFilter) filter(input []byte) []byte {
 				out = append(out, f.replaced()...)
 			}
 		}
+	}
+	// The decoder reads one byte too many after the 8-bit form of such a report, and the
+	// app would end if there is none. So sequences without a meaning take the place of the
+	// position. The app ignores them if the two bytes are text: ě ends with 0x9B, too.
+	if report > 0 && len(out) < report+4 {
+		out = slices.Insert(out, report, []byte("\x1b[z\x1b[z")...)
 	}
 	return out
 }

@@ -155,6 +155,11 @@ func readEvents(t *testing.T, in *Input, r io.Reader) (events []uv.Event) {
 	ended := make(chan error, 1)
 	go func() {
 		defer close(ch)
+		defer func() {
+			if reason := recover(); reason != nil {
+				ended <- fmt.Errorf("the app has ended: %v", reason)
+			}
+		}()
 		ended <- uv.NewTerminalReader(r, "xterm-256color").StreamEvents(context.Background(), ch)
 	}()
 	for event := range ch {
@@ -342,6 +347,76 @@ func TestHugePastes(t *testing.T) {
 		t.Errorf("%d KB are left of %d", left>>10, pastes*len(text)>>10)
 	}
 	runtime.KeepAlive(in)
+}
+
+// The end of the app is the end of all programs, and the decoder reads past the end of
+// the 8-bit form of an old mouse report. It can be noise, or text that is not UTF-8.
+func TestOldMouseReportDoesNotEndTheApp(t *testing.T) {
+	for _, input := range []string{"\x9bM!!!", "a\x9b\x9bM!!!", "\x1b\x9bM!!!", "\xe7\x9bM!!!", "\x1b[M#\x9bM!!!"} {
+		for split := range len(input) + 1 {
+			got := describe(appEvents(t, input[:split], input[split:], "k"))
+			if !strings.HasSuffix(got, " k") {
+				t.Errorf("%q, split at %d: the next key is lost: %s", input, split, got)
+			}
+		}
+	}
+	if got := describe(appEvents(t, "\xe7", pause, "\x9bM!!!", "k")); !strings.HasSuffix(got, " k") {
+		t.Errorf("after half a character: the next key is lost: %s", got)
+	}
+}
+
+// Characters can end with the same byte, and the position in a report as well. Nothing
+// of that may get lost, wherever a read ends.
+func TestInputLikeOldMouseReport(t *testing.T) {
+	for _, tt := range []struct{ input, want string }{
+		{"ěM!!!盛M!!!", "ě M ! ! ! 盛 M ! ! !"},
+		{"ěM漢ěMa漢", "ě M 漢 ě M a 漢"},
+		{"盛M\x1b[A盛Ma\x1b[A盛Mab\x1b[A", "盛 M up 盛 M a up 盛 M a b up"},
+	} {
+		for first := range len(tt.input) + 1 {
+			for second := range len(tt.input) - first + 1 {
+				second += first
+				events := appEvents(t, tt.input[:first], tt.input[first:second], tt.input[second:])
+				events = slices.DeleteFunc(events, func(event uv.Event) bool {
+					_, ignored := event.(uv.UnknownCsiEvent)
+					return ignored
+				})
+				if got := describe(events); got != tt.want {
+					t.Fatalf("%q, split at %d and %d:\n got %s\nwant %s", tt.input, first, second, got, tt.want)
+				}
+			}
+		}
+	}
+	want := uv.MouseMotionEvent{X: 0x9b - 33, Y: 'M' - 33, Button: uv.MouseNone}
+	if got := appEvents(t, "\x1b[MC\x9bM"); len(got) == 0 || got[0] != want {
+		t.Errorf("got %#v, want %#v", got, want)
+	}
+}
+
+// Whatever comes in, the app goes on, and gets a key that is typed later.
+func TestNoise(t *testing.T) {
+	const begins = "\x1b\x9b[]MPX0;~" // sequences
+	random := rand.New(rand.NewPCG(5, 6))
+	for range 20000 {
+		var noise []string
+		for range 1 + random.IntN(4) {
+			piece := make([]byte, 1+random.IntN(16))
+			for i := range piece {
+				piece[i] = byte(random.Uint32())
+				if random.IntN(3) == 0 {
+					piece[i] = begins[random.IntN(len(begins))]
+				}
+				if piece[i] == '_' {
+					piece[i] = 'M' // the decoder loses input after a key of the Windows console
+				}
+			}
+			noise = append(noise, string(piece))
+		}
+		got := appEvents(t, append(noise, ansi.BracketedPasteEnd, "k")...)
+		if len(got) == 0 || describe(got[len(got)-1:]) != "k" {
+			t.Errorf("%q: the next key is lost: %s", noise, describe(got))
+		}
+	}
 }
 
 // The rest of a paste never comes when the client is gone. Whatever it has sent, the

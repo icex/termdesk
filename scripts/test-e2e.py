@@ -642,6 +642,10 @@ def check_strange_paste(root, binary):
         wait_for(lambda: log.read_bytes().endswith(b'b'), 'what is typed after a paste does not arrive')
         got = log.read_bytes()  # termdesk leaves out ESC, which could end the paste
         assert got == b'a\x1b[200~[31mone]0;two\rthree\x1b[201~b', f'the program gets {got}'
+        s.keys(b'\x9bM!!!')  # Bubble Tea does not expect this form of an old mouse report
+        s.drain(0.1)
+        s.keys(b'c')
+        wait_for(lambda: log.read_bytes().endswith(b'c'), 'a mouse report ends the session')
     finally:
         s.close()
 

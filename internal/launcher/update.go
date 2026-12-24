@@ -7,7 +7,7 @@ func (l *Launcher) Show() {
 	l.Visible = true
 	l.Query = ""
 	l.historyIdx = -1
-	l.SelectedIdx = 0
+	l.Select(0)
 	l.updateResults()
 }
 
@@ -31,7 +31,7 @@ func (l *Launcher) Toggle() {
 func (l *Launcher) SetQuery(q string) {
 	l.Query = q
 	l.historyIdx = -1
-	l.SelectedIdx = 0
+	l.Select(0)
 	l.updateResults()
 }
 
@@ -39,7 +39,7 @@ func (l *Launcher) SetQuery(q string) {
 func (l *Launcher) TypeChar(ch rune) {
 	l.Query += string(ch)
 	l.historyIdx = -1
-	l.SelectedIdx = 0
+	l.Select(0)
 	l.updateResults()
 }
 
@@ -49,7 +49,7 @@ func (l *Launcher) Backspace() {
 		runes := []rune(l.Query)
 		l.Query = string(runes[:len(runes)-1])
 		l.historyIdx = -1
-		l.SelectedIdx = 0
+		l.Select(0)
 		l.updateResults()
 	}
 }
@@ -59,12 +59,24 @@ func (l *Launcher) MoveSelection(delta int) {
 	if len(l.Results) == 0 {
 		return
 	}
-	l.SelectedIdx += delta
-	if l.SelectedIdx < 0 {
-		l.SelectedIdx = len(l.Results) - 1
+	idx := l.SelectedIdx + delta
+	if idx < 0 {
+		idx = len(l.Results) - 1
 	}
-	if l.SelectedIdx >= len(l.Results) {
-		l.SelectedIdx = 0
+	if idx >= len(l.Results) {
+		idx = 0
+	}
+	l.Select(idx)
+}
+
+// Select selects the result at idx and scrolls it into view.
+func (l *Launcher) Select(idx int) {
+	l.SelectedIdx = idx
+	if idx < l.Scroll {
+		l.Scroll = idx
+	}
+	if idx >= l.Scroll+VisibleRows {
+		l.Scroll = idx - VisibleRows + 1
 	}
 }
 
@@ -142,7 +154,7 @@ func (l *Launcher) PrevQuery() {
 		l.historyIdx++
 	}
 	l.Query = l.QueryHistory[l.historyIdx]
-	l.SelectedIdx = 0
+	l.Select(0)
 	l.updateResults()
 }
 
@@ -158,7 +170,7 @@ func (l *Launcher) NextQuery() {
 		l.historyIdx = -1
 		l.Query = ""
 	}
-	l.SelectedIdx = 0
+	l.Select(0)
 	l.updateResults()
 }
 
@@ -174,7 +186,7 @@ func (l *Launcher) CompleteFromSelected() bool {
 		l.Query = entry.Name
 	}
 	l.historyIdx = -1
-	l.SelectedIdx = 0
+	l.Select(0)
 	l.updateResults()
 	return true
 }

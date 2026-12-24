@@ -1,8 +1,11 @@
 package app
 
 import (
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -73,5 +76,77 @@ func TestLauncherEnterRunsTypedText(t *testing.T) {
 				t.Errorf("%q + Enter runs %q, want %q", query, got, tt.want)
 			}
 		})
+	}
+}
+
+// scrolledLauncher returns a model whose launcher lists app00 to app19 with
+// app12 selected, which is past the rows that fit.
+func scrolledLauncher(t *testing.T) Model {
+	t.Helper()
+	var apps []string
+	for i := range 20 {
+		apps = append(apps, fmt.Sprintf("app%02d", i))
+	}
+	m := typeText(openLauncher(t, apps...), "app")
+	for range 12 {
+		m = press(m, tea.Key{Code: tea.KeyDown})
+	}
+	return m
+}
+
+var launcherRow = regexp.MustCompile(`│  (▸| ) .*(app\d\d)`)
+
+// shownApps returns the app on each screen row of the launcher's list, and the
+// highlighted one.
+func shownApps(m Model) (rows map[int]string, highlighted string) {
+	rows = make(map[int]string)
+	for y, line := range strings.Split(normalizeViewText(renderViewString(m)), "\n") {
+		if match := launcherRow.FindStringSubmatch(line); match != nil {
+			rows[y] = match[2]
+			if match[1] == "▸" {
+				highlighted = match[2]
+			}
+		}
+	}
+	return rows, highlighted
+}
+
+func TestLauncherListFollowsSelection(t *testing.T) {
+	m := scrolledLauncher(t)
+	for _, key := range []rune{tea.KeyDown, tea.KeyUp} {
+		for range 21 { // around both ends
+			m = press(m, tea.Key{Code: key})
+			rows, highlighted := shownApps(m)
+			if want := m.launcher.SelectedEntry().Name; highlighted != want || len(rows) != 8 {
+				t.Fatalf("%s is selected, but %q is highlighted in %v", want, highlighted, rows)
+			}
+		}
+	}
+
+	m = typeText(scrolledLauncher(t), "1")
+	if rows, highlighted := shownApps(m); highlighted != "app10" || len(rows) != 8 {
+		t.Errorf("typing on a scrolled list highlights %q in %v, want app10", highlighted, rows)
+	}
+}
+
+func TestLauncherMouseActsOnShownRow(t *testing.T) {
+	m := scrolledLauncher(t)
+	rows, highlighted := shownApps(m)
+	if highlighted != "app12" {
+		t.Fatalf("highlighted %q in %v, want app12", highlighted, rows)
+	}
+	for y, app := range rows {
+		ret, _ := m.Update(tea.MouseMotionMsg(tea.Mouse{X: m.width / 2, Y: y}))
+		m = ret.(Model)
+		if after, highlighted := shownApps(m); highlighted != app || !maps.Equal(after, rows) {
+			t.Errorf("hovering %s highlights %q in %v", app, highlighted, after)
+		}
+
+		clicked := scrolledLauncher(t)
+		ret, _ = clicked.Update(tea.MouseClickMsg(tea.Mouse{X: m.width / 2, Y: y, Button: tea.MouseLeft}))
+		wins := ret.(Model).wm.Windows()
+		if len(wins) != 1 || filepath.Base(wins[0].Command) != app {
+			t.Errorf("clicking %s opened %v", app, wins)
+		}
 	}
 }

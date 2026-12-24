@@ -994,9 +994,9 @@ func (m Model) workspacePickerBounds() (x, y, w, h int) {
 // mouseY is the screen Y, boundsY is the launcher top edge.
 func (m Model) launcherResultIdx(mouseY, boundsY int) int {
 	relY := mouseY - boundsY - 7 // border(1) + 6 header lines
-	maxResults := min(8, len(m.launcher.Results))
+	maxResults := min(launcher.VisibleRows, len(m.launcher.Results))
 	if relY >= 0 && relY < maxResults {
-		return relY
+		return m.launcher.Scroll + relY
 	}
 	return -1
 }
@@ -1009,7 +1009,7 @@ func (m Model) launcherBounds() (x, y, w, h int) {
 		boxW = m.width - 4
 	}
 	// Inner content lines: spacer, title, sep, search, sep, spacer, results..., spacer, sep, footer, spacer
-	maxResults := min(8, len(m.launcher.Results))
+	maxResults := min(launcher.VisibleRows, len(m.launcher.Results))
 	if maxResults == 0 {
 		maxResults = 1 // "No results" line
 	}

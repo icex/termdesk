@@ -2,6 +2,9 @@ package launcher
 
 import "github.com/icex/termdesk/internal/apps/registry"
 
+// VisibleRows is how many results are shown at once.
+const VisibleRows = 8
+
 // AppEntry represents a launchable application.
 type AppEntry struct {
 	Name    string
@@ -18,6 +21,7 @@ type Launcher struct {
 	Registry     []AppEntry
 	Results      []AppEntry
 	SelectedIdx  int
+	Scroll       int // index of the first visible result
 	Width        int
 	Height       int
 	RecentApps   []string        // last 5 launched app commands

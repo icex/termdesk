@@ -623,3 +623,29 @@ func TestReopeningLoadsRepairedWorkspace(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkspaceSwitchWhileWindowCloses(t *testing.T) {
+	for _, tiling := range []bool{false, true} {
+		t.Run(fmt.Sprintf("tiling %v", tiling), func(t *testing.T) {
+			d := newLiveDesk(t)
+			d.m.tilingMode = tiling
+			first, second := d.inWorkspace(), t.TempDir()
+			d.openWindow("/bin/sh")
+			w := d.openWindow("/bin/sh")
+			term := d.m.terminals[w.ID]
+			d.closeWindow()
+			if !d.m.isAnimatingClose(w.ID) {
+				t.Fatal("closing is not animated")
+			}
+
+			d.switchTo(second)
+			if !term.IsClosed() {
+				t.Error("the program of the closed window still runs in the background")
+			}
+			d.switchTo(first)
+			if d.m.wm.WindowByID(w.ID) != nil {
+				t.Error("the closed window is back")
+			}
+		})
+	}
+}

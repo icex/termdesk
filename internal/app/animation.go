@@ -244,6 +244,19 @@ func (m *Model) updateAnimations(now time.Time) bool {
 	return len(m.animations) > 0 || m.quakeAnimating()
 }
 
+// finishAnimations puts all animated windows into their final state at once.
+func (m *Model) finishAnimations() {
+	for len(m.animations) > 0 { // closing a tiled window starts new ones
+		running := m.animations
+		m.animations = nil
+		for i := range running {
+			if !running[i].Done {
+				m.finalizeAnimation(&running[i])
+			}
+		}
+	}
+}
+
 // finalizeAnimation sets the window to its final state when animation completes.
 func (m *Model) finalizeAnimation(a *Animation) {
 	if a.WindowID == "" {

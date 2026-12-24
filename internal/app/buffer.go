@@ -4,41 +4,18 @@ import (
 	"image/color"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
-	"charm.land/cvt"
-	"github.com/mattn/go-runewidth"
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/pkg/geometry"
+	"github.com/mattn/go-runewidth"
 )
 
 // bufferPool reuses Buffer allocations across frames.
 var bufferPool = sync.Pool{}
-
-// emuPoolKey identifies an emulator pool by size.
-type emuPoolKey struct{ w, h int }
-
-// emuPools stores per-size sync.Pools for VT emulators used by stampANSI.
-var emuPools sync.Map // map[emuPoolKey]*sync.Pool
-
-// acquireEmulator returns a VT emulator of the given size, reusing from pool if available.
-func acquireEmulator(w, h int) *cvt.Emulator {
-	key := emuPoolKey{w, h}
-	pool, _ := emuPools.LoadOrStore(key, &sync.Pool{
-		New: func() any { return cvt.NewEmulator(w, h) },
-	})
-	return pool.(*sync.Pool).Get().(*cvt.Emulator)
-}
-
-// releaseEmulator returns a VT emulator to the pool after clearing it.
-func releaseEmulator(emu *cvt.Emulator, w, h int) {
-	// Clear screen and reset cursor so next use starts clean
-	emu.Write([]byte("\x1b[2J\x1b[H"))
-	key := emuPoolKey{w, h}
-	if pool, ok := emuPools.Load(key); ok {
-		pool.(*sync.Pool).Put(emu)
-	}
-}
 
 // runeLen returns the number of runes (display columns) in a string.
 func runeLen(s string) int {
@@ -68,50 +45,62 @@ func stripVS16(content string, cellWidth int) string {
 	return strings.ReplaceAll(content, "\uFE0F", "")
 }
 
-// stampANSI parses an ANSI-styled string and writes its cells into the buffer
-// at position (x, y). Uses a pooled vt emulator as an ANSI→cells parser.
+// stampANSI draws an ANSI-styled string into the buffer at (x, y), clipped to
+// width x height. Only text, line breaks and SGR are interpreted. The string can
+// contain text that a program copied or set as its title, so anything else is
+// dropped: it must neither be answered nor reach the host terminal.
 func stampANSI(buf *Buffer, x, y int, s string, width, height int) {
-	emu := acquireEmulator(width, height)
-	// VT emulator needs \r\n for proper line breaks; lipgloss outputs bare \n
-	s = strings.ReplaceAll(s, "\n", "\r\n")
-	emu.Write([]byte(s))
-	for row := 0; row < height; row++ {
-		for col := 0; col < width; {
-			bx, by := x+col, y+row
-			if bx < 0 || bx >= buf.Width || by < 0 || by >= buf.Height {
-				col++
-				continue
+	at := func(col, row int) *Cell {
+		bx, by := x+col, y+row
+		if col < 0 || col >= width || row >= height || bx < 0 || bx >= buf.Width || by < 0 || by >= buf.Height {
+			return nil
+		}
+		return &buf.Cells[by][bx]
+	}
+	for row := range height {
+		for col := range width {
+			if c := at(col, row); c != nil {
+				*c = Cell{Char: ' ', Width: 1}
 			}
-			cell := emu.CellAt(col, row)
-			ch := ' '
-			var content string
-			var cellWidth int8 = 1
-			if cell != nil {
-				ch = firstRune(cell.Content)
-				if len(cell.Content) > utf8.RuneLen(ch) {
-					content = cell.Content
-				}
-				if cell.Width > 0 {
-					cellWidth = int8(cell.Width)
-				}
-				if cell.Width == 0 {
-					// Continuation cell — skip
-					col++
-					continue
-				}
-			}
-			var fg, bg color.Color
-			var attrs uint8
-			if cell != nil {
-				fg = cell.Style.Fg
-				bg = cell.Style.Bg
-				attrs = cell.Style.Attrs
-			}
-			buf.Cells[by][bx] = Cell{Char: ch, Fg: fg, Bg: bg, Attrs: attrs, Content: content, Width: cellWidth}
-			col += int(cellWidth)
 		}
 	}
-	releaseEmulator(emu, width, height)
+
+	p := ansi.GetParser()
+	defer ansi.PutParser(p)
+	var style uv.Style
+	var state byte
+	col, row, last := 0, 0, 0 // last is the column of the previous character
+	for len(s) > 0 && row < height {
+		seq, w, n, next := ansi.DecodeSequence(s, state, p)
+		s, state = s[n:], next
+		switch {
+		case w > 0:
+			// A wide character cut in half by an edge leaves its cells blank.
+			if first := at(col, row); first != nil && at(col+w-1, row) != nil {
+				*first = Cell{Char: firstRune(seq), Fg: style.Fg, Bg: style.Bg, Attrs: style.Attrs, Width: int8(w)}
+				if len(seq) > utf8.RuneLen(first.Char) {
+					first.Content = seq
+				}
+				for i := 1; i < w; i++ {
+					*at(col+i, row) = Cell{Char: ' ', Fg: style.Fg, Bg: style.Bg, Attrs: style.Attrs}
+				}
+			}
+			last = col
+			col += w
+		case seq == "\n":
+			col, last = 0, 0
+			row++
+		case ansi.HasCsiPrefix(seq) && p.Command() == 'm':
+			uv.ReadStyle(p.Params(), &style)
+		case col > 0 && unicode.IsMark(firstRune(seq)): // decoded apart from its base
+			if c := at(last, row); c != nil {
+				if c.Content == "" {
+					c.Content = string(c.Char)
+				}
+				c.Content += seq
+			}
+		}
+	}
 }
 
 // Cell represents a single terminal cell with character and style.

@@ -82,7 +82,8 @@ apps/
 1. Composite windows into a cell `Buffer` (painter's algorithm).
 2. `BufferToString()` emits ANSI — pre-size the builder (`sb.Grow(width*height*50)`).
 3. Wrap in `StyledString` for `tea.View.SetContent()`.
-4. `stampANSI()` parses lipgloss output back into the cell buffer (needs `\r\n`).
+4. `stampANSI()` parses lipgloss output back into the cell buffer. It reads text and
+   SGR only: titles and copied text end up in there, so never feed it to an emulator.
 
 ## Input modes
 

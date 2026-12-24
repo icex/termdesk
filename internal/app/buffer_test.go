@@ -4,7 +4,9 @@ import (
 	"image/color"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/icex/termdesk/internal/clipboard"
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/pkg/geometry"
 )
@@ -512,20 +514,80 @@ func TestBufferPoolDifferentSize(t *testing.T) {
 	ReleaseBuffer(buf2)
 }
 
-// ── emulator pool tests ──
+// ── stampANSI ──
 
-func TestAcquireReleaseEmulator(t *testing.T) {
-	emu := acquireEmulator(80, 24)
-	if emu == nil {
-		t.Fatal("acquireEmulator returned nil")
+func bufferRow(buf *Buffer, y int) string {
+	var sb strings.Builder
+	for _, c := range buf.Cells[y] {
+		if c.Content != "" {
+			sb.WriteString(c.Content)
+		} else if c.Width > 0 {
+			sb.WriteRune(c.Char)
+		}
 	}
-	releaseEmulator(emu, 80, 24)
-
-	// Acquire again — should get a recycled emulator
-	emu2 := acquireEmulator(80, 24)
-	if emu2 == nil {
-		t.Fatal("acquireEmulator returned nil on reuse")
-	}
-	releaseEmulator(emu2, 80, 24)
+	return sb.String()
 }
 
+func TestStampANSIText(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{"plain", "ab\ncd", "ab    |cd    "},
+		{"clears its area", "", "      |      "},
+		{"clips long lines", "abcdefgh\nx", "abcdef|x     "},
+		{"wide", "界a", "界a   |      "},
+		{"wide cut by the edge", "abcde界", "abcde |      "},
+		{"combining mark", "e\u0301x", "e\u0301x    |      "},
+		{"mark after a style", "e\x1b[31m\u0301x", "e\u0301x    |      "},
+		{"emoji cluster", "👩\u200d💻x", "👩\u200d💻x   |      "},
+		{"cursor movement", "a\x1b[5Cb\x1b[2J\x1b[Hc", "abc   |      "},
+		{"carriage return", "ab\rc", "abc   |      "},
+		{"graphics command", "a\x1b_Ga=T,t=f;L2V0Yw==\x1b\\b\x1bPq#0\x1b\\c", "abc   |      "},
+		{"C1 control", "a\u0090b\u009bc", "abc   |      "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			buf := NewBuffer(6, 2, "")
+			buf.SetString(0, 0, "######", "", "")
+			stampANSI(buf, 0, 0, tt.in, 6, 2)
+			if got := bufferRow(buf, 0) + "|" + bufferRow(buf, 1); got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStampANSIStyle(t *testing.T) {
+	buf := NewBuffer(4, 1, "")
+	stampANSI(buf, 1, 0, "\x1b[1;38;2;1;2;3;48;5;4mx\x1b[my", 2, 1)
+	x, y := buf.Cells[0][1], buf.Cells[0][2]
+	if r, g, b, _ := x.Fg.RGBA(); r>>8 != 1 || g>>8 != 2 || b>>8 != 3 {
+		t.Errorf("fg = %v", x.Fg)
+	}
+	if x.Bg == nil || x.Attrs != AttrBold {
+		t.Errorf("bg = %v, attrs = %d", x.Bg, x.Attrs)
+	}
+	if y.Fg != nil || y.Bg != nil || y.Attrs != 0 {
+		t.Errorf("style leaked past the reset: %+v", y)
+	}
+}
+
+// Queries used to be answered by an emulator that nobody read from, which froze
+// the whole desktop when a copied text containing one was shown.
+func TestClipboardHistoryShowsTextWithTerminalQueries(t *testing.T) {
+	clip := clipboard.New()
+	clip.Copy("one\x1b[c two\x1b[6n\x1b[?u\x1b]11;?\x07")
+	clip.Visible = true
+	done := make(chan *Buffer, 1)
+	go func() {
+		buf := NewBuffer(80, 24, "")
+		RenderClipboardHistory(buf, clip, config.GetTheme("modern"))
+		done <- buf
+	}()
+	select {
+	case buf := <-done:
+		if text := BufferToString(buf); !strings.Contains(text, "one two") {
+			t.Error("copied text is not shown")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("rendering the clipboard history hangs")
+	}
+}

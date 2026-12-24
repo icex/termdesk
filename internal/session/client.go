@@ -98,15 +98,18 @@ func Attach(name string) error {
 	// Restore terminal (raw → cooked mode)
 	term.Restore(fd, oldState)
 
-	if err == errDetached {
-		fmt.Fprintf(os.Stderr, "\r\n[detached from session %q]\r\n", name)
-		return nil
-	}
 	if err != nil {
-		return err
+		logging.Info("connection to session %q: %v", name, err)
 	}
 
-	fmt.Fprintf(os.Stderr, "\r\n[session %q ended]\r\n", name)
+	// A server that ends removes its socket before it disconnects the client.
+	// If the session is still there, the user has detached, another client has
+	// taken over, or the connection has stalled.
+	if SessionExists(name) {
+		fmt.Fprintf(os.Stderr, "\r\n[detached from session %q, which is still running]\r\n", name)
+	} else {
+		fmt.Fprintf(os.Stderr, "\r\n[session %q ended]\r\n", name)
+	}
 	return nil
 }
 
@@ -140,8 +143,6 @@ func resetTerminal(f *os.File) {
 	seq = append(seq, "\x1b[H"...)       // move cursor to home
 	f.Write(seq)
 }
-
-var errDetached = fmt.Errorf("detached")
 
 // Synchronized output mode 2026 markers.
 var (
@@ -229,11 +230,6 @@ func clientReadLoopSync(conn net.Conn, out *os.File) error {
 				buf.WriteTo(out)
 			}
 			mu.Unlock()
-		case MsgDetach:
-			mu.Lock()
-			buf.WriteTo(out)
-			mu.Unlock()
-			return errDetached
 		}
 	}
 }
@@ -293,11 +289,6 @@ func clientReadLoopBasic(conn net.Conn, out *os.File) error {
 				// else: hold it — ticker will pick it up
 			}
 			mu.Unlock()
-		case MsgDetach:
-			mu.Lock()
-			basicFlush(&buf, out, &lastFlush)
-			mu.Unlock()
-			return errDetached
 		}
 	}
 }

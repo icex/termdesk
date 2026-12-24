@@ -406,16 +406,6 @@ func TestClientWriteLoopMultipleWrites(t *testing.T) {
 	clientConn.Close()
 }
 
-func TestErrDetached(t *testing.T) {
-	// Verify errDetached is a non-nil error with a meaningful message.
-	if errDetached == nil {
-		t.Fatal("errDetached should not be nil")
-	}
-	if errDetached.Error() != "detached" {
-		t.Errorf("errDetached.Error() = %q, want %q", errDetached.Error(), "detached")
-	}
-}
-
 func TestSendCurrentSize(t *testing.T) {
 	// sendCurrentSize reads from os.Stdout.Fd() which may fail in test env,
 	// but it should not panic. We test it with a unix socket pair.

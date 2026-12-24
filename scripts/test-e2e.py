@@ -225,11 +225,8 @@ class Client:
                 if b'\x1b[?2026$p' in data:
                     os.write(self.fd, b'\x1b[?2026;2$y')
 
-    def wait_modes(self, check, description):
-        wait_for(lambda: (self.drain(), check(terminal_modes(self.output)))[1],
-                 description, timeout=20)
-        self.drain(0.5)
-        return terminal_modes(self.output)
+    def wait_drawn(self):
+        wait_for(lambda: (self.drain(), b'File' in self.output)[1], 'no menu bar', timeout=20)
 
     def ended(self):
         self.drain()
@@ -240,9 +237,10 @@ class Client:
                 self.drain()
         return self.status is not None
 
-    def wait_clean_exit(self, description):
+    def wait_clean_exit(self, description, message):
         wait_for(self.ended, f'client did not exit after {description}', timeout=20)
         assert self.status == 0, f'client failed after {description}: {self.output[-200:]}'
+        assert message in self.output, f'wrong message after {description}: {self.output[-90:]}'
         left, fresh = terminal_modes(self.output), terminal_modes(b'')
         assert left == fresh, f'modes left on after {description}:\n {left}\n {fresh}'
 
@@ -253,8 +251,9 @@ class Client:
         os.close(self.fd)
 
 
-def check_terminal_modes(session):
-    """Every client gets the modes the app uses, and gives all of them back."""
+def check_clients(session):
+    """Every client gets the modes the app uses, gives all of them back and
+    knows whether its session lives on."""
     clients = []
 
     def client(*args):
@@ -263,16 +262,18 @@ def check_terminal_modes(session):
 
     try:
         first = client('new', 'modes')
-        first.wait_modes(lambda modes: 1049 in modes['modes'], 'new session did not draw')
-        wait_for(lambda: (first.drain(), b'File' in first.output)[1], 'no menu bar', timeout=20)
+        first.wait_drawn()
         os.write(first.fd, b'\x0e')  # a terminal shows the text cursor
-        modes = first.wait_modes(lambda modes: 25 in modes['modes'], 'no text cursor in terminal')
+        wait_for(lambda: (first.drain(), 25 in terminal_modes(first.output)['modes'])[1],
+                 'no text cursor in terminal', timeout=20)
+        first.drain(0.5)
+        modes = terminal_modes(first.output)
         os.write(first.fd, b'\x01d')
-        first.wait_clean_exit('a detach')
+        first.wait_clean_exit('a detach', b'still running')
 
         def attach(description):
             again = client('attach', 'modes')
-            wait_for(lambda: (again.drain(), b'File' in again.output)[1], 'no menu bar', timeout=20)
+            again.wait_drawn()
             again.drain(0.5)
             got = terminal_modes(again.output)
             assert got == modes, f'{description} differs from the first attach:\n {got}\n {modes}'
@@ -280,17 +281,21 @@ def check_terminal_modes(session):
 
         second = attach('reattached terminal')
         third = attach('replacing terminal')
-        second.wait_clean_exit('being replaced')
+        second.wait_clean_exit('being replaced', b'still running')
         os.write(third.fd, b'\x01\x11')
         third.drain(0.3)
         os.write(third.fd, b'\r')
-        third.wait_clean_exit('quitting')
+        third.wait_clean_exit('quitting', b'ended')
+
+        fourth = client('new', 'modes')
+        fourth.wait_drawn()
+        os.kill(int((session.root / 'termdesk' / 'modes.pid').read_text()), signal.SIGKILL)
+        fourth.wait_clean_exit('a hard kill of the session', b'ended')
     finally:
         for c in clients:
             c.close()
-        pid_file = session.root / 'termdesk' / 'modes.pid'
-        if pid_file.exists():  # started by the first client, so not a child of ours
-            os.kill(int(pid_file.read_text()), signal.SIGKILL)
+        subprocess.run([session.binary, 'kill', 'modes'], env=session.env, cwd=session.root,
+                       capture_output=True, timeout=20)
 
 
 def main():
@@ -369,8 +374,8 @@ def main():
             check_attach_without_terminal_reply(s)
             results.append('detach/reattach works without terminal probe replies')
 
-            check_terminal_modes(s)
-            results.append('every client gets the app\'s terminal modes and gives them back')
+            check_clients(s)
+            results.append('clients get the app\'s modes, give them back and tell detach from end')
         finally:
             s.close()
 

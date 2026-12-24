@@ -75,6 +75,32 @@ func (c *attachClient) output() string {
 	return c.out.String()
 }
 
+// waitExit checks that the client ends without an error, has given back the
+// terminal as it was, and says want.
+func (c *attachClient) waitExit(t *testing.T, want string) {
+	t.Helper()
+	select {
+	case <-c.exited:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("client still running, output %q", c.output())
+	}
+	for end := time.Now().Add(5 * time.Second); !strings.Contains(c.output(), want); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Errorf("client did not say %q: %q", want, c.output())
+			break
+		}
+	}
+	if code := c.cmd.ProcessState.ExitCode(); code != 0 {
+		t.Errorf("exit code %d (%v), output %q", code, c.cmd.ProcessState, c.output())
+	}
+	if !strings.Contains(c.output(), "\x1b[?1049l") {
+		t.Errorf("client did not leave the alt screen: %q", c.output())
+	}
+	if after, err := term.GetState(c.tty.Fd()); err != nil || !reflect.DeepEqual(after, c.before) {
+		t.Errorf("terminal settings not restored: %+v, %v, want %+v", after, err, c.before)
+	}
+}
+
 // listenAs makes the test the server of a session, as far as clients can tell.
 func listenAs(t *testing.T, name string) *net.UnixListener {
 	t.Helper()
@@ -87,6 +113,81 @@ func listenAs(t *testing.T, name string) *net.UnixListener {
 	}
 	t.Cleanup(func() { ln.Close() })
 	return ln
+}
+
+// acceptTyping accepts a client and waits until a key it typed has arrived.
+func acceptTyping(t *testing.T, ln *net.UnixListener, c *attachClient) net.Conn {
+	t.Helper()
+	ln.SetDeadline(time.Now().Add(20 * time.Second))
+	conn, err := ln.Accept()
+	if err != nil {
+		t.Fatalf("client did not connect: %v, output %q", err, c.output())
+	}
+	t.Cleanup(func() { conn.Close() })
+	WriteMsg(conn, MsgRedraw, []byte("\x1b[?1049hdesktop"))
+	for !strings.Contains(c.output(), "desktop") {
+		time.Sleep(5 * time.Millisecond)
+	}
+	c.ptmx.Write([]byte("k"))
+	conn.SetReadDeadline(time.Now().Add(20 * time.Second))
+	for {
+		typ, _, err := ReadMsg(conn)
+		if err != nil {
+			t.Fatalf("no input from client: %v", err)
+		}
+		if typ == MsgInput {
+			return conn
+		}
+	}
+}
+
+func TestAttachTellsDetachFromEnd(t *testing.T) {
+	t.Run("detached", func(t *testing.T) {
+		ln := listenAs(t, "work")
+		c := startAttach(t, "work")
+		acceptTyping(t, ln, c).Close()
+		c.waitExit(t, `[detached from session "work", which is still running]`)
+	})
+	// Moving the mouse sends input all the time, so the client often finds out
+	// by failing to send.
+	t.Run("detached while typing", func(t *testing.T) {
+		ln := listenAs(t, "work")
+		for range 5 {
+			c := startAttach(t, "work")
+			conn := acceptTyping(t, ln, c)
+			stop := make(chan struct{})
+			go func() {
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+						c.ptmx.Write([]byte("k"))
+					}
+				}
+			}()
+			go func() {
+				for {
+					if _, _, err := ReadMsg(conn); err != nil {
+						return
+					}
+				}
+			}()
+			time.Sleep(10 * time.Millisecond)
+			conn.Close()
+			<-c.exited
+			close(stop)
+			c.waitExit(t, `[detached from session "work", which is still running]`)
+		}
+	})
+	t.Run("ended", func(t *testing.T) {
+		ln := listenAs(t, "work")
+		c := startAttach(t, "work")
+		conn := acceptTyping(t, ln, c)
+		ln.Close() // what a server does first when it ends
+		conn.Close()
+		c.waitExit(t, `[session "work" ended]`)
+	})
 }
 
 // Connecting replaces the client that is attached, so do not do it for a

@@ -3,6 +3,7 @@ package terminal
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -174,6 +175,136 @@ func TestClippedPlacement(t *testing.T) {
 	w.expect("right side", w.refresh(), "2;71Ha=p,i=1,p=2,c=10,r=10,x=100,y=200,w=100,h=200,z=10,C=1,q=2")
 	w.info.ScrollbackLen = 4
 	w.expect("top", w.refresh(), "1;71Ha=p,i=1,p=2,c=10,r=7,x=100,y=260,w=100,h=140,z=10,C=1,q=2")
+}
+
+// placed lists the placements that are left, by column and line.
+func (w *kittyWindow) placed() (cells []string) {
+	for _, p := range w.kp.placements["win"] {
+		cells = append(cells, fmt.Sprintf("%d,%d", p.GuestX, p.AbsoluteLine))
+	}
+	slices.Sort(cells)
+	return cells
+}
+
+func TestDeleteTargets(t *testing.T) {
+	for _, tt := range []struct {
+		command string
+		left    string // placements
+		freed   string // image data
+	}{
+		{"a=d", "", ""},
+		{"a=d,d=a", "", ""},
+		{"a=d,d=A", "", "1 4 6"},
+		{"a=d,d=i,i=5", "0,8 10,8", ""},
+		{"a=d,d=I,i=5", "0,8 10,8", "1"},
+		{"a=d,d=i,i=5,p=2", "0,3 0,8 10,8", ""},
+		{"a=d,d=I,i=5,p=2", "0,3 0,8 10,8", ""},
+		{"a=d,d=I,i=8", "0,3 0,8 10,3 10,8", "8"},
+		{"a=d,d=i,i=77", "0,3 0,8 10,3 10,8", ""},
+		{"a=d,d=n,I=9", "0,3 0,8 10,3", ""},
+		{"a=d,d=N,I=9", "0,3 0,8 10,3", "6"},
+		{"a=d,d=r,x=1,y=5", "0,8 10,8", ""},
+		{"a=d,d=R,x=6,y=8", "0,3 10,3 10,8", "4 8"},
+		{"a=d,d=c", "0,3 0,8 10,8", ""},
+		{"a=d,d=C", "0,3 0,8 10,8", ""},
+		{"a=d,d=p,x=1,y=6", "0,3 10,3 10,8", ""},
+		{"a=d,d=P,x=4,y=7", "0,3 10,3 10,8", "4"},
+		{"a=d,d=p,x=5,y=6", "0,3 0,8 10,3 10,8", ""},
+		{"a=d,d=q,x=1,y=1,z=1", "0,8 10,3 10,8", ""},
+		{"a=d,d=Q,x=1,y=1,z=2", "0,3 0,8 10,3 10,8", ""},
+		{"a=d,d=x,x=14", "0,3 0,8", ""},
+		{"a=d,d=X,x=1", "10,3 10,8", "4"},
+		{"a=d,d=y,y=2", "0,8 10,8", ""},
+		{"a=d,d=Y,y=6", "0,3 10,3", "4 6"},
+		{"a=d,d=z,z=1", "10,3 10,8", ""},
+		{"a=d,d=Z,z=3", "0,3 0,8 10,3", "6"},
+		{"a=d,d=f,i=5", "0,3 0,8 10,3 10,8", ""}, // animation frames
+	} {
+		w := newKittyWindow(t)
+		w.info.ScrollbackLen = 3
+		for _, c := range []struct {
+			x, y    int
+			command string
+		}{
+			{0, 0, "a=T,i=5,p=1,z=1,f=24,s=40,v=40,C=1;AAAA"}, // 1
+			{10, 0, "a=p,i=5,p=2,z=2,C=1"},
+			{0, 5, "a=T,i=6,z=1,f=24,s=40,v=40,C=1;AAAA"},  // 4
+			{10, 5, "a=T,I=9,z=3,f=24,s=40,v=40,C=1;AAAA"}, // 6
+			{0, 0, "a=t,i=8,f=24,s=40,v=40;AAAA"},          // 8, not placed
+		} {
+			w.x, w.y = c.x, c.y
+			w.send(c.command)
+		}
+		w.refresh()
+
+		w.x, w.y = 10, 1
+		var hidden, freed []string
+		for _, c := range w.send(tt.command) {
+			if id, ok := strings.CutPrefix(c, "a=d,d=I,i="); ok {
+				freed = append(freed, strings.TrimSuffix(id, ",q=2"))
+			} else if strings.HasPrefix(c, "a=d,d=i,i=") {
+				hidden = append(hidden, c)
+			} else {
+				t.Errorf("%s: host got %q", tt.command, c)
+			}
+		}
+		slices.Sort(freed)
+		if got := strings.Join(w.placed(), " "); got != tt.left {
+			t.Errorf("%s: placements left %q, want %q", tt.command, got, tt.left)
+		}
+		if got := strings.Join(freed, " "); got != tt.freed {
+			t.Errorf("%s: freed images %q, want %q", tt.command, got, tt.freed)
+		}
+		if tt.freed == "" && len(hidden) != 4-len(w.placed()) {
+			t.Errorf("%s: host got %q, want one command per deleted placement", tt.command, hidden)
+		}
+		w.expect(tt.command+", then refresh", w.refresh())
+	}
+}
+
+// Lower case letters keep the image, so the program can show it again.
+func TestDeletedPlacementCanBeShownAgain(t *testing.T) {
+	w := newKittyWindow(t)
+	w.send("a=T,i=5,f=24,s=40,v=40,C=1;AAAA")
+	w.refresh()
+	w.expect("deleted", w.send("a=d,d=i,i=5"), "a=d,d=i,i=1,p=2,q=2")
+	w.send("a=p,i=5,C=1")
+	w.expect("shown again", w.refresh(), "1;1Ha=p,i=1,p=3,c=4,r=2,z=10,C=1,q=2")
+	w.expect("freed", w.send("a=d,d=I,i=5"), "a=d,d=I,i=1,q=2")
+	w.send("a=p,i=5,C=1")
+	w.expect("gone", w.refresh())
+}
+
+func TestDeleteAllKeepsHistory(t *testing.T) {
+	w := newKittyWindow(t)
+	w.send("a=T,i=5,f=24,s=40,v=40,C=1;AAAA")
+	w.refresh()
+	w.info.ScrollbackLen = 2
+	w.expect("scrolled off the screen", w.refresh(), "a=d,d=i,i=1,p=2,q=2")
+	w.expect("all on the screen deleted", w.send("a=d"))
+	w.info.ScrollOffset = 2
+	w.expect("scrolled back", w.refresh(), "1;1Ha=p,i=1,p=2,c=4,r=2,z=10,C=1,q=2")
+}
+
+func TestDeleteKeepsOtherScreen(t *testing.T) {
+	w := newKittyWindow(t)
+	w.send("a=T,i=5,f=24,s=40,v=40,C=1;AAAA")
+	w.refresh()
+	w.info.IsAltScreen = true
+	w.expect("full-screen program starts", w.refresh(), "a=d,d=i,i=1,p=2,q=2")
+	w.send("a=T,i=6,f=24,s=40,v=40,C=1;AAAA")
+	w.refresh()
+	w.expect("it deletes its images", w.send("a=d,d=A"), "a=d,d=I,i=3,q=2")
+	w.info.IsAltScreen = false
+	w.expect("it quits", w.refresh(), "1;1Ha=p,i=1,p=2,c=4,r=2,z=10,C=1,q=2")
+}
+
+func TestDeleteAbortsUpload(t *testing.T) {
+	w := newKittyWindow(t)
+	w.send("a=T,i=5,f=24,s=40,v=40,C=1,m=1;AAAA")
+	w.send("a=d,d=i,i=77")
+	w.send("m=0;AAAA")
+	w.expect("unfinished image", w.refresh())
 }
 
 // TestTransmitPlaceSingleChunk verifies a single-chunk a=T places the image
@@ -1077,7 +1208,7 @@ func TestForwardCommandDeleteByIDAndPlacement(t *testing.T) {
 	// Delete by ID and placement
 	delCmd := &KittyCommand{
 		Action:      KittyActionDelete,
-		Delete:      KittyDeleteByIDAndPlacement,
+		Delete:      'I',
 		ImageID:     42,
 		PlacementID: 7,
 	}

@@ -556,20 +556,6 @@ func (m *Model) spawnPTYReader(windowID string, term *terminal.Terminal) {
 				return nil
 			}
 
-			// Delete commands don't need window position — forward immediately.
-			// Delete must not be gated behind WindowByID() because the stale
-			// closure-captured m.wm may not find the window, silently skipping
-			// the delete and leaving ghost images on screen.
-			if cmd.Action == terminal.KittyActionDelete {
-				kp.ForwardCommand(cmd, rawData, windowID,
-					0, 0, 0, 0, 0, 0, 0, 0, 0, false, nil,
-				)
-				if out := kp.FlushPending(); len(out) > 0 {
-					go safeSend(p, KittyFlushMsg{Data: out})
-				}
-				return nil
-			}
-
 			// Read cached window geometry — safe from any goroutine.
 			// The snapshot is updated by the BT main loop during rendering.
 			geomVal, ok := kittyWindowGeom.Load(windowID)

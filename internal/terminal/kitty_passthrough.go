@@ -338,7 +338,7 @@ func (kp *KittyPassthrough) ForwardCommand(
 			contentOffX, contentOffY, cursorX, cursorY, scrollbackLen, isAltScreen)
 
 	case KittyActionDelete:
-		kp.forwardDelete(cmd, windowID)
+		kp.forwardDelete(cmd, windowID, cursorX, cursorY, scrollbackLen, isAltScreen)
 		return nil
 	}
 
@@ -577,21 +577,67 @@ func (p *KittyPlacement) covers(old *KittyPlacement) bool {
 		p.AbsoluteLine <= old.AbsoluteLine && old.AbsoluteLine+old.Rows <= p.AbsoluteLine+p.Rows
 }
 
-func (kp *KittyPassthrough) forwardDelete(cmd *KittyCommand, windowID string) {
+func (kp *KittyPassthrough) forwardDelete(cmd *KittyCommand, windowID string, cursorX, cursorY, scrollbackLen int, isAltScreen bool) {
 	kittyPassDbg("forwardDelete: windowID=%s delete=%c(%d) imageID=%d placementID=%d placementsBefore=%d",
 		windowID, byte(cmd.Delete), int(cmd.Delete), cmd.ImageID, cmd.PlacementID, len(kp.placements[windowID]))
-	switch cmd.Delete {
+	// Any delete command aborts an unfinished upload.
+	delete(kp.pendingDirect, windowID)
+
+	target := cmd.Delete
+	free := target >= 'A' && target <= 'Z'
+	if free {
+		target += 'a' - 'A'
+	}
+
+	x, line := cmd.SourceX-1, scrollbackLen+cmd.SourceY-1
+	if target == KittyDeleteAtCursor {
+		x, line = cursorX, scrollbackLen+cursorY
+	}
+	atColumn := func(p *KittyPlacement) bool { return p.GuestX <= x && x < p.GuestX+p.Cols }
+	atRow := func(p *KittyPlacement) bool { return p.AbsoluteLine <= line && line < p.AbsoluteLine+p.Rows }
+
+	var images []*kittyImage
+	var match func(*KittyPlacement) bool
+	switch target {
 	case KittyDeleteAll, 0:
-		kp.deletePlacements(windowID, false, func(*KittyPlacement) bool { return true })
-	case KittyDeleteByID, KittyDeleteByIDAndPlacement:
-		img := kp.findImage(windowID, cmd.ImageID, 0)
+		match = func(p *KittyPlacement) bool { return p.AbsoluteLine+p.Rows > scrollbackLen }
+	case KittyDeleteByID, KittyDeleteByNumber:
+		id, number := cmd.ImageID, uint32(0)
+		if target == KittyDeleteByNumber {
+			id, number = 0, cmd.ImageNumber
+		}
+		img := kp.findImage(windowID, id, number)
 		if img == nil {
 			return
 		}
-		kp.deletePlacements(windowID, cmd.Delete == KittyDeleteByIDAndPlacement, func(p *KittyPlacement) bool {
+		images = append(images, img)
+		match = func(p *KittyPlacement) bool {
 			return p.HostImageID == img.hostID && (cmd.PlacementID == 0 || p.PlacementID == cmd.PlacementID)
-		}, img)
+		}
+	case KittyDeleteByIDRange:
+		inRange := func(id uint32) bool { return id != 0 && cmd.SourceX <= int(id) && int(id) <= cmd.SourceY }
+		for _, img := range kp.images[windowID] {
+			if inRange(img.guestID) {
+				images = append(images, img)
+			}
+		}
+		match = func(p *KittyPlacement) bool { return inRange(p.GuestImageID) }
+	case KittyDeleteAtCursor, KittyDeleteAtCell:
+		match = func(p *KittyPlacement) bool { return atColumn(p) && atRow(p) }
+	case KittyDeleteAtCellZ:
+		match = func(p *KittyPlacement) bool { return atColumn(p) && atRow(p) && p.ZIndex == cmd.ZIndex }
+	case KittyDeleteAtColumn:
+		match = atColumn
+	case KittyDeleteAtRow:
+		match = atRow
+	case KittyDeleteByZIndex:
+		match = func(p *KittyPlacement) bool { return p.ZIndex == cmd.ZIndex }
+	default:
+		return
 	}
+	kp.deletePlacements(windowID, free, func(p *KittyPlacement) bool {
+		return p.IsAltScreen == isAltScreen && match(p)
+	}, images...)
 }
 
 // deletePlacements deletes the placements of a window that match. An image that

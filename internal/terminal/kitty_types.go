@@ -44,13 +44,21 @@ const (
 	KittyCompressionZlib KittyGraphicsCompression = 'z'
 )
 
-// KittyDeleteTarget defines what to delete (d= parameter).
+// KittyDeleteTarget defines what to delete (d= parameter). The upper case
+// letters also free the data of images that have no placement left.
 type KittyDeleteTarget byte
 
 const (
-	KittyDeleteAll              KittyDeleteTarget = 'a' // all images
-	KittyDeleteByID             KittyDeleteTarget = 'i' // by image ID
-	KittyDeleteByIDAndPlacement KittyDeleteTarget = 'I' // by ID + placement ID
+	KittyDeleteAll       KittyDeleteTarget = 'a' // all placements on the screen
+	KittyDeleteByID      KittyDeleteTarget = 'i' // by image ID, and placement ID if given
+	KittyDeleteByNumber  KittyDeleteTarget = 'n' // the same for the newest image with a number
+	KittyDeleteByIDRange KittyDeleteTarget = 'r' // image IDs x to y
+	KittyDeleteAtCursor  KittyDeleteTarget = 'c'
+	KittyDeleteAtCell    KittyDeleteTarget = 'p' // at column x, row y
+	KittyDeleteAtCellZ   KittyDeleteTarget = 'q' // at a cell, with a z-index
+	KittyDeleteAtColumn  KittyDeleteTarget = 'x'
+	KittyDeleteAtRow     KittyDeleteTarget = 'y'
+	KittyDeleteByZIndex  KittyDeleteTarget = 'z'
 )
 
 // KittyCommand represents a parsed Kitty graphics command.

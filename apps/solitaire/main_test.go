@@ -361,14 +361,23 @@ func TestAutoCompleteAllFaceUp(t *testing.T) {
 }
 
 func TestAutoCompleteFinishesGame(t *testing.T) {
-	m := lateGame([]int{3, 2}, []int{1})
-	updated, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeySpace})) // the cursor is on the stock
-	m = playAutoComplete(updated.(model), cmd)
-	if m.state != stateWon || !m.checkWin() {
-		t.Fatalf("state = %d, want a win with every card on the foundations", m.state)
-	}
-	if want := 23*scoreWasteToFound + timedBonus(100); m.score != want {
-		t.Errorf("score = %d, want %d", m.score, want)
+	ox, oy := lateGame(nil, nil).contentOrigin()
+	for name, draw := range map[string]tea.Msg{
+		"space on stock": tea.KeyPressMsg(tea.Key{Code: tea.KeySpace}),
+		"click on stock": tea.MouseClickMsg{Button: tea.MouseLeft, X: ox + 3, Y: oy + topRowStart + 2},
+		"d":              tea.KeyPressMsg(tea.Key{Code: 'd'}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := lateGame([]int{3, 2}, []int{1})
+			updated, cmd := m.Update(draw)
+			m = playAutoComplete(updated.(model), cmd)
+			if m.state != stateWon || !m.checkWin() {
+				t.Fatalf("state = %d, want a win with every card on the foundations", m.state)
+			}
+			if want := 23*scoreWasteToFound + timedBonus(100); m.score != want {
+				t.Errorf("score = %d, want %d", m.score, want)
+			}
+		})
 	}
 }
 

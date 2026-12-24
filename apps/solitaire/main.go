@@ -776,8 +776,8 @@ func (m model) handleKey(k tea.Key) (tea.Model, tea.Cmd) {
 	case k.Code == 'd' || k.Code == 'D':
 		m.clearSelection()
 		m.drawFromStock()
-		m.checkAutoCompleteOrWin()
-		return m, nil
+		cmd := m.checkAutoCompleteOrWin()
+		return m, cmd
 
 	case k.Code == 'a' || k.Code == 'A':
 		if !m.autoSendToFoundation(m.cursor, m.lastCardIdx(m.cursor)) {

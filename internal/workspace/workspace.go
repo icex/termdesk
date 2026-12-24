@@ -20,6 +20,14 @@ import (
 
 const envHomeDir = "TERMDESK_HOME"
 
+// Limits for workspace files. Any repository can contain one, and it is parsed
+// before the user is asked to trust it.
+const (
+	maxFileSize = 10 << 20
+	maxWindows  = 64
+	maxPanes    = 64 // per window
+)
+
 func homeDir() string {
 	if override := strings.TrimSpace(os.Getenv(envHomeDir)); override != "" {
 		return override
@@ -216,7 +224,7 @@ func SaveWorkspace(state WorkspaceState, projectDir string) error {
 	}
 	return fileutil.WithLock(path, func() error {
 		if !state.CapturedAt.IsZero() {
-			if existing, err := os.ReadFile(path); err == nil {
+			if existing, err := fileutil.ReadBounded(path, maxFileSize); err == nil {
 				old := &WorkspaceState{}
 				parseWorkspace(old, string(existing))
 				if old.SavedAt.After(state.CapturedAt) {
@@ -290,7 +298,7 @@ func LoadWorkspace(projectDir string) (*WorkspaceState, error) {
 		return nil, fmt.Errorf("could not determine workspace path")
 	}
 
-	data, err := fileutil.ReadBounded(path, 10<<20)
+	data, err := fileutil.ReadBounded(path, maxFileSize)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil // no saved workspace
@@ -306,6 +314,16 @@ func LoadWorkspace(projectDir string) (*WorkspaceState, error) {
 	// other projects (workspace picker), and the user may want to repair it.
 	if !isValidWorkspace(state) {
 		return nil, fmt.Errorf("workspace file %s is corrupted (invalid structure)", path)
+	}
+
+	// Give legacy inline buffers their own files, but write nothing on behalf of
+	// a file that the user has not approved.
+	if state.Trusted {
+		for i := range state.Windows {
+			if w := &state.Windows[i]; w.BufferContent != "" {
+				w.BufferFile = SaveBuffer(bufferPrefix(path)+w.ID, w.BufferContent)
+			}
+		}
 	}
 
 	return state, nil
@@ -324,11 +342,14 @@ func isValidWorkspace(state *WorkspaceState) bool {
 	if state.SavedAt.IsZero() || state.SavedAt.After(time.Now().Add(24*time.Hour)) {
 		return false
 	}
-	if len(state.Windows) > 64 {
+	if len(state.Windows) > maxWindows {
 		return false
 	}
 	for _, w := range state.Windows {
-		if w.Width < 1 || w.Height < 1 || w.Width > 4096 || w.Height > 4096 || w.Width*w.Height > 1<<20 {
+		if w.Width < 1 || w.Height < 1 || tooLarge(w.Width, w.Height) {
+			return false
+		}
+		if r := w.PreMaxRect; r != nil && tooLarge(r.Width, r.Height) {
 			return false
 		}
 		if w.BufferFile != "" && !safeBufferID(w.BufferFile) {
@@ -347,6 +368,11 @@ func isValidWorkspace(state *WorkspaceState) bool {
 		}
 	}
 	return true
+}
+
+// tooLarge reports a window size whose terminal could use up all memory.
+func tooLarge(width, height int) bool {
+	return width > 4096 || height > 4096 || width*height > 1<<20
 }
 
 // serializeWorkspace converts WorkspaceState to TOML format.
@@ -484,6 +510,9 @@ func parseWorkspace(state *WorkspaceState, content string) {
 			if currentWindow != nil {
 				state.Windows = append(state.Windows, *currentWindow)
 			}
+			if len(state.Windows) > maxWindows {
+				return // not valid, whatever follows
+			}
 			currentWindow = &WindowState{Resizable: true}
 			continue
 		}
@@ -570,15 +599,9 @@ func parseWorkspace(state *WorkspaceState, content string) {
 			case "buffer_file":
 				currentWindow.BufferFile = unescapeString(extractQuotedValue(val))
 			case "buffer_content":
-				// Legacy: inline base64 buffer content. Load it and
-				// set BufferFile so it gets migrated to gzip on next save.
-				bv := extractQuotedValue(val)
-				if decoded, err := base64.StdEncoding.DecodeString(bv); err == nil {
-					content := string(decoded)
-					// Save as external file and store the reference.
-					if id := SaveBuffer(currentWindow.ID, content); id != "" {
-						currentWindow.BufferFile = id
-					}
+				// Legacy: inline base64 buffer content.
+				if decoded, err := base64.StdEncoding.DecodeString(extractQuotedValue(val)); err == nil {
+					currentWindow.BufferContent = string(decoded)
 				}
 			case "buffer_rows":
 				fmt.Sscanf(val, "%d", &currentWindow.BufferRows)
@@ -593,7 +616,7 @@ func parseWorkspace(state *WorkspaceState, content string) {
 			case "pane_count":
 				var n int
 				fmt.Sscanf(val, "%d", &n)
-				if n > 0 && n <= 64 && currentWindow.Panes == nil {
+				if n > 0 && n <= maxPanes && currentWindow.Panes == nil {
 					currentWindow.Panes = make([]PaneState, n)
 				}
 			default:
@@ -710,6 +733,9 @@ func parsePaneField(w *WindowState, key, val string) {
 	var idx int
 	fmt.Sscanf(rest[:idxEnd], "%d", &idx)
 	field := rest[idxEnd+1:]
+	if idx < 0 || idx >= maxPanes {
+		return
+	}
 
 	// Grow panes slice if needed
 	for len(w.Panes) <= idx {

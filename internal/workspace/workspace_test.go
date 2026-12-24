@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/icex/termdesk/internal/trust"
 	"github.com/icex/termdesk/pkg/geometry"
 )
 
@@ -184,16 +185,17 @@ func TestBufferFileRoundTrip(t *testing.T) {
 	}
 }
 
+// Old files contain the buffers. Loading one that the user has not approved must
+// not write anything: its window ID may name the buffer of another workspace.
 func TestLegacyBufferContentMigration(t *testing.T) {
-	// Simulate a legacy workspace with inline base64 buffer_content.
-	content := "legacy buffer\nline 2"
-	encoded := "bGVnYWN5IGJ1ZmZlcgpsaW5lIDI=" // base64 of content
+	t.Setenv("TERMDESK_HOME", t.TempDir())
+	other := SaveBuffer("other", "buffer of another workspace")
 	legacyTOML := `version = 1
 saved_at = "2025-01-01T00:00:00Z"
 focused_id = ""
 
 [[window]]
-id = "test-win-legacy"
+id = "other"
 title = "Legacy"
 command = "/bin/bash"
 workdir = "/tmp"
@@ -202,28 +204,34 @@ y = 0
 width = 80
 height = 24
 zindex = 0
-buffer_content = "` + encoded + `"
+buffer_content = "bGVnYWN5IGJ1ZmZlcgpsaW5lIDI="
 buffer_rows = 24
 buffer_cols = 80
 `
-	defer func() {
-		CleanupBuffers(GetWorkspacePath(""), map[string]bool{}) // remove test file
-	}()
-
-	var parsed WorkspaceState
-	parseWorkspace(&parsed, legacyTOML)
-
-	if len(parsed.Windows) != 1 {
-		t.Fatalf("expected 1 window, got %d", len(parsed.Windows))
+	dir := t.TempDir()
+	path := GetWorkspacePath(dir)
+	if err := os.WriteFile(path, []byte(legacyTOML), 0600); err != nil {
+		t.Fatal(err)
 	}
-	// Should have migrated to buffer_file reference.
-	if parsed.Windows[0].BufferFile == "" {
-		t.Fatal("expected buffer_file to be set after legacy migration")
+	if _, err := LoadWorkspace(dir); err != nil {
+		t.Fatal(err)
 	}
-	// And the file should contain the original content.
-	got := LoadBuffer(parsed.Windows[0].BufferFile)
-	if got != content {
-		t.Errorf("migrated buffer mismatch:\n  got:  %q\n  want: %q", got, content)
+	if files, _ := os.ReadDir(buffersDir()); len(files) != 1 || LoadBuffer(other) != "buffer of another workspace" {
+		t.Errorf("untrusted file wrote buffers: %v", files)
+	}
+
+	if err := trust.Record(path); err != nil {
+		t.Fatal(err)
+	}
+	state, err := LoadWorkspace(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadBuffer(state.Windows[0].BufferFile); got != "legacy buffer\nline 2" {
+		t.Errorf("legacy buffer = %q", got)
+	}
+	if LoadBuffer(other) != "buffer of another workspace" {
+		t.Error("buffer of another workspace overwritten")
 	}
 }
 

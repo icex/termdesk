@@ -19,6 +19,9 @@ import (
 
 // Attach connects to the named session and proxies I/O until detach or disconnect.
 func Attach(name string) error {
+	if err := CheckName(name); err != nil {
+		return err
+	}
 	if err := validateSocketDir(); err != nil {
 		return err
 	}

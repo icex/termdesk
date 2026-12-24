@@ -275,6 +275,10 @@ func probeEmojiWidth() {
 
 // createAndAttach starts a server in the background, then attaches.
 func createAndAttach(sess session.Adapter, name string) {
+	if err := session.CheckName(name); err != nil {
+		fmt.Fprintf(os.Stderr, "termdesk: %v\n", err)
+		os.Exit(1)
+	}
 	if sess.SessionExists(name) {
 		fmt.Fprintf(os.Stderr, "session %q already exists, attaching...\n", name)
 		attachSession(sess, name)

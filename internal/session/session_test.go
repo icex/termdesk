@@ -1,6 +1,7 @@
 package session
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"net"
@@ -801,6 +802,71 @@ func TestSanitizeSessionName(t *testing.T) {
 		got := sanitizeSessionName(tt.input)
 		if got != tt.want {
 			t.Errorf("sanitizeSessionName(%q) = %q, want %q", tt.input, got, tt.want)
+		}
+	}
+}
+
+// longSocketDir makes the directory for sockets n bytes long.
+func longSocketDir(t *testing.T, n int) {
+	t.Helper()
+	dir := shortTempDir(t)
+	dir = filepath.Join(dir, strings.Repeat("d", n-len(dir)-len("//termdesk")))
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	if err := EnsureSocketDir(); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(SocketDir()); got != n {
+		t.Fatalf("socket directory has %d bytes, want %d", got, n)
+	}
+}
+
+// macOS has long directories for temporary files, and a project directory may
+// have any name.
+func TestProjectSessionNamesFitIntoSocketPath(t *testing.T) {
+	for _, dirLen := range []int{40, maxSocketPath - 51, maxSocketPath - 50, maxSocketPath - 42, maxSocketPath - 20} {
+		longSocketDir(t, dirLen)
+		for _, baseLen := range []int{1, 12, 23, 24, 31, 32, 60} {
+			parent, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			project := filepath.Join(parent, strings.Repeat("p", baseLen))
+			name := ProjectSessionName(project)
+			ln, err := net.Listen("unix", SocketPath(name))
+			if err != nil {
+				t.Errorf("%d byte directory, %d byte project: %v", dirLen, baseLen, err)
+				continue
+			}
+			ln.Close()
+
+			// Sessions that could already start must keep their name.
+			sum := sha256.Sum256([]byte(project))
+			before := fmt.Sprintf("%.32s-%x", filepath.Base(project), sum[:6])
+			if len(SocketPath(before)) <= maxSocketPath && name != before {
+				t.Errorf("session %q is now called %q", before, name)
+			}
+			if !strings.HasSuffix(name, fmt.Sprintf("-%x", sum[:6])) {
+				t.Errorf("name %q lost the part that tells projects apart", name)
+			}
+		}
+	}
+}
+
+func TestSessionNameTooLongForSocket(t *testing.T) {
+	longSocketDir(t, 60)
+	fits := strings.Repeat("n", maxSocketPath-60-len("/.sock"))
+	if err := CheckName(fits); err != nil {
+		t.Errorf("name that fits refused: %v", err)
+	}
+	ln, err := net.Listen("unix", SocketPath(fits))
+	if err != nil {
+		t.Fatalf("longest name cannot be used: %v", err)
+	}
+	ln.Close()
+
+	for what, err := range map[string]error{"CheckName": CheckName(fits + "n"), "Attach": Attach(fits + "n")} {
+		if err == nil || !strings.Contains(err.Error(), "too long") {
+			t.Errorf("%s = %v, want an error that says the name is too long", what, err)
 		}
 	}
 }

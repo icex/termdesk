@@ -59,6 +59,20 @@ func SocketPath(name string) string {
 	return filepath.Join(SocketDir(), sanitizeSessionName(name)+".sock")
 }
 
+// maxSocketPath is the length of the longest path that a socket can have: 107
+// bytes on Linux, 103 on macOS.
+const maxSocketPath = len(unix.RawSockaddrUnix{}.Path) - 1
+
+// CheckName returns an error if a name is too long for a session.
+func CheckName(name string) error {
+	path := SocketPath(name)
+	if excess := len(path) - maxSocketPath; excess > 0 {
+		return fmt.Errorf("session name %q is too long by %d characters (the path of its socket, %s, can have %d)",
+			name, excess, path, maxSocketPath)
+	}
+	return nil
+}
+
 // PidPath returns the path to the PID file for a named session.
 func PidPath(name string) string {
 	return filepath.Join(SocketDir(), sanitizeSessionName(name)+".pid")
@@ -240,11 +254,12 @@ func ProjectSessionName(path string) string {
 		path = real
 	}
 	sum := sha256.Sum256([]byte(path))
+	id := fmt.Sprintf("-%x", sum[:6])
 	base := sanitizeSessionName(filepath.Base(path))
-	if len(base) > 32 {
-		base = base[:32]
-	}
-	return fmt.Sprintf("%s-%x", base, sum[:6])
+	// Cut off more only if there is no room (macOS): names that fit must not
+	// change, their sessions may be running.
+	room := maxSocketPath - len(SocketPath(id))
+	return base[:min(len(base), 32, max(room, 1))] + id
 }
 func socketPresent(path string) bool {
 	st, err := os.Lstat(path)

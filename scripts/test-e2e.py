@@ -294,6 +294,10 @@ def check_clients(session):
         os.write(last.fd, b'\r')
         last.wait_clean_exit('quitting', b'ended')
 
+        refused = subprocess.run([session.binary, 'new', 'n' * 120], env=session.env, cwd=session.root,
+                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+        assert refused.returncode == 1 and b'too long' in refused.stderr, refused
+
         doomed = client('new', 'modes')
         doomed.wait_drawn()
         os.kill(int((session.root / 'termdesk' / 'modes.pid').read_text()), signal.SIGKILL)

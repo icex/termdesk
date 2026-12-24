@@ -130,25 +130,24 @@ func (m *Model) splitPane(dir window.SplitDir) tea.Cmd {
 // closeFocusedPane closes the currently focused pane in a split window.
 func (m *Model) closeFocusedPane() {
 	fw := m.wm.FocusedWindow()
-	if fw == nil || !fw.IsSplit() {
+	if fw == nil || !fw.IsSplit() || fw.FocusedPane == "" {
 		return
 	}
+	m.closePane(fw, fw.FocusedPane)
+}
 
-	termID := fw.FocusedPane
-	if termID == "" {
-		return
-	}
-
+// closePane closes a pane of a split window, which need not be the focused one.
+func (m *Model) closePane(w *window.Window, termID string) {
 	// Close the terminal
 	m.closeTerminal(termID)
 
 	// Remove the leaf from the tree
-	newRoot := fw.SplitRoot.RemoveLeaf(termID)
+	newRoot := w.SplitRoot.RemoveLeaf(termID)
 
 	if newRoot == nil {
 		// All panes gone — close the window
-		m.wm.RemoveWindow(fw.ID)
-		m.closeTerminal(fw.ID)
+		m.wm.RemoveWindow(w.ID)
+		m.closeTerminal(w.ID)
 		m.inputMode = ModeNormal
 		return
 	}
@@ -156,34 +155,32 @@ func (m *Model) closeFocusedPane() {
 	if newRoot.IsLeaf() {
 		// Revert to single-terminal mode
 		remainingID := newRoot.TermID
-		if remainingID != fw.ID {
+		if remainingID != w.ID {
 			// Remap: the remaining pane terminal must be keyed by window ID
 			// for compatibility with all existing code paths
-			m.terminals[fw.ID] = m.terminals[remainingID]
+			m.terminals[w.ID] = m.terminals[remainingID]
 			delete(m.terminals, remainingID)
 			delete(m.termCreatedAt, remainingID)
 			delete(m.termHasOutput, remainingID)
 			// Track redirect so PtyClosedMsg from old goroutine finds the window
-			m.paneRedirect[remainingID] = fw.ID
+			m.paneRedirect[remainingID] = w.ID
 			// Update any active copy snapshot
 			if m.copySnapshot != nil && m.copySnapshot.WindowID == remainingID {
-				m.copySnapshot.WindowID = fw.ID
+				m.copySnapshot.WindowID = w.ID
 			}
 		}
-		fw.SplitRoot = nil
-		fw.FocusedPane = ""
-		m.resizeTerminalForWindow(fw)
+		w.SplitRoot = nil
+		w.FocusedPane = ""
+		m.resizeTerminalForWindow(w)
 		return
 	}
 
 	// Multiple panes remain
-	fw.SplitRoot = newRoot
-	// Focus the first remaining pane
-	ids := newRoot.AllTermIDs()
-	if len(ids) > 0 {
-		fw.FocusedPane = ids[0]
+	w.SplitRoot = newRoot
+	if newRoot.FindLeaf(w.FocusedPane) == nil {
+		w.FocusedPane = newRoot.AllTermIDs()[0]
 	}
-	m.resizeAllPanes(fw)
+	m.resizeAllPanes(w)
 }
 
 // focusNextPane cycles focus to the next pane in the split window.

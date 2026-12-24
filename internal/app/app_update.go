@@ -844,38 +844,7 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.Err != nil && !strings.Contains(errStr, "input/output error") && errStr != "EOF" {
 				m.notifications.Push("Pane exited", msg.Err.Error(), notification.Warning)
 			}
-			// If this pane is focused, close it; otherwise just clean up the terminal
-			if parentWin.FocusedPane == msg.WindowID {
-				m.closeFocusedPane()
-			} else {
-				// Close unfocused pane
-				m.closeTerminal(msg.WindowID)
-				newRoot := parentWin.SplitRoot.RemoveLeaf(msg.WindowID)
-				if newRoot == nil {
-					m.wm.RemoveWindow(parentWin.ID)
-					m.closeTerminal(parentWin.ID)
-					m.inputMode = ModeNormal
-				} else if newRoot.IsLeaf() {
-					remainingID := newRoot.TermID
-					if remainingID != parentWin.ID {
-						m.terminals[parentWin.ID] = m.terminals[remainingID]
-						delete(m.terminals, remainingID)
-						delete(m.termCreatedAt, remainingID)
-						delete(m.termHasOutput, remainingID)
-						m.paneRedirect[remainingID] = parentWin.ID
-					}
-					parentWin.SplitRoot = nil
-					parentWin.FocusedPane = ""
-					m.resizeTerminalForWindow(parentWin)
-				} else {
-					parentWin.SplitRoot = newRoot
-					ids := newRoot.AllTermIDs()
-					if len(ids) > 0 {
-						parentWin.FocusedPane = ids[0]
-					}
-					m.resizeAllPanes(parentWin)
-				}
-			}
+			m.closePane(parentWin, msg.WindowID)
 			return m, nil
 		}
 		// Skip notification for normal PTY teardown errors (input/output error

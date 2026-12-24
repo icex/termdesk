@@ -312,18 +312,89 @@ func TestCanAutoComplete(t *testing.T) {
 	}
 }
 
-func TestAutoCompleteAllFaceUp(t *testing.T) {
+// lateGame returns a game with nothing face down on the tableau, where two runs
+// from king to four in spades and hearts are left. The other cards are on the
+// foundations, except for the ace, two and three of spades: waste and stock list
+// where those are, by rank. The last one in each is on top.
+func lateGame(waste, stock []int) model {
 	m := NewTestModel(42)
+	m.width, m.height = 80, 50
+	m.tableau = [7][]card{}
 	m.stock = nil
-	m.waste = nil
-	// Set up tableau with all face-up cards.
-	for col := 0; col < 7; col++ {
-		for i := range m.tableau[col] {
-			m.tableau[col][i].faceUp = true
-		}
+	m.started = true
+	m.elapsed = 100
+	for r := 1; r <= 13; r++ {
+		m.foundations[0] = append(m.foundations[0], card{r, suitClubs, true})
+		m.foundations[1] = append(m.foundations[1], card{r, suitDiamonds, true})
 	}
+	for r := 1; r <= 3; r++ {
+		m.foundations[2] = append(m.foundations[2], card{r, suitHearts, true})
+	}
+	for r := 13; r >= 4; r-- {
+		m.tableau[r%2] = append(m.tableau[r%2], card{r, suitSpades, true})
+		m.tableau[1-r%2] = append(m.tableau[1-r%2], card{r, suitHearts, true})
+	}
+	for _, r := range waste {
+		m.waste = append(m.waste, card{r, suitSpades, true})
+	}
+	for _, r := range stock {
+		m.stock = append(m.stock, card{r, suitSpades, false})
+	}
+	return m
+}
+
+// playAutoComplete delivers the ticks of an auto-complete that cmd started.
+func playAutoComplete(m model, cmd tea.Cmd) model {
+	for cmd != nil {
+		var updated tea.Model
+		updated, cmd = m.Update(autoTickMsg{gen: m.gen})
+		m = updated.(model)
+	}
+	return m
+}
+
+func TestAutoCompleteAllFaceUp(t *testing.T) {
+	m := lateGame([]int{3, 2, 1}, nil)
 	if !m.canAutoComplete() {
 		t.Error("should be able to auto-complete when all face-up and no stock")
+	}
+}
+
+func TestAutoCompleteFinishesGame(t *testing.T) {
+	m := lateGame([]int{3, 2}, []int{1})
+	updated, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeySpace})) // the cursor is on the stock
+	m = playAutoComplete(updated.(model), cmd)
+	if m.state != stateWon || !m.checkWin() {
+		t.Fatalf("state = %d, want a win with every card on the foundations", m.state)
+	}
+	if want := 23*scoreWasteToFound + timedBonus(100); m.score != want {
+		t.Errorf("score = %d, want %d", m.score, want)
+	}
+}
+
+func TestAutoCompleteWaitsForBuriedWaste(t *testing.T) {
+	// The ace ends up under the two and three, so nothing can finish the game.
+	m := lateGame([]int{1, 2}, []int{3})
+	updated, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeySpace}))
+	m = playAutoComplete(updated.(model), cmd)
+	if m.state != statePlaying {
+		t.Errorf("state = %d with cards left to play, want %d", m.state, statePlaying)
+	}
+	if m.score != 0 {
+		t.Errorf("score = %d without a move, want 0", m.score)
+	}
+}
+
+func TestWinNeedsAllCards(t *testing.T) {
+	// An auto-complete that runs out of moves, for whatever reason, is no win.
+	m := lateGame([]int{1, 2, 3}, nil)
+	cmd := m.startAutoComplete()
+	m = playAutoComplete(m, cmd)
+	if m.state != statePlaying {
+		t.Errorf("state = %d with cards left to play, want %d", m.state, statePlaying)
+	}
+	if m.score != scoreTabToFound { // the four of hearts could go up
+		t.Errorf("score = %d, want %d", m.score, scoreTabToFound)
 	}
 }
 

@@ -516,6 +516,8 @@ func (m *model) checkWin() bool {
 	return true
 }
 
+// canAutoComplete reports whether every card left can go straight to the
+// foundations. With nothing face down only the order of the waste can prevent it.
 func (m *model) canAutoComplete() bool {
 	if len(m.stock) > 0 {
 		return false
@@ -527,7 +529,11 @@ func (m *model) canAutoComplete() bool {
 			}
 		}
 	}
-	return true
+	done := len(m.buildAutoCompleteSequence())
+	for _, f := range m.foundations {
+		done += len(f)
+	}
+	return done == 52
 }
 
 func (m *model) buildAutoCompleteSequence() []autoMove {
@@ -691,9 +697,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.stepAutoComplete()
 		if m.autoStep >= len(m.autoCards) {
-			m.state = stateWon
-			m.addScore(timedBonus(m.elapsed))
-			return m, nil
+			// Back to normal play, where only full foundations win.
+			m.state = statePlaying
+			cmd := m.checkAutoCompleteOrWin()
+			return m, cmd
 		}
 		return m, scheduleAutoTick(m.gen)
 

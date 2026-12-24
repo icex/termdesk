@@ -146,3 +146,23 @@ func TestHistoryIsCompact(t *testing.T) {
 	}
 	runtime.KeepAlive(tr)
 }
+
+func TestClearErasesHistory(t *testing.T) {
+	for name, clear := range map[string]string{
+		"clear":     "\x1b[H\x1b[2J\x1b[3J",
+		"old clear": "\x1b[3J\x1b[H\x1b[2J", // ncurses before 6.1, as on older servers
+	} {
+		tr := newScriptedTerminal(t, &scriptedPty{open: true}, 40, 5)
+		// Programs that print everything again after it must not add copies.
+		for range 3 {
+			print(tr, clear+strings.Repeat("transcript\n", 30))
+		}
+		if got := strings.Count(tr.CaptureFullBuffer(1000), "transcript"); got != 30 {
+			t.Errorf("%s: found %d lines, want the last 30", name, got)
+		}
+		print(tr, clear)
+		if got := tr.CaptureFullBuffer(1000); tr.ScrollbackLen() != 0 || strings.TrimSpace(got) != "" {
+			t.Errorf("%s: %d lines of history left: %q", name, tr.ScrollbackLen(), got)
+		}
+	}
+}

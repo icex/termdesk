@@ -238,6 +238,11 @@ func newTerminal(pty Pty, emu Emulator, cols, rows int) *Terminal {
 				t.keyOwner = owner
 				t.mu.Unlock()
 			},
+			EraseSaved: func() {
+				t.mu.Lock()
+				t.clearHistory()
+				t.mu.Unlock()
+			},
 		})
 		wrapped := newScrollEmulator(native, t.appendScrolledLine)
 		t.emu = wrapped
@@ -1724,9 +1729,7 @@ func (t *Terminal) Close() error {
 	}
 	// Release scrollback memory now, not whenever the Terminal struct itself
 	// becomes unreachable.
-	t.scrollRing = nil
-	t.scrollLen = 0
-	t.scrollHead = 0
+	t.clearHistory()
 	// Close channels under lock to avoid racing sends.
 	t.closeOnce.Do(func() {
 		close(t.done)

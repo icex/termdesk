@@ -3,10 +3,12 @@
 package vtfix
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
 	"charm.land/cvt"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -25,6 +27,8 @@ type Options struct {
 	// KeyEncoding is called when the program turns an extended keyboard
 	// encoding on, or restores the previous one.
 	KeyEncoding func(on bool)
+	// EraseSaved is called when the program erases the scrollback.
+	EraseSaved func()
 }
 
 // Install registers the overrides. Call it before the first Write.
@@ -35,6 +39,7 @@ func Install(emu *cvt.SafeEmulator, opts Options) {
 	installSync(raw, opts.SyncStart)
 	installGraphicsReports(raw, opts.Sixel)
 	installKeyEncoding(raw, opts.KeyEncoding)
+	installEraseSaved(raw, opts.EraseSaved)
 }
 
 // installSync keeps the emulator from freezing its getters during synchronized
@@ -117,6 +122,33 @@ func installKeyEncoding(raw *cvt.Emulator, notify func(on bool)) {
 	watch(ansi.Command('>', 0, 'm'), func(params ansi.Params) bool {
 		level, _, _ := params.Param(1, 0)
 		return level != 0
+	})
+}
+
+// installEraseSaved reports CSI 3 J, which only erases the emulator's own
+// scrollback. The emulator also saves the screen when CSI 2 J erases it. Older
+// versions of clear send that one last, so swap them unless something was
+// printed in between, or the screen would come back as scrollback.
+func installEraseSaved(raw *cvt.Emulator, notify func()) {
+	if notify == nil {
+		return
+	}
+	erased := false
+	raw.RegisterCsiHandler('J', func(params ansi.Params) bool {
+		switch n, _, _ := params.Param(0, 0); n {
+		case 2:
+			changed := func(l *uv.LineData) bool { return l != nil }
+			if erased && !slices.ContainsFunc(raw.Touched(), changed) {
+				erased = false
+				_, _ = raw.Write([]byte("\x18\x1b[2J\x1b[3J"))
+				return true
+			}
+		case 3:
+			notify()
+			erased = true
+			clear(raw.Touched())
+		}
+		return false
 	})
 }
 

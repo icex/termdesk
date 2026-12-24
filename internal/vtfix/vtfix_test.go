@@ -1,6 +1,7 @@
 package vtfix
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -88,5 +89,41 @@ func TestKeyEncoding(t *testing.T) {
 		if got := reply(t, emu, ctrlC); got != "\x03" {
 			t.Errorf("%q: Ctrl+C after reset = %q", enable, got)
 		}
+	}
+}
+
+func TestEraseSaved(t *testing.T) {
+	const text = "one\r\ntwo"
+	tests := []struct {
+		name   string
+		in     []string
+		saved  []string
+		screen string
+	}{
+		{"erased screen is saved", []string{text, "\x1b[H\x1b[2J"}, []string{"one", "two"}, ""},
+		{"screen, then saved lines", []string{text, "\x1b[H\x1b[2J\x1b[3J"}, nil, ""},
+		{"saved lines, then screen", []string{text, "\x1b[3J\x1b[H\x1b[2J"}, nil, ""},
+		{"split writes", []string{text, "\x1b[3J", "\x1b[H", "\x1b[2", "J"}, nil, ""},
+		{"repeated", []string{text, "\x1b[3J\x1b[2J\x1b[3J\x1b[2J\x1b[2J"}, nil, ""},
+		{"output in between", []string{text, "\x1b[3J!\x1b[2J"}, []string{"one", "two!"}, ""},
+		{"output afterwards", []string{text, "\x1b[3J\x1b[2J\x1b[Hnew", "\x1b[2J"}, []string{"new"}, ""},
+		{"only saved lines", []string{text, "\x1b[2J\x1b[Hnew\x1b[3J"}, nil, "new"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var saved []string
+			emu := cvt.NewSafeEmulator(20, 3)
+			Install(emu, Options{EraseSaved: func() { saved = nil }})
+			emu.SetScrollbackSink(func(l uv.Line) { saved = append(saved, l.String()) })
+			for _, s := range tt.in {
+				emu.Write([]byte(s))
+			}
+			if !slices.Equal(saved, tt.saved) {
+				t.Errorf("saved %q, want %q", saved, tt.saved)
+			}
+			if got := strings.TrimSpace(emu.String()); got != tt.screen {
+				t.Errorf("screen shows %q, want %q", got, tt.screen)
+			}
+		})
 	}
 }

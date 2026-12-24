@@ -101,3 +101,8 @@ func (t *Terminal) addHistory(l historyLine) {
 	t.scrollHead = (t.scrollHead + 1) % t.scrollCap
 	t.scrollLen = min(t.scrollLen+1, t.scrollCap)
 }
+
+// clearHistory drops the scrollback. The caller holds t.mu.
+func (t *Terminal) clearHistory() {
+	t.scrollRing, t.scrollHead, t.scrollLen = nil, 0, 0
+}

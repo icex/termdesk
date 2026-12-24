@@ -31,10 +31,10 @@ import (
  "io"
  "os"
  "strings"
- "github.com/charmbracelet/x/vt"
+ "charm.land/cvt"
 )
 func main() {
- e := vt.NewSafeEmulator(100, 30)
+ e := cvt.NewSafeEmulator(100, 30)
  defer e.Close()
  go io.Copy(io.Discard, e)
  b, _ := io.ReadAll(os.Stdin)

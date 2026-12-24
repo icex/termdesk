@@ -43,8 +43,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// images because hasActiveOverlay() returns true on the old state.
 	ret := retModel.(Model)
 	ret.syncCopyMode()
-	if fw := ret.wm.FocusedWindow(); fw == nil || fw.Minimized {
+	if fw := ret.wm.FocusedWindow(); fw == nil {
 		ret.dropIdleTerminalMode()
+	} else if fw.Minimized && (ret.contextMenu == nil || !ret.contextMenu.Visible) {
+		// Only its menu in the dock needs a window that cannot be seen.
+		ret.focusNextVisible()
+		ret.syncFocusInputMode()
 	}
 	// Arm expiry only when a tooltip is shown or changed. Motion within the
 	// same dock item must not enqueue a timer for every pointer event.

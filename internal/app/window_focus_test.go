@@ -1,0 +1,186 @@
+package app
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/icex/termdesk/internal/window"
+	"github.com/icex/termdesk/internal/workspace"
+)
+
+// focusedTitle returns the title of the window that has the focus.
+func focusedTitle(m Model) string {
+	fw := m.wm.FocusedWindow()
+	switch {
+	case fw == nil:
+		return "nothing"
+	case fw.Minimized:
+		return fw.Title + ", which is minimized"
+	}
+	return fw.Title
+}
+
+// checkTyping checks that the keyboard belongs to a window that can be seen.
+func checkTyping(t *testing.T, m Model, when, want string) {
+	t.Helper()
+	if got := focusedTitle(m); got != want || m.inputMode != ModeTerminal {
+		t.Errorf("%s: the focus is at %s in mode %v, want %s in Terminal mode", when, got, m.inputMode, want)
+		return
+	}
+	m = pressKeys(m, letter('x'), tea.Key{Code: tea.KeyEnter})
+	waitForText(t, m.terminals[m.wm.FocusedWindow().ID], want+" got x")
+}
+
+func openEchos(t *testing.T, m *Model, names ...string) (windows []*window.Window) {
+	t.Helper()
+	for _, name := range names {
+		windows = append(windows, openEcho(t, m, name))
+	}
+	return windows
+}
+
+// minimized returns a desktop with two windows, and a third one in the dock.
+func minimized(t *testing.T, tiling bool) Model {
+	t.Helper()
+	m := setupDesktop(t)
+	m.tilingMode = tiling
+	openEchos(t, &m, "ant", "bee", "cat")
+	return completeAnimations(prefixed(m, letter('m')))
+}
+
+func TestCloseFocusesWindowThatCanBeSeen(t *testing.T) {
+	m := minimized(t, false)
+	checkTyping(t, m, "before", "bee")
+	m = completeAnimations(pressKeys(prefixed(m, letter('w')), letter('y')))
+	checkTyping(t, m, "after closing bee", "ant")
+	m = completeAnimations(pressKeys(prefixed(m, letter('w')), letter('y')))
+	if got := focusedTitle(m); got != "nothing" || m.inputMode != ModeNormal {
+		t.Errorf("only a minimized window is left: the focus is at %s in mode %v", got, m.inputMode)
+	}
+}
+
+// openDockMenu clicks with the right button on a window in the dock.
+func openDockMenu(t *testing.T, m Model, title string) Model {
+	t.Helper()
+	i := slices.Index(dockTitles(&m), title)
+	for x := range m.width {
+		item := m.dock.ItemAtX(x)
+		if i >= 0 && item >= 0 && m.dock.Items[item].FullTitle == title {
+			m = send(m, tea.MouseClickMsg(tea.Mouse{X: x, Y: m.height - 1, Button: tea.MouseRight}))
+			break
+		}
+	}
+	if m.contextMenu == nil || !m.contextMenu.Visible {
+		t.Fatalf("no menu for %s in the dock", title)
+	}
+	return m
+}
+
+func TestDockMenuOfMinimizedWindow(t *testing.T) {
+	desktop := tea.MouseClickMsg(tea.Mouse{Y: 37, Button: tea.MouseLeft})
+	for _, always := range []bool{true, false} {
+		for name, leave := range map[string]tea.Msg{"Escape": tea.KeyPressMsg(tea.Key{Code: tea.KeyEscape}), "a click": desktop} {
+			m := minimized(t, false)
+			m.defaultTerminalMode, m.inputMode = always, ModeTerminal
+			m = send(openDockMenu(t, m, "cat"), leave)
+			checkTyping(t, m, fmt.Sprintf("menu left with %s, default mode %v", name, always), "bee")
+		}
+	}
+
+	tiling := false
+	choose := func(action string) Model {
+		t.Helper()
+		m := openDockMenu(t, minimized(t, tiling), "cat")
+		for range m.contextMenu.Items {
+			if m.contextMenu.SelectedAction() == action {
+				return completeAnimations(pressKeys(m, tea.Key{Code: tea.KeyEnter}))
+			}
+			m = pressKeys(m, tea.Key{Code: tea.KeyDown})
+		}
+		t.Fatalf("no %s in the menu", action)
+		return m
+	}
+	checkTyping(t, choose("dock_focus_window"), "Focus", "cat")
+	checkTyping(t, choose("minimize"), "Minimize", "bee")
+	m := choose("maximize")
+	checkTyping(t, m, "Maximize", "cat")
+	if !m.wm.FocusedWindow().IsMaximized() {
+		t.Error("Maximize: the window is not maximized")
+	}
+	checkTyping(t, pressKeys(choose("close_window"), letter('n')), "Close, but not really", "bee")
+	m = completeAnimations(pressKeys(choose("close_window"), letter('y')))
+	checkTyping(t, m, "Close", "bee")
+	if got := dockTitles(&m); !slices.Equal(got, []string{"ant", "bee"}) {
+		t.Errorf("Close: the dock lists %q", got)
+	}
+
+	tiling = true
+	m = choose("dock_focus_window")
+	checkTyping(t, m, "Focus a tile", "cat")
+	for _, a := range m.wm.Windows() {
+		for _, b := range m.wm.Windows() {
+			if a != b && a.Rect.Overlaps(b.Rect) {
+				t.Errorf("Focus a tile: %s at %v overlaps %s at %v", a.Title, a.Rect, b.Title, b.Rect)
+			}
+		}
+	}
+}
+
+// A minimized window keeps its place, but nothing of it is there.
+func TestRightClickWhereMinimizedWindowWas(t *testing.T) {
+	m := setupDesktop(t)
+	ant := openEchos(t, &m, "ant")[0]
+	m = completeAnimations(prefixed(m, letter('m')))
+	m = send(m, tea.MouseClickMsg(tea.Mouse{X: ant.Rect.X + 4, Y: ant.Rect.Y, Button: tea.MouseRight}))
+	if got := focusedTitle(m); got != "nothing" {
+		t.Errorf("the click focuses %s", got)
+	}
+	if m.contextMenu == nil || m.contextMenu.Items[0].Action != "new_terminal" {
+		t.Errorf("the menu is not that of the desktop: %+v", m.contextMenu)
+	}
+}
+
+func TestRestoreFocusesTopmostWindowThatCanBeSeen(t *testing.T) {
+	m := setupDesktop(t)
+	openWindows(&m, "ant", "bee", "cat")
+	cat := m.wm.FocusedWindow()
+	dir := t.TempDir()
+	state := m.captureWorkspaceState()
+	for i := range state.Windows {
+		state.Windows[i].Minimized = state.Windows[i].ID == cat.ID
+	}
+	if err := workspace.SaveWorkspace(state, dir); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := workspace.LoadWorkspace(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved.Trusted = true
+	next := setupDesktop(t)
+	defer next.closeAllTerminals()
+	next.restoreWorkspace(saved, "")
+	if got := focusedTitle(next); got != "bee" {
+		t.Errorf("the focus is at %s, want bee", got)
+	}
+}
+
+// On a small screen each window covers all others.
+func TestRestoredWindowIsOnTopOnSmallScreen(t *testing.T) {
+	for _, tiling := range []bool{false, true} {
+		m := setupDesktop(t)
+		m.setScreenSize(45, 30)
+		m.tilingMode = tiling
+		ant := openEchos(t, &m, "ant", "bee", "cat")[0]
+		m = completeAnimations(prefixed(m, letter('1')))
+		m = completeAnimations(prefixed(m, letter('m')))
+		m = completeAnimations(prefixed(m, letter('1')))
+		checkTyping(t, m, fmt.Sprintf("tiling %v", tiling), "ant")
+		if m.wm.Covered(ant) {
+			t.Errorf("tiling %v: the window that has the focus is covered", tiling)
+		}
+	}
+}

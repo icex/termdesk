@@ -84,12 +84,7 @@ func (m *Manager) RemoveWindow(id string) {
 		if w.ID == id {
 			m.windows = append(m.windows[:i], m.windows[i+1:]...)
 			if m.focused == id {
-				m.focused = ""
-				// Focus the topmost remaining window
-				if len(m.windows) > 0 {
-					m.focused = m.windows[len(m.windows)-1].ID
-					m.windows[len(m.windows)-1].Focused = true
-				}
+				m.FocusNextVisibleNoRaise("")
 			}
 			return
 		}

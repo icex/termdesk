@@ -440,13 +440,7 @@ func (m *Model) restoreWorkspace(state *workspace.WorkspaceState, projectDir str
 		m.wm.FocusWindow(state.FocusedID)
 	}
 	if fw := m.wm.FocusedWindow(); fw != nil && fw.Minimized {
-		// The focused window is minimized — find a visible non-minimized window instead.
-		for _, w := range m.wm.Windows() {
-			if w.Visible && !w.Minimized {
-				m.wm.FocusWindow(w.ID)
-				break
-			}
-		}
+		m.focusNextVisible()
 	}
 	m.syncFocusInputMode()
 

@@ -41,16 +41,10 @@ var numberKeys = map[string][]tea.Key{
 func pick(m *Model, place string, number int) string {
 	*m = pressKeys(*m, append(slices.Clone(numberKeys[place]), letter(rune('0'+number)))...)
 	*m = completeAnimations(*m)
-	fw := m.wm.FocusedWindow()
-	switch {
-	case m.exposeMode:
+	if m.exposeMode {
 		return "nothing, exposé is still open"
-	case fw == nil:
-		return "nothing"
-	case fw.Minimized:
-		return fw.Title + ", which is minimized"
 	}
-	return fw.Title
+	return focusedTitle(*m)
 }
 
 func dockTitles(m *Model) []string {

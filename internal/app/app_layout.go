@@ -348,19 +348,23 @@ func (m *Model) minimizeWindow(w *window.Window) {
 	m.startWindowAnimation(w.ID, AnimMinimize, w.Rect,
 		geometry.Rect{X: dockX, Y: dockY, Width: 1, Height: 1})
 
-	// Unfocus the minimized window and focus next visible one.
-	// In tiling mode, keep z-order stable so tile slot ordering is preserved.
-	if m.tilingMode {
-		m.wm.FocusNextVisibleNoRaise(w.ID)
-	} else {
-		m.wm.FocusNextVisible(w.ID)
-	}
+	m.focusNextVisible()
 	if m.tilingMode {
 		m.applyTilingLayout()
 	}
 	m.inputMode = ModeNormal
 	m.syncFocusInputMode()
 	m.updateDockReserved()
+}
+
+// focusNextVisible moves the focus to the topmost window that is not minimized.
+// In tiling mode, it keeps z-order stable so tile slot ordering is preserved.
+func (m *Model) focusNextVisible() {
+	if m.tilingMode {
+		m.wm.FocusNextVisibleNoRaise("")
+	} else {
+		m.wm.FocusNextVisible("")
+	}
 }
 
 // restoreMinimizedWindow animates a minimized window back to its original rect.
@@ -376,7 +380,12 @@ func (m *Model) restoreMinimizedWindow(w *window.Window) {
 			delete(m.minimizedTileSlots, w.ID)
 		}
 		// Match manual tiling behavior: keep slot ordering and just reapply layout.
-		m.wm.FocusWindowNoRaise(w.ID)
+		// Without room for tiles, only the topmost window can be seen.
+		if m.wm.Compact() {
+			m.wm.FocusWindow(w.ID)
+		} else {
+			m.wm.FocusWindowNoRaise(w.ID)
+		}
 		m.syncFocusInputMode()
 		// In tiling mode, restoring should participate in the tiled layout.
 		// Running a dock-restore animation here fights with tile animations and

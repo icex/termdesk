@@ -861,7 +861,7 @@ func (m Model) handleRightClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 	wins := m.wm.Windows()
 	for i := len(wins) - 1; i >= 0; i-- {
 		w := wins[i]
-		if !w.Visible {
+		if !w.Visible || w.Minimized {
 			continue
 		}
 		hit := window.HitTestWithTheme(w, p, m.theme.CloseButton, m.theme.MaxButton)

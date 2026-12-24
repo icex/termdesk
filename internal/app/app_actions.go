@@ -625,9 +625,7 @@ func (m Model) executeMenuAction(action string) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "dock_focus_window":
 		if fw := m.wm.FocusedWindow(); fw != nil {
-			if fw.Minimized {
-				fw.Minimized = false
-			}
+			m.restoreMinimizedWindow(fw)
 			m.wm.FocusWindow(fw.ID)
 			m.inputMode = ModeTerminal
 		}
@@ -640,6 +638,7 @@ func (m Model) executeMenuAction(action string) (tea.Model, tea.Cmd) {
 		}
 	case "maximize":
 		if fw := m.wm.FocusedWindow(); fw != nil && fw.Resizable {
+			m.restoreMinimizedWindow(fw) // chosen in the dock
 			from := fw.Rect
 			if fw.IsMaximized() && !fw.AutoMaximized {
 				window.Restore(fw, m.wm.WorkArea())

@@ -34,7 +34,7 @@ func compactLine(line uv.Line, cols int) historyLine {
 	for x := 0; x < len(line); {
 		c := &line[x]
 		r := cellRun{
-			fg: c.Style.Fg, bg: c.Style.Bg, attrs: c.Style.Attrs,
+			fg: c.Style.Fg, bg: c.Style.Bg, attrs: Attrs(c.Style),
 			count: 1, bytes: int32(len(c.Content)), width: int8(c.Width), cols: 1,
 		}
 		for x++; r.cols < r.width && x < len(line) && isEmptyCell(&line[x]); x++ {
@@ -56,7 +56,7 @@ func compactLine(line uv.Line, cols int) historyLine {
 }
 
 func isEmptyCell(c *uv.Cell) bool {
-	return c.Content == "" && c.Width == 0 && c.Style.Fg == nil && c.Style.Bg == nil && c.Style.Attrs == 0
+	return c.Content == "" && c.Width == 0 && c.Style.Fg == nil && c.Style.Bg == nil && Attrs(c.Style) == 0
 }
 
 func (l historyLine) cells() []ScreenCell {

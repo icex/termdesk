@@ -142,13 +142,13 @@ func textCell(cluster string, w int, fg, bg color.Color, attrs uint8) Cell {
 	return c
 }
 
-// Text attribute constants matching ultraviolet.
+// Text attribute constants matching ultraviolet, except for AttrUnderline.
 const (
 	AttrBold = 1 << iota
 	AttrFaint
 	AttrItalic
 	AttrBlink
-	AttrRapidBlink
+	AttrUnderline // see terminal.AttrUnderline
 	AttrReverse
 	AttrConceal
 	AttrStrikethrough
@@ -415,11 +415,6 @@ func AcquireWallpaperBuffer(width, height int, theme config.Theme, wp *Wallpaper
 // ReleaseBuffer returns a buffer to the pool for reuse.
 func ReleaseBuffer(buf *Buffer) {
 	bufferPool.Put(buf)
-}
-
-// fillThemed resets all cells in an existing buffer to the theme's background pattern.
-func fillThemed(buf *Buffer, theme config.Theme) {
-	fillWallpaper(buf, theme, nil)
 }
 
 // fillWallpaper resets all cells to the wallpaper-aware background.

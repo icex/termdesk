@@ -101,34 +101,6 @@ func TestWriteColorBgNil(t *testing.T) {
 	}
 }
 
-// ── attrsToANSI tests ──
-
-func TestAttrsToANSIZero(t *testing.T) {
-	if got := attrsToANSI(0); got != "" {
-		t.Errorf("attrsToANSI(0) = %q, want empty", got)
-	}
-}
-
-func TestAttrsToANSIBold(t *testing.T) {
-	got := attrsToANSI(AttrBold)
-	if got != "\x1b[1m" {
-		t.Errorf("attrsToANSI(Bold) = %q, want '\\x1b[1m'", got)
-	}
-}
-
-func TestAttrsToANSIItalic(t *testing.T) {
-	got := attrsToANSI(AttrItalic)
-	if got != "\x1b[3m" {
-		t.Errorf("attrsToANSI(Italic) = %q, want '\\x1b[3m'", got)
-	}
-}
-
-func TestAttrsToANSIMultiple(t *testing.T) {
-	got := attrsToANSI(AttrBold | AttrItalic)
-	if got != "\x1b[1;3m" {
-		t.Errorf("attrsToANSI(Bold|Italic) = %q, want '\\x1b[1;3m'", got)
-	}
-}
 
 // ── remapPaletteColor tests (per-window theme override) ──
 
@@ -198,57 +170,6 @@ func TestRemapPaletteColor_NilPaletteSlotLeavesBasicUntouched(t *testing.T) {
 	c := ansi.BasicColor(3)
 	if got := remapPaletteColor(c, &p); got != c {
 		t.Errorf("remapPaletteColor(basic, nil-slot) = %v, want unchanged %v", got, c)
-	}
-}
-
-func TestAttrsToANSIFaint(t *testing.T) {
-	got := attrsToANSI(AttrFaint)
-	if got != "\x1b[2m" {
-		t.Errorf("attrsToANSI(Faint) = %q, want '\\x1b[2m'", got)
-	}
-}
-
-func TestAttrsToANSIBlink(t *testing.T) {
-	got := attrsToANSI(AttrBlink)
-	if got != "\x1b[5m" {
-		t.Errorf("attrsToANSI(Blink) = %q, want '\\x1b[5m'", got)
-	}
-}
-
-func TestAttrsToANSIReverse(t *testing.T) {
-	got := attrsToANSI(AttrReverse)
-	if got != "\x1b[7m" {
-		t.Errorf("attrsToANSI(Reverse) = %q, want '\\x1b[7m'", got)
-	}
-}
-
-func TestAttrsToANSIConceal(t *testing.T) {
-	got := attrsToANSI(AttrConceal)
-	if got != "\x1b[8m" {
-		t.Errorf("attrsToANSI(Conceal) = %q, want '\\x1b[8m'", got)
-	}
-}
-
-func TestAttrsToANSIStrikethrough(t *testing.T) {
-	got := attrsToANSI(AttrStrikethrough)
-	if got != "\x1b[9m" {
-		t.Errorf("attrsToANSI(Strikethrough) = %q, want '\\x1b[9m'", got)
-	}
-}
-
-func TestAttrsToANSIAll(t *testing.T) {
-	all := uint8(AttrBold | AttrFaint | AttrItalic | AttrBlink | AttrReverse | AttrConceal | AttrStrikethrough)
-	got := attrsToANSI(all)
-	if got != "\x1b[1;2;3;5;7;8;9m" {
-		t.Errorf("attrsToANSI(all) = %q, want '\\x1b[1;2;3;5;7;8;9m'", got)
-	}
-}
-
-func TestAttrsToANSIRapidBlinkOnly(t *testing.T) {
-	// AttrRapidBlink is bit 4 but not included in attrsToANSI — no SGR code for it
-	got := attrsToANSI(AttrRapidBlink)
-	if got != "" {
-		t.Errorf("attrsToANSI(RapidBlink) = %q, want empty (not mapped to SGR)", got)
 	}
 }
 

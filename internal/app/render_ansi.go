@@ -91,6 +91,9 @@ func sgrForStyleKey(key styleKey, fg, bg color.Color) string {
 	if key.attrs&AttrItalic != 0 {
 		sb.WriteString(";3")
 	}
+	if key.attrs&AttrUnderline != 0 {
+		sb.WriteString(";4")
+	}
 	if key.attrs&AttrBlink != 0 {
 		sb.WriteString(";5")
 	}
@@ -354,39 +357,6 @@ func appendANSIBg(sb *strings.Builder, idx int) {
 		sb.WriteString("48;5;")
 		sb.WriteString(strconv.Itoa(idx))
 	}
-}
-
-// attrsToANSI returns ANSI SGR sequences for text attributes.
-func attrsToANSI(attrs uint8) string {
-	if attrs == 0 {
-		return ""
-	}
-	var parts []string
-	if attrs&AttrBold != 0 {
-		parts = append(parts, "1")
-	}
-	if attrs&AttrFaint != 0 {
-		parts = append(parts, "2")
-	}
-	if attrs&AttrItalic != 0 {
-		parts = append(parts, "3")
-	}
-	if attrs&AttrBlink != 0 {
-		parts = append(parts, "5")
-	}
-	if attrs&AttrReverse != 0 {
-		parts = append(parts, "7")
-	}
-	if attrs&AttrConceal != 0 {
-		parts = append(parts, "8")
-	}
-	if attrs&AttrStrikethrough != 0 {
-		parts = append(parts, "9")
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return "\x1b[" + strings.Join(parts, ";") + "m"
 }
 
 // desaturateColor converts a color toward grayscale.

@@ -31,6 +31,29 @@ type ScreenCell struct {
 	Width   int8 // character width: 1 for normal, 2 for wide (CJK), 0 for spacer
 }
 
+// AttrUnderline marks underlined text in ScreenCell.Attrs, which has the values
+// of ultraviolet otherwise. It takes the bit of rapid blinking, which hardly any
+// terminal supports: a separate field would make every cell larger.
+const AttrUnderline = uv.AttrRapidBlink
+
+// Attrs returns the attributes of a style for a ScreenCell. All kinds of
+// underlines look the same.
+func Attrs(s uv.Style) uint8 {
+	attrs := s.Attrs &^ AttrUnderline
+	if s.Underline != uv.UnderlineNone {
+		attrs |= AttrUnderline
+	}
+	return attrs
+}
+
+func (c *ScreenCell) style() uv.Style {
+	s := uv.Style{Fg: c.Fg, Bg: c.Bg, Attrs: c.Attrs &^ AttrUnderline}
+	if c.Attrs&AttrUnderline != 0 {
+		s.Underline = uv.UnderlineSingle
+	}
+	return s
+}
+
 const defaultScrollbackCap = 10000
 
 const (
@@ -143,7 +166,7 @@ func (s *emuScreen) CellAt(x, y int) *uv.Cell {
 	return &uv.Cell{
 		Content: cell.Content,
 		Width:   int(cell.Width),
-		Style:   uv.Style{Fg: cell.Fg, Bg: cell.Bg, Attrs: cell.Attrs},
+		Style:   cell.style(),
 	}
 }
 
@@ -177,7 +200,7 @@ func (s *emuScreen) SetCell(x, y int, c *uv.Cell) {
 		Content: c.Content,
 		Fg:      fg,
 		Bg:      bg,
-		Attrs:   c.Style.Attrs,
+		Attrs:   Attrs(c.Style),
 		Width:   w,
 	}
 	// Draw steps over the rest of a wide character.
@@ -500,7 +523,6 @@ func incompleteTail(data []byte) int {
 // OSC 667 markers for app state protocol.
 var (
 	osc667Prefix  = []byte("\x1b]667;state-response;")
-	osc667TermST  = []byte("\x1b\\") // ST (String Terminator)
 	osc667TermBEL = byte('\x07')     // BEL terminator
 )
 
@@ -1277,7 +1299,7 @@ func (t *Terminal) writeLineAndCapture(data []byte) {
 		}
 		line := make(uv.Line, len(row0Before))
 		for i, c := range row0Before {
-			line[i] = uv.Cell{Content: c.Content, Width: int(c.Width), Style: uv.Style{Fg: c.Fg, Bg: c.Bg, Attrs: c.Attrs}}
+			line[i] = uv.Cell{Content: c.Content, Width: int(c.Width), Style: c.style()}
 		}
 		t.addHistory(compactLine(line, len(line)))
 		t.mu.Unlock()
@@ -1306,7 +1328,7 @@ func (t *Terminal) snapshotRow(row int) []ScreenCell {
 			Content: cell.Content,
 			Fg:      cell.Style.Fg,
 			Bg:      cell.Style.Bg,
-			Attrs:   cell.Style.Attrs,
+			Attrs:   Attrs(cell.Style),
 			Width:   cellWidth,
 		}
 	}

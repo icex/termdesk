@@ -38,7 +38,7 @@ func captureCopySnapshot(windowID string, term *terminal.Terminal) *CopySnapshot
 				if cell := term.CellAt(x, y); cell != nil {
 					row[x] = terminal.ScreenCell{
 						Content: cell.Content,
-						Attrs:   cell.Style.Attrs,
+						Attrs:   terminal.Attrs(cell.Style),
 						Fg:      cell.Style.Fg,
 						Bg:      cell.Style.Bg,
 						Width:   int8(cell.Width),

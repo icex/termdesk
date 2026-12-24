@@ -435,14 +435,8 @@ func (p *Panel) CycleChoice(delta int) {
 	if item == nil || item.Type != TypeChoice || len(item.Choices) == 0 {
 		return
 	}
-	idx := 0
-	for i, c := range item.Choices {
-		if c == item.StrVal {
-			idx = i
-			break
-		}
-	}
-	idx += delta
+	// The index is -1 for a value that somebody wrote into the config file.
+	idx := slices.Index(item.Choices, item.StrVal) + delta
 	if idx < 0 {
 		idx = len(item.Choices) - 1
 	}

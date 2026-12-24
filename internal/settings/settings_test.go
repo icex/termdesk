@@ -1205,3 +1205,13 @@ func TestApplyToHideDockApps(t *testing.T) {
 		t.Error("expected HideDockApps to be true after toggle")
 	}
 }
+
+func TestCycleChoiceFromUnknownValue(t *testing.T) {
+	for delta, want := range map[int]string{1: "a", -1: "c"} {
+		p := &Panel{Sections: []Section{{Items: []Item{{Type: TypeChoice, Choices: []string{"a", "b", "c"}, StrVal: "written by hand"}}}}}
+		p.CycleChoice(delta)
+		if got := p.CurrentItem().StrVal; got != want {
+			t.Errorf("%+d: got %q, want %q", delta, got, want)
+		}
+	}
+}

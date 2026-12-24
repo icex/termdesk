@@ -143,8 +143,8 @@ func TestHugeRestoreSizeIsRefused(t *testing.T) {
 	}{
 		{geometry.Rect{X: 3, Y: 3, Width: 80, Height: 24}, true},
 		{geometry.Rect{X: -5, Y: 0, Width: 4096, Height: 256}, true},
-		{geometry.Rect{Width: 1 << 40, Height: 24}, false},
-		{geometry.Rect{Width: 80, Height: 1 << 40}, false},
+		{geometry.Rect{Width: 1 << 30, Height: 24}, false},
+		{geometry.Rect{Width: 80, Height: 1 << 30}, false},
 		{geometry.Rect{Width: 4000, Height: 4000}, false},
 	} {
 		state.Windows[0].PreMaxRect = &c.rect

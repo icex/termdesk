@@ -328,8 +328,9 @@ clipboard images over SSH requires a separate file/image transport.
 
 | Key | Action |
 |---|---|
-| `j` / `k`, `PgUp` / `PgDn` | Scroll |
-| `g` / `G` | Top / bottom |
+| `j` / `k`, `PgDn` / `PgUp` | Down / up one line, one page |
+| `Ctrl+D` / `Ctrl+U` | Down / up half a page |
+| `gg` / `G` | Oldest / newest line |
 | `w` / `b` / `e` | Word motions |
 | `^` / `$` | Line start (indent) / end |
 | `{` / `}` | Paragraph |
@@ -337,9 +338,10 @@ clipboard images over SSH requires a separate file/image transport.
 | `/` / `?` | Search forward / backward |
 | `n` / `N` | Next / previous match |
 | `v` | Toggle selection |
-| `y` / `Enter` | Yank |
+| `y` / `Enter` | Yank and exit to Terminal mode |
 | `Y` / `A` | Copy line / append to clipboard |
-| `Esc` / `q` | Exit |
+| `Esc` | Clear the selection or exit to Normal mode |
+| `q` / `i` | Exit to Normal / Terminal mode |
 
 ## Mouse
 

@@ -12,17 +12,16 @@ import (
 // The extra mutex lets Restore mute that while it clears the screen.
 type scrollEmulator struct {
 	*cvt.SafeEmulator
-	writeMu sync.Mutex
-	muted   bool // guarded by writeMu
+	writeMu sync.Mutex // guards the fields below
+	muted   bool
+	cols    int
 }
 
 func newScrollEmulator(native *cvt.SafeEmulator, onScroll func(uv.Line, int)) *scrollEmulator {
-	e := &scrollEmulator{SafeEmulator: native}
-	// The sink runs inside Write and Resize with the emulator locked, so it
-	// reads the width from the unlocked emulator.
+	e := &scrollEmulator{SafeEmulator: native, cols: native.Width()}
 	native.SetScrollbackSink(func(line uv.Line) {
 		if !e.muted {
-			onScroll(line, native.Emulator.Width())
+			onScroll(line, e.cols)
 		}
 	})
 	return e
@@ -36,6 +35,8 @@ func (e *scrollEmulator) Write(data []byte) (int, error) {
 func (e *scrollEmulator) Resize(w, h int) {
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
+	// Lines that scroll off during the resize are wrapped at the new width.
+	e.cols = w
 	e.SafeEmulator.Resize(w, h)
 }
 func (t *Terminal) appendScrolledLine(line uv.Line, width int) {

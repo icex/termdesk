@@ -122,3 +122,20 @@ func TestCopyModeSurvivesErasedHistory(t *testing.T) {
 		t.Error("erased lines can still be scrolled to")
 	}
 }
+
+func TestRotatedPhoneKeepsLongLines(t *testing.T) {
+	m := setupReadyModel()
+	w, p := openPrinter(t, &m)
+	window.Maximize(w, m.wm.WorkArea())
+	m = update(m, tea.WindowSizeMsg{Width: 50, Height: 60})
+	var lines []string
+	for i := range 20 {
+		lines = append(lines, fmt.Sprintf("start %d %s end", i, strings.Repeat("x", 80)))
+	}
+	text := strings.Join(lines, "\n") + "\n$"
+	p.print(text)
+	m = update(m, tea.WindowSizeMsg{Width: 120, Height: 18})
+	if got := p.term.CaptureFullBuffer(1000); p.term.ScrollbackLen() == 0 || got != text {
+		t.Errorf("a %dx%d terminal with %d lines of history holds\n%s", p.term.Width(), p.term.Height(), p.term.ScrollbackLen(), got)
+	}
+}

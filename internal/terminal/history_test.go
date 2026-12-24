@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"fmt"
 	"image/color"
 	"math/rand/v2"
 	"reflect"
@@ -163,6 +164,39 @@ func TestClearErasesHistory(t *testing.T) {
 		print(tr, clear)
 		if got := tr.CaptureFullBuffer(1000); tr.ScrollbackLen() != 0 || strings.TrimSpace(got) != "" {
 			t.Errorf("%s: %d lines of history left: %q", name, tr.ScrollbackLen(), got)
+		}
+	}
+}
+
+func TestResizeKeepsAllOutput(t *testing.T) {
+	const start, end = "\x1b[?1049h\x1b[2Jfull-screen program", "\x1b[?1049l"
+	squeeze := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	for seed := range uint64(20) {
+		rnd := rand.New(rand.NewPCG(seed, 0))
+		size := func() (cols, rows int) { return 10 + rnd.IntN(120), 3 + rnd.IntN(40) }
+		tr := newScriptedTerminal(t, &scriptedPty{open: true}, 80, 24)
+		var want string
+		for n := range 20 {
+			var out strings.Builder
+			for i := range rnd.IntN(30) {
+				fmt.Fprintf(&out, "%d.%d:%s\n", n, i, strings.Repeat("x你 ", rnd.IntN(60)))
+			}
+			want += out.String()
+			print(tr, out.String()+"$ ")
+			want += "$ "
+			alt := rnd.IntN(3) == 0
+			if alt {
+				print(tr, start)
+			}
+			for range rnd.IntN(4) {
+				tr.Resize(size())
+			}
+			if alt {
+				print(tr, end)
+			}
+			if got := tr.CaptureFullBuffer(100000); squeeze(got) != squeeze(want) {
+				t.Fatalf("seed %d, step %d, %dx%d: screen and history hold\n%s\nwant\n%s", seed, n, tr.Width(), tr.Height(), got, want)
+			}
 		}
 	}
 }

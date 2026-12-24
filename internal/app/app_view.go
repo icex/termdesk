@@ -266,10 +266,7 @@ func (m Model) getNativeCursor() *tea.Cursor {
 		return nil
 	}
 	// Suppress cursor when overlays are visible — cursor shouldn't bleed through.
-	if m.contextMenu != nil && m.contextMenu.Visible {
-		return nil
-	}
-	if m.confirmClose != nil || m.modal != nil || m.renameDialog != nil {
+	if m.hasActiveOverlay() || m.menuBar.IsOpen() {
 		return nil
 	}
 	// Suppress cursor during any animation — the window rect is in flux and

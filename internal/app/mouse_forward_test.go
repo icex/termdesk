@@ -35,7 +35,7 @@ func screenText(t *testing.T, term *terminal.Terminal, complete func(string) boo
 	t.Helper()
 	text := ""
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(2 * time.Millisecond) {
-		if text = strings.Join(strings.Fields(term.CaptureBufferText()), ""); complete(text) {
+		if text = strings.Join(strings.Fields(term.CaptureFullBuffer(term.Height())), ""); complete(text) {
 			return text
 		}
 	}

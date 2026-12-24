@@ -85,6 +85,10 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 
 	// Right-click: context menu depends on mode
 	if mouse.Button == tea.MouseRight {
+		if m.hasActiveOverlay() {
+			return m, nil
+		}
+		m.menuBar.CloseMenu()
 		// Copy mode: show copy/paste context menu
 		if m.inputMode == ModeCopy {
 			m.contextMenu = contextmenu.CopyModeMenu(mouse.X, mouse.Y)
@@ -195,8 +199,13 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// The other overlays have no mouse support: do not click what quake covers.
-	if m.quakeVisible && m.hasActiveOverlay() {
+	// The other overlays have no mouse support, but they cover the windows.
+	if m.renameDialog != nil || m.bufferNameDialog != nil || m.newWorkspaceDialog != nil || m.themePicker != nil || m.tour.Active {
+		return m, nil
+	}
+	// The bars can be used next to a list, unless the quake terminal is open.
+	// The bell closes the notification center, for example.
+	if m.hasActiveOverlay() && (m.quakeVisible || mouse.Y != 0 && mouse.Y != m.height-1) {
 		return m, nil
 	}
 
@@ -679,6 +688,9 @@ func (m Model) handleMouseMotion(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 		p := geometry.Point{X: mouse.X, Y: mouse.Y}
 		m.hoverButtonZone = window.HitNone
 		m.hoverButtonWindowID = ""
+		if m.hasActiveOverlay() {
+			return m, nil
+		}
 		if w := m.wm.WindowAt(p); w != nil {
 			zone := window.HitTestWithTheme(w, p, m.theme.CloseButton, m.theme.MaxButton)
 			switch zone {
@@ -690,8 +702,7 @@ func (m Model) handleMouseMotion(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 		}
 
 		// Focus follows mouse: auto-focus window under cursor
-		if m.focusFollowsMouse && !m.exposeMode && m.confirmClose == nil && m.modal == nil &&
-			!m.launcher.Visible && !m.settings.Visible {
+		if m.focusFollowsMouse {
 			if w := m.wm.WindowAt(p); w != nil && !w.Focused {
 				m.wm.FocusWindow(w.ID)
 				if m.defaultTerminalMode {
@@ -703,7 +714,7 @@ func (m Model) handleMouseMotion(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 		// Programs can track the pointer without a button too.
 		termID := m.focusedTermID()
 		term, area := m.terminals[termID], m.terminalArea(termID)
-		if term != nil && area.Contains(p) && mouse.Button == tea.MouseNone && !m.hasActiveOverlay() && term.HasMouseMotionMode() {
+		if term != nil && area.Contains(p) && mouse.Button == tea.MouseNone && term.HasMouseMotionMode() {
 			term.SendMouse(uv.MouseMotionEvent(localMouse(mouse, area)))
 		}
 		return m, nil
@@ -830,6 +841,17 @@ func (m Model) handleMouseRelease(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleMouseWheel(mouse tea.Mouse) (tea.Model, tea.Cmd) {
+	if m.hasActiveOverlay() || m.menuBar.IsOpen() {
+		// Moves through lists and long texts, like the arrow keys.
+		switch mouse.Button {
+		case tea.MouseWheelUp:
+			return m.handleKeyPress(tea.KeyPressMsg(tea.Key{Code: tea.KeyUp}))
+		case tea.MouseWheelDown:
+			return m.handleKeyPress(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+		}
+		return m, nil
+	}
+
 	var termID string
 	if m.quakeVisible && !m.quakeAnimating() && mouse.Y < int(m.quakeAnimH) {
 		termID = quakeTermID

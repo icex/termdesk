@@ -1515,6 +1515,7 @@ func (m *Model) hasActiveOverlay() bool {
 		m.clipboard.Visible ||
 		m.notifications.CenterVisible() ||
 		m.workspacePickerVisible ||
+		m.tour.Active ||
 		(m.contextMenu != nil && m.contextMenu.Visible)
 }
 

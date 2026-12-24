@@ -45,7 +45,9 @@ type Options struct {
 func Install(emu *cvt.SafeEmulator, opts Options) {
 	// Only the unlocked emulator may be used inside handlers.
 	raw := emu.Emulator
-	installRepeat(raw)
+	pendingWrap := private[bool](raw, "atPhantom")
+	installRepeat(raw, pendingWrap)
+	installWrap(raw, pendingWrap)
 	installSync(raw, opts.SyncStart)
 	installClearReports(raw, opts.ScreenClear)
 	installGraphicsReports(raw, opts.Sixel)

@@ -2,6 +2,7 @@ package vtfix
 
 import (
 	"charm.land/cvt"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -13,9 +14,13 @@ const maxClusterBytes = 64
 // installRepeat makes REP (CSI Ps b) repeat multi-byte characters. The emulator
 // only remembers single-byte ones, so "─" followed by CSI 9 b would repeat
 // whatever ASCII character was printed before the line.
-func installRepeat(raw *cvt.Emulator) {
+func installRepeat(raw *cvt.Emulator, pendingWrap *bool) {
 	raw.RegisterCsiHandler('b', func(params ansi.Params) bool {
-		content := previousContent(raw)
+		end := raw.CursorPosition()
+		if pendingWrap != nil && *pendingWrap {
+			end.X++ // the cursor is still on the character
+		}
+		content := previousContent(raw, end)
 		if len(content) < 2 {
 			return false // the built-in handler is correct for ASCII
 		}
@@ -34,11 +39,10 @@ func installRepeat(raw *cvt.Emulator) {
 	})
 }
 
-// previousContent returns the character left of the cursor, stepping over the
+// previousContent returns the character left of pos, stepping over the
 // continuation cell of a wide character. REP is only defined directly after a
 // printed character, so that is the one to repeat.
-func previousContent(emu *cvt.Emulator) string {
-	pos := emu.CursorPosition()
+func previousContent(emu *cvt.Emulator, pos uv.Position) string {
 	for x := pos.X - 1; x >= 0 && x >= pos.X-2; x-- {
 		cell := emu.CellAt(x, pos.Y)
 		if cell == nil {

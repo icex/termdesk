@@ -8,6 +8,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 )
 
 func viewContent(v tea.View) string {
@@ -535,18 +537,45 @@ func TestGridOriginZeroSize(t *testing.T) {
 
 	gx, gy := m.gridOrigin()
 
-	// With zero width/height, origin is negative but still computable.
-	totalGridW := 1 + gridW*(cellW+1)
-	totalGridH := 1 + gridH*(cellH+1)
-	frameW := totalGridW + 4
-	frameH := totalGridH + 5
-	expectedX := (0-frameW)/2 + 3
-	expectedY := (0-frameH)/2 + 4
-	if gx != expectedX {
-		t.Errorf("gridOrigin X with zero size: got %d, want %d", gx, expectedX)
+	// A frame that does not fit starts at the top left corner.
+	if gx != 3 {
+		t.Errorf("gridOrigin X with zero size: got %d, want 3", gx)
 	}
-	if gy != expectedY {
-		t.Errorf("gridOrigin Y with zero size: got %d, want %d", gy, expectedY)
+	if gy != 4 {
+		t.Errorf("gridOrigin Y with zero size: got %d, want 4", gy)
+	}
+}
+
+// Every position must hit the cell drawn there, whatever the window size.
+func TestScreenToGridMatchesView(t *testing.T) {
+	for _, size := range [][2]int{
+		{44, 34}, // default window
+		{41, 33}, // exactly the game
+		{80, 30}, // too low
+		{81, 24},
+		{30, 40}, // too narrow
+		{20, 11},
+	} {
+		for _, at := range [][2]int{{0, 0}, {4, 3}, {8, 8}} {
+			m := newModelWithSeed(42)
+			m.width, m.height = size[0], size[1]
+			m.cursorX, m.cursorY = at[0], at[1]
+			screen := uv.NewScreenBuffer(m.width, m.height)
+			uv.NewStyledString(m.View().Content).Draw(screen, screen.Bounds())
+			wrong := 0
+			for y := range m.height {
+				for x := range m.width {
+					drawn := screen.CellAt(x, y).Style.Bg == lipgloss.Color("#585B70") // cursor
+					gx, gy, ok := m.screenToGrid(x, y)
+					if drawn != (ok && gx == at[0] && gy == at[1]) {
+						wrong++
+					}
+				}
+			}
+			if wrong > 0 {
+				t.Errorf("%dx%d: %d positions do not match cell %v", m.width, m.height, wrong, at)
+			}
+		}
 	}
 }
 

@@ -437,8 +437,9 @@ func (m model) gridOrigin() (int, int) {
 	frameW := totalGridW + 4 // border(2) + padding(2)
 	frameH := totalGridH + 5 // border(2) + title(1) + status(1) + footer(1)
 
-	originX := (m.width - frameW) / 2
-	originY := (m.height - frameH) / 2
+	// A frame larger than the window is drawn from the top left corner.
+	originX := max(0, (m.width-frameW)/2)
+	originY := max(0, (m.height-frameH)/2)
 
 	// Grid cell content starts after: border(1) + padding(1) + │(1)
 	gridX := originX + 3

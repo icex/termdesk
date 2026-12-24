@@ -793,6 +793,27 @@ func TestPlaceMinesWithSafeCell(t *testing.T) {
 	}
 }
 
+// The mines move away from the first click, but the player's flags must not.
+func TestFirstClickOnMineKeepsFlags(t *testing.T) {
+	m := newModelWithSeed(42)
+	m.toggleFlag(0, 0)
+	mineX, mineY := 0, 1
+	for !m.grid[mineY][mineX].mine {
+		mineX++
+		if mineX == gridW {
+			mineX, mineY = 0, mineY+1
+		}
+	}
+	m.handleReveal(mineX, mineY)
+
+	if m.gameState == stateLost {
+		t.Fatal("the first click hit a mine")
+	}
+	if m.grid[0][0].state != cellFlagged || m.flags != 1 {
+		t.Errorf("cell state = %d with %d flags counted, want the flag kept", m.grid[0][0].state, m.flags)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Init tests
 // ---------------------------------------------------------------------------

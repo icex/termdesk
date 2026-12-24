@@ -149,10 +149,10 @@ func newModelWithSeed(seed int64) model {
 
 // placeMines randomly places mines, avoiding safeX/safeY (use -1,-1 for initial placement).
 func (m *model) placeMines(safeX, safeY int) {
-	// Clear grid.
+	// Clear grid, except for flags set before the first click.
 	for y := range gridH {
 		for x := range gridW {
-			m.grid[y][x] = cell{}
+			m.grid[y][x] = cell{state: m.grid[y][x].state}
 		}
 	}
 

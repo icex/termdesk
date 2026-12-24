@@ -531,6 +531,34 @@ func TestClampAllWindowsMaximized(t *testing.T) {
 	}
 }
 
+// Older versions saved tiles without any height when there were too many.
+func TestClampAllWindowsLeavesNoneInvisible(t *testing.T) {
+	m := NewManager(100, 50)
+	m.SetReserved(1, 1)
+	wa := m.WorkArea()
+	for _, rect := range []geometry.Rect{{X: 0, Y: 5, Width: 80, Height: 0}, {X: 0, Y: 49, Width: 0, Height: 20}, {X: 99, Y: 48, Width: -3, Height: -1}} {
+		for _, maximized := range []bool{false, true} {
+			w := newTestWindow("w", "Win", rect.X, rect.Y, rect.Width, rect.Height)
+			w.TitleBarHeight = 2
+			m.SetWindows([]*Window{w})
+			if maximized {
+				Maximize(w, wa)
+				Restore(w, wa)
+			}
+			m.ClampAllWindows()
+			if w.Rect.Width < 20 || w.Rect.Height < 4 || w.Rect != w.Rect.Clamp(wa) {
+				t.Errorf("%v (maximized before: %v) becomes %v", rect, maximized, w.Rect)
+			}
+		}
+	}
+	calc := newTestWindow("calc", "Calc", 3, 3, 15, 3)
+	calc.Resizable = false
+	m.SetWindows([]*Window{calc})
+	if m.ClampAllWindows(); calc.Rect.Width != 15 || calc.Rect.Height != 3 {
+		t.Errorf("a window of a fixed size becomes %v", calc.Rect)
+	}
+}
+
 func TestClampAllWindowsFitsMinimized(t *testing.T) {
 	m := NewManager(100, 50)
 	m.SetReserved(1, 1)

@@ -2,6 +2,8 @@ package app
 
 import (
 	"fmt"
+	"os"
+	"regexp"
 	"slices"
 	"testing"
 
@@ -182,5 +184,60 @@ func TestRestoredWindowIsOnTopOnSmallScreen(t *testing.T) {
 		if m.wm.Covered(ant) {
 			t.Errorf("tiling %v: the window that has the focus is covered", tiling)
 		}
+	}
+}
+
+// Older versions saved tiles without any height when there were too many. A split
+// window can also be too small for all of its panes.
+func TestRestoreStartsProgramsInSmallWindows(t *testing.T) {
+	m := setupDesktop(t)
+	openEchos(t, &m, "ant", "bee", "cat")
+	m.splitPane(window.SplitVertical)
+	m.splitPane(window.SplitVertical)
+	defer m.closeAllTerminals()
+	dir := t.TempDir()
+	if err := workspace.SaveWorkspace(m.captureWorkspaceState(), dir); err != nil {
+		t.Fatal(err)
+	}
+	path := workspace.GetWorkspacePath(dir)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	height := 0
+	old := regexp.MustCompile(`(?m)^height = \d+$`).ReplaceAllStringFunc(string(data), func(string) string {
+		height++
+		return fmt.Sprintf("height = %d", height-1)
+	})
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := workspace.LoadWorkspace(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if height != 3 || len(saved.Windows) != 3 {
+		t.Fatalf("%d heights, %d windows", height, len(saved.Windows))
+	}
+	saved.Trusted = true
+	next := setupDesktop(t)
+	defer next.closeAllTerminals()
+	next.restoreWorkspace(saved, "")
+	for _, w := range next.wm.Windows() {
+		if area := w.ContentRect(); area.Width < 1 || area.Height < 1 {
+			t.Errorf("%s at %v shows nothing", w.Title, w.Rect)
+		}
+		ids := []string{w.ID}
+		if w.IsSplit() {
+			ids = w.SplitRoot.AllTermIDs()
+		}
+		for i, id := range ids {
+			if next.terminals[id] == nil {
+				t.Errorf("%s at %v: pane %d of %d has no program", w.Title, w.Rect, i+1, len(ids))
+			}
+		}
+	}
+	if len(next.terminals) != len(m.terminals) || len(m.terminals) != 5 {
+		t.Errorf("%d of %d programs, want 5", len(next.terminals), len(m.terminals))
 	}
 }

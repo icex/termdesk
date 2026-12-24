@@ -124,6 +124,15 @@ func ToggleMaximize(w *Window, workArea geometry.Rect) {
 	}
 }
 
+// Enlarge gives a window the size that it needs to be used. Older versions left
+// tiles without any height when there were too many, also in the saved workspace.
+func (w *Window) Enlarge() {
+	if w.Resizable {
+		w.Rect.Width = max(w.Rect.Width, minTileWidth)
+		w.Rect.Height = max(w.Rect.Height, w.minHeight())
+	}
+}
+
 // Fit places the window for workArea according to its layout state:
 // maximized windows fill it, snapped windows take their half, and free
 // windows are shrunk/moved to stay inside it.
@@ -134,6 +143,7 @@ func Fit(w *Window, workArea geometry.Rect) {
 	case w.Snap != SnapNone:
 		w.Rect = SnapRect(w, w.Snap, workArea)
 	default:
+		w.Enlarge()
 		r := &w.Rect
 		r.Width = min(r.Width, workArea.Width)
 		r.Height = min(r.Height, workArea.Height)

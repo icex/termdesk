@@ -308,6 +308,7 @@ func (m *Model) restoreWorkspace(state *workspace.WorkspaceState, projectDir str
 			}
 			win.AutoMaximized = ws.AutoMaximized
 		}
+		win.Enlarge() // no program starts without any space
 
 		m.wm.AddWindow(win)
 		shell := os.Getenv("SHELL")
@@ -322,7 +323,11 @@ func (m *Model) restoreWorkspace(state *workspace.WorkspaceState, projectDir str
 			if win.SplitRoot == nil {
 				continue // corrupted tree — skip
 			}
+			// In a small window some panes are not in the layout. Their programs
+			// need a size, too.
 			cr := win.SplitContentRect()
+			minWidth, minHeight := win.SplitRoot.MinSize()
+			cr.Width, cr.Height = max(cr.Width, minWidth), max(cr.Height, minHeight)
 			panes := win.SplitRoot.Layout(cr)
 
 			// Build lookup for pane data by term ID

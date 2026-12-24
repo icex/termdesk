@@ -349,7 +349,8 @@ func isValidWorkspace(state *WorkspaceState) bool {
 		return false
 	}
 	for _, w := range state.Windows {
-		if w.Width < 1 || w.Height < 1 || tooLarge(w.Width, w.Height) {
+		// Older versions saved tiles of height 0. The restore enlarges them.
+		if w.Width < 1 || w.Height < 0 || tooLarge(w.Width, w.Height) {
 			return false
 		}
 		if r := w.PreMaxRect; r != nil && tooLarge(r.Width, r.Height) {

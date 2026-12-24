@@ -110,6 +110,11 @@ func (n *SplitNode) minExtent(dir SplitDir) int {
 	return max(first, second)
 }
 
+// MinSize returns the smallest area in which every pane gets MinPaneSize.
+func (n *SplitNode) MinSize() (width, height int) {
+	return n.minExtent(SplitHorizontal), n.minExtent(SplitVertical)
+}
+
 // firstLimits returns the smallest and largest size of the first child that
 // keep every pane at MinPaneSize when the node divides size cells. There is
 // none (lo > hi) when the panes do not fit.

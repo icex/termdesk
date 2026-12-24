@@ -600,6 +600,7 @@ func TestRenderWorkspacePickerFooterHint(t *testing.T) {
 // --- switch/load workspace tests ---
 
 func TestSwitchToProjectLoadsWorkspaceAndAutoStart(t *testing.T) {
+	t.Chdir(".") // switching workspaces changes it
 	m := setupReadyModel()
 
 	tmpHome := t.TempDir()
@@ -662,6 +663,7 @@ title = "Auto"
 }
 
 func TestLoadSelectedWorkspaceLoadsAndRecordsHistory(t *testing.T) {
+	t.Chdir(".") // switching workspaces changes it
 	m := setupReadyModel()
 
 	tmpHome := t.TempDir()
@@ -710,6 +712,7 @@ func TestLoadSelectedWorkspaceLoadsAndRecordsHistory(t *testing.T) {
 }
 
 func TestLoadWorkspaceFromHistoryLoadsWorkspace(t *testing.T) {
+	t.Chdir(".") // switching workspaces changes it
 	m := setupReadyModel()
 
 	tmpHome := t.TempDir()
@@ -755,6 +758,7 @@ func TestLoadWorkspaceFromHistoryLoadsWorkspace(t *testing.T) {
 }
 
 func TestLoadRecentWorkspace(t *testing.T) {
+	t.Chdir(".") // switching workspaces changes it
 	m := setupReadyModel()
 	tmpDir := t.TempDir()
 	setTestConfigPath(t, tmpDir)
@@ -817,6 +821,7 @@ func TestLoadRecentWorkspaceMissing(t *testing.T) {
 // --- createNewWorkspace tests ---
 
 func TestCreateNewWorkspaceCreatesFiles(t *testing.T) {
+	t.Chdir(".") // switching workspaces changes it
 	m := setupReadyModel()
 
 	tmpDir := t.TempDir()
@@ -838,6 +843,7 @@ func TestCreateNewWorkspaceCreatesFiles(t *testing.T) {
 }
 
 func TestCreateNewWorkspaceProjectConfigContent(t *testing.T) {
+	t.Chdir(".") // switching workspaces changes it
 	m := setupReadyModel()
 
 	tmpDir := t.TempDir()
@@ -856,6 +862,7 @@ func TestCreateNewWorkspaceProjectConfigContent(t *testing.T) {
 }
 
 func TestCreateNewWorkspaceExistingDirectory(t *testing.T) {
+	t.Chdir(".") // switching workspaces changes it
 	m := setupReadyModel()
 
 	tmpDir := t.TempDir()
@@ -869,6 +876,7 @@ func TestCreateNewWorkspaceExistingDirectory(t *testing.T) {
 }
 
 func TestCreateNewWorkspaceDoesNotOverwriteExistingConfig(t *testing.T) {
+	t.Chdir(".") // switching workspaces changes it
 	m := setupReadyModel()
 
 	tmpDir := t.TempDir()
@@ -888,6 +896,7 @@ func TestCreateNewWorkspaceDoesNotOverwriteExistingConfig(t *testing.T) {
 }
 
 func TestCreateNewWorkspaceBlankState(t *testing.T) {
+	t.Chdir(".") // switching workspaces changes it
 	m := setupReadyModel()
 
 	tmpDir := t.TempDir()

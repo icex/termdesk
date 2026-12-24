@@ -533,6 +533,7 @@ func (m *model) applyOp(op byte) {
 }
 
 func (m *model) evaluate() {
+	m.newNum = true
 	if !m.hasLeft || m.op == 0 {
 		return
 	}
@@ -562,7 +563,6 @@ func (m *model) evaluate() {
 	m.result = m.display
 	m.hasLeft = false
 	m.op = 0
-	m.newNum = true
 }
 
 func (m *model) clear() {

@@ -1300,6 +1300,15 @@ func TestHidesRoundingErrors(t *testing.T) {
 	})
 }
 
+func TestDigitAfterEqualsStartsNumber(t *testing.T) {
+	testKeys(t, []keyTest{
+		{"5+3=2=", "2"},
+		{"5=2=", "2"}, // with nothing to calculate
+		{"5=.2=", "0.2"},
+		{"7/0.=2=", "2"}, // after an error
+	})
+}
+
 // A percentage is the right operand of a pending operation, and so is the zero
 // left when backspace deletes one.
 func TestNextOperatorKeepsOperands(t *testing.T) {

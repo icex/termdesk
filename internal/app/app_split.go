@@ -333,6 +333,34 @@ func (m *Model) windowForTerminal(termID string) *window.Window {
 	return nil
 }
 
+// paneAt returns the terminal of a window at a point, and its screen area. The
+// ID is empty on borders and dividers.
+func paneAt(w *window.Window, p geometry.Point) (string, geometry.Rect) {
+	if !w.IsSplit() {
+		if cr := w.ContentRect(); cr.Contains(p) {
+			return w.ID, cr
+		}
+		return "", geometry.Rect{}
+	}
+	for _, pane := range w.SplitRoot.Layout(w.SplitContentRect()) {
+		if pane.Rect.Contains(p) {
+			return pane.TermID, pane.Rect
+		}
+	}
+	return "", geometry.Rect{}
+}
+
+// terminalArea returns where a terminal is on the screen.
+func (m *Model) terminalArea(termID string) geometry.Rect {
+	if termID == quakeTermID {
+		return geometry.Rect{Width: m.width, Height: max(int(m.quakeAnimH)-1, 1)}
+	}
+	if w := m.windowForTerminal(termID); w != nil {
+		return m.paneRectForTerm(w, termID)
+	}
+	return geometry.Rect{}
+}
+
 // paneRectForTerm returns the screen rect for a pane terminal in a split window.
 func (m *Model) paneRectForTerm(w *window.Window, termID string) geometry.Rect {
 	if !w.IsSplit() {

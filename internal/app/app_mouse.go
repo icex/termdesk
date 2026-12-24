@@ -10,13 +10,13 @@ import (
 	"github.com/icex/termdesk/internal/contextmenu"
 	"github.com/icex/termdesk/internal/launcher"
 	"github.com/icex/termdesk/internal/settings"
-	"github.com/icex/termdesk/internal/terminal"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
 )
 
 func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 	m.nativeSelection = nil
+	m.mouseTermID = ""
 	m.tabCycleCount = 0 // mouse click breaks tab cycle
 	p := geometry.Point{X: mouse.X, Y: mouse.Y}
 
@@ -59,39 +59,7 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 		}
 		// Click inside content area
 		if mouse.Y < borderY {
-			isShift := mouse.Mod&tea.ModShift != 0
-			if m.inputMode == ModeCopy || isShift {
-				// Shift+click or click in copy mode: WM text selection
-				if m.inputMode != ModeCopy {
-					m.enterCopyModeForQuake()
-				}
-				contentH := borderY
-				if contentH < 1 {
-					contentH = 1
-				}
-				sbLen := m.quakeTerminal.ScrollbackLen()
-				if snap := m.copySnapshotForWindow(quakeTermID); snap != nil {
-					sbLen = snap.ScrollbackLen()
-				}
-				absLine := mouseToAbsLine(mouse.Y, m.scrollOffset, sbLen, contentH)
-				m.selStart = geometry.Point{X: mouse.X, Y: absLine}
-				m.selEnd = m.selStart
-				m.copyCursorX = mouse.X
-				m.copyCursorY = absLine
-				m.selActive = true
-				m.selDragging = true
-			} else if m.quakeTerminal.HasMouseMode() {
-				btn := teaToUvButton(mouse.Button)
-				m.beginNativeSelection(m.quakeTerminal, geometry.Rect{Width: m.width, Height: borderY}, mouse)
-				m.quakeTerminal.SendMouse(btn, mouse.X, mouse.Y, false)
-			} else if mouse.Button == tea.MouseLeft {
-				// Plain left-press in a terminal that doesn't track mouse:
-				// stash a pending selection that promotes to copy mode on first drag.
-				m.pendingSelActive = true
-				m.pendingSelTermID = quakeTermID
-				m.pendingSelLocalX = mouse.X
-				m.pendingSelLocalY = mouse.Y
-			}
+			m.pressInTerminal(quakeTermID, mouse)
 			return m, nil
 		}
 	}
@@ -123,15 +91,13 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 			m.contextMenu.Clamp(m.width, m.height)
 			return m, nil
 		}
-		if m.inputMode == ModeTerminal {
-			if w := m.wm.FocusedWindow(); w != nil {
-				if term, ok := m.terminals[w.ID]; ok {
-					cr := w.ContentRect()
-					if mouse.X >= cr.X && mouse.X < cr.X+cr.Width && mouse.Y >= cr.Y && mouse.Y < cr.Y+cr.Height {
-						term.SendMouse(uv.MouseRight, mouse.X-cr.X, mouse.Y-cr.Y, false)
-						return m, nil
-					}
+		if fw := m.wm.FocusedWindow(); fw != nil && m.inputMode == ModeTerminal {
+			if termID, _ := paneAt(fw, p); m.terminals[termID] != nil {
+				if fw.IsSplit() {
+					fw.FocusedPane = termID
 				}
+				m.pressInTerminal(termID, mouse)
+				return m, nil
 			}
 		}
 		return m.handleRightClick(mouse)
@@ -398,30 +364,22 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// When clicking a different window while in copy mode, exit copy mode entirely.
-	// This removes the scrollbar and overlays from the previous window.
-	if m.inputMode == ModeCopy && m.copySnapshot != nil {
-		copyWinID := m.copySnapshot.WindowID
-		sameWindow := w.ID == copyWinID ||
-			(w.IsSplit() && w.SplitRoot.FindLeaf(copyWinID) != nil)
-		if !sameWindow {
-			m.exitCopyMode()
-		}
+	// Copy mode belongs to one terminal: a click on another one ends it, and a
+	// click on its own brings it back.
+	termID, _ := paneAt(w, p)
+	if termID == "" {
+		termID = activeTermID(w)
+	}
+	if m.copySnapshotForWindow(termID) != nil {
+		m.inputMode = ModeCopy
+	} else if m.inputMode == ModeCopy {
+		m.exitCopyMode()
 	}
 
 	// Focus the clicked window
 	wasFocused := w.Focused
 	m.wm.FocusWindow(w.ID)
 
-	// If we clicked back on the copy window while snapshot is active, restore copy mode.
-	if m.copySnapshot != nil && m.inputMode != ModeCopy {
-		copyWinID := m.copySnapshot.WindowID
-		sameWindow := w.ID == copyWinID ||
-			(w.IsSplit() && w.SplitRoot.FindLeaf(copyWinID) != nil)
-		if sameWindow {
-			m.inputMode = ModeCopy
-		}
-	}
 	if !wasFocused {
 		m.syncFocusInputMode()
 	}
@@ -482,7 +440,6 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 		return m, tickAnimation()
 
 	case window.HitContent:
-		isShift := mouse.Mod&tea.ModShift != 0
 		if w.IsSplit() {
 			// Split window: check separators first, then find pane
 			cr := w.SplitContentRect()
@@ -502,90 +459,12 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 					return m, nil
 				}
 			}
-			// Find which pane was clicked
-			panes := w.SplitRoot.Layout(cr)
-			for _, pane := range panes {
-				if pane.Rect.Contains(p) {
-					w.FocusedPane = pane.TermID
-					if m.inputMode == ModeCopy || isShift {
-						if term := m.terminals[pane.TermID]; term != nil {
-							if m.inputMode != ModeCopy {
-								m.enterCopyModeForWindow(pane.TermID)
-							}
-							localX := mouse.X - pane.Rect.X
-							localY := mouse.Y - pane.Rect.Y
-							sbLen := term.ScrollbackLen()
-							if snap := m.copySnapshotForWindow(pane.TermID); snap != nil {
-								sbLen = snap.ScrollbackLen()
-							}
-							absLine := mouseToAbsLine(localY, m.scrollOffset, sbLen, pane.Rect.Height)
-							m.selStart = geometry.Point{X: localX, Y: absLine}
-							m.selEnd = m.selStart
-							m.copyCursorX = localX
-							m.copyCursorY = absLine
-							m.selActive = true
-							m.selDragging = true
-						}
-					} else {
-						m.inputMode = ModeTerminal
-						if term := m.terminals[pane.TermID]; term != nil {
-							localX := mouse.X - pane.Rect.X
-							localY := mouse.Y - pane.Rect.Y
-							btn := teaToUvButton(mouse.Button)
-							m.beginNativeSelection(term, pane.Rect, mouse)
-							term.SendMouse(btn, localX, localY, false)
-							if mouse.Button == tea.MouseLeft && !term.HasMouseMode() {
-								m.pendingSelActive = true
-								m.pendingSelTermID = pane.TermID
-								m.pendingSelLocalX = localX
-								m.pendingSelLocalY = localY
-							}
-						}
-					}
-					break
-				}
+		}
+		if termID, _ := paneAt(w, p); m.terminals[termID] != nil {
+			if w.IsSplit() {
+				w.FocusedPane = termID
 			}
-		} else if m.inputMode == ModeCopy || isShift {
-			// Copy mode click or shift+click: WM text selection.
-			// Shift+click enters copy mode from any mode (like tmux).
-			if term, ok := m.terminals[w.ID]; ok {
-				if m.inputMode != ModeCopy {
-					m.enterCopyModeForWindow(w.ID)
-				}
-				contentRect := w.ContentRect()
-				localX := mouse.X - contentRect.X
-				localY := mouse.Y - contentRect.Y
-				sbLen := term.ScrollbackLen()
-				if snap := m.copySnapshotForWindow(w.ID); snap != nil {
-					sbLen = snap.ScrollbackLen()
-				}
-				absLine := mouseToAbsLine(localY, m.scrollOffset, sbLen, contentRect.Height)
-				m.selStart = geometry.Point{X: localX, Y: absLine}
-				m.selEnd = m.selStart
-				m.copyCursorX = localX
-				m.copyCursorY = absLine
-				m.selActive = true
-				m.selDragging = true
-			}
-		} else {
-			// Normal click: forward to terminal (let nvim handle its own selection).
-			if _, ok := m.terminals[w.ID]; ok {
-				m.inputMode = ModeTerminal
-			}
-			if term, ok := m.terminals[w.ID]; ok {
-				contentRect := w.ContentRect()
-				localX := mouse.X - contentRect.X // 0-indexed
-				localY := mouse.Y - contentRect.Y
-				btn := teaToUvButton(mouse.Button)
-				m.beginNativeSelection(term, contentRect, mouse)
-				term.SendMouse(btn, localX, localY, false)
-				if mouse.Button == tea.MouseLeft && !term.HasMouseMode() {
-					m.pendingSelActive = true
-					m.pendingSelTermID = w.ID
-					m.pendingSelLocalX = localX
-					m.pendingSelLocalY = localY
-				}
-			}
+			m.pressInTerminal(termID, mouse)
 		}
 
 	case window.HitTitleBar, window.HitBorderN, window.HitBorderS, window.HitBorderE,
@@ -647,76 +526,15 @@ func (m Model) handleMouseMotion(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 	}
 
 	// Copy mode: extend selection on drag
-	if m.inputMode == ModeCopy && m.selDragging {
-		// Quake terminal drag selection
-		if m.copySnapshot != nil && m.copySnapshot.WindowID == quakeTermID && m.quakeTerminal != nil {
-			contentH := int(m.quakeAnimH) - 1
-			if contentH < 1 {
-				contentH = 1
-			}
-			localX := mouse.X
-			localY := mouse.Y
-			termW := m.quakeTerminal.Width()
-			sbLen := m.quakeTerminal.ScrollbackLen()
-			if snap := m.copySnapshotForWindow(quakeTermID); snap != nil {
-				termW = snap.Width
-				sbLen = snap.ScrollbackLen()
-			}
-			if localX < 0 {
-				localX = 0
-			}
-			if localX >= termW {
-				localX = termW - 1
-			}
-			if localY < 0 {
-				localY = 0
-			}
-			if localY >= contentH {
-				localY = contentH - 1
-			}
-			absLine := mouseToAbsLine(localY, m.scrollOffset, sbLen, contentH)
-			m.selEnd = geometry.Point{X: localX, Y: absLine}
-			m.copyCursorX = localX
-			m.copyCursorY = absLine
-			return m, nil
-		}
-		// Regular window drag selection (supports split panes)
-		if fw := m.wm.FocusedWindow(); fw != nil {
-			termID := fw.ID
-			var cr geometry.Rect
-			if fw.IsSplit() && fw.FocusedPane != "" {
-				termID = fw.FocusedPane
-				cr = m.paneRectForTerm(fw, fw.FocusedPane)
-			} else {
-				cr = fw.ContentRect()
-			}
-			if term, ok := m.terminals[termID]; ok {
-				localX := mouse.X - cr.X
-				localY := mouse.Y - cr.Y
-				termW := term.Width()
-				sbLen := term.ScrollbackLen()
-				if snap := m.copySnapshotForWindow(termID); snap != nil {
-					termW = snap.Width
-					sbLen = snap.ScrollbackLen()
-				}
-				if localX < 0 {
-					localX = 0
-				}
-				if localX >= termW {
-					localX = termW - 1
-				}
-				if localY < 0 {
-					localY = 0
-				}
-				if localY >= cr.Height {
-					localY = cr.Height - 1
-				}
-				absLine := mouseToAbsLine(localY, m.scrollOffset, sbLen, cr.Height)
-				m.selEnd = geometry.Point{X: localX, Y: absLine}
-				m.copyCursorX = localX
-				m.copyCursorY = absLine
-			}
-		}
+	if m.copySnapshot != nil && m.selDragging {
+		m.dragSelection(mouse.X, mouse.Y)
+		return m, nil
+	}
+
+	// A drag belongs to the program that got the press, wherever it goes.
+	if term := m.terminals[m.mouseTermID]; term != nil && mouse.Button != tea.MouseNone {
+		m.trackNativeSelection(term, mouse)
+		term.SendMouse(uv.MouseMotionEvent(localMouse(mouse, m.terminalArea(m.mouseTermID))))
 		return m, nil
 	}
 
@@ -882,21 +700,11 @@ func (m Model) handleMouseMotion(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 			}
 		}
 
-		// Forward motion to focused terminal if over content area and app tracks motion
-		if fw, term := m.focusedTerminal(); fw != nil && term != nil && term.HasMouseMotionMode() {
-			var cr geometry.Rect
-			if fw.IsSplit() && fw.FocusedPane != "" {
-				cr = m.paneRectForTerm(fw, fw.FocusedPane)
-			} else {
-				cr = fw.ContentRect()
-			}
-			if cr.Contains(p) {
-				localX := mouse.X - cr.X // 0-indexed
-				localY := mouse.Y - cr.Y
-				btn := teaToUvButton(mouse.Button)
-				m.trackNativeSelection(term, mouse)
-				term.SendMouseMotion(btn, localX, localY)
-			}
+		// Programs can track the pointer without a button too.
+		termID := m.focusedTermID()
+		term, area := m.terminals[termID], m.terminalArea(termID)
+		if term != nil && area.Contains(p) && mouse.Button == tea.MouseNone && !m.hasActiveOverlay() && term.HasMouseMotionMode() {
+			term.SendMouse(uv.MouseMotionEvent(localMouse(mouse, area)))
 		}
 		return m, nil
 	}
@@ -1015,192 +823,43 @@ func (m Model) handleMouseRelease(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 	}
 	m.drag = window.DragState{}
 
-	// Forward release to quake terminal
-	if m.quakeVisible && m.quakeTerminal != nil && m.quakeTerminal.HasMouseMode() {
-		h := int(m.quakeAnimH)
-		if mouse.Y < h-1 {
-			btn := teaToUvButton(mouse.Button)
-			m.quakeTerminal.SendMouse(btn, mouse.X, mouse.Y, true)
-			return m, nativeCopy
-		}
-	}
-
-	// Forward release to focused terminal
-	p := geometry.Point{X: mouse.X, Y: mouse.Y}
-	if fw, term := m.focusedTerminal(); fw != nil && term != nil {
-		var cr geometry.Rect
-		if fw.IsSplit() && fw.FocusedPane != "" {
-			cr = m.paneRectForTerm(fw, fw.FocusedPane)
-		} else {
-			cr = fw.ContentRect()
-		}
-		if cr.Contains(p) {
-			localX := mouse.X - cr.X // 0-indexed
-			localY := mouse.Y - cr.Y
-			btn := teaToUvButton(mouse.Button)
-			term.SendMouse(btn, localX, localY, true)
-		}
+	if term := m.terminals[m.mouseTermID]; term != nil {
+		term.SendMouse(uv.MouseReleaseEvent(localMouse(mouse, m.terminalArea(m.mouseTermID))))
 	}
 	return m, nativeCopy
 }
 
 func (m Model) handleMouseWheel(mouse tea.Mouse) (tea.Model, tea.Cmd) {
-	// Quake terminal absorbs wheel events in its area
-	if m.quakeVisible && m.quakeTerminal != nil && !m.quakeAnimating() {
-		h := int(m.quakeAnimH)
-		if mouse.Y < h {
-			isWheelUp := mouse.Button == tea.MouseWheelUp
-			isWheelDown := mouse.Button == tea.MouseWheelDown
-
-			// App has mouse mode — forward wheel to terminal
-			if m.quakeTerminal.HasMouseMode() {
-				btn := teaToUvButton(mouse.Button)
-				m.quakeTerminal.SendMouseWheel(btn, mouse.X, mouse.Y)
-				return m, nil
-			}
-
-			// Wheel-up with scrollback: enter copy mode (like tmux)
-			if isWheelUp && m.quakeTerminal.ScrollbackLen() > 0 {
-				if m.inputMode != ModeCopy {
-					m.enterCopyModeForQuake()
-				}
-				maxScroll := m.quakeTerminal.ScrollbackLen()
-				if snap := m.copySnapshotForWindow(quakeTermID); snap != nil {
-					maxScroll = snap.ScrollbackLen()
-				}
-				m.scrollOffset += 3
-				if m.scrollOffset > maxScroll {
-					m.scrollOffset = maxScroll
-				}
-				return m, nil
-			}
-
-			// Wheel-down in copy mode: scroll down or exit at bottom
-			if isWheelDown && m.inputMode == ModeCopy && m.copySnapshot != nil && m.copySnapshot.WindowID == quakeTermID {
-				prev := m.scrollOffset
-				m.scrollOffset -= 3
-				if m.scrollOffset < 0 {
-					m.scrollOffset = 0
-				}
-				if !m.selActive && m.scrollOffset == 0 && prev == 0 {
-					m.exitCopyMode()
-				}
-				return m, nil
-			}
-
-			return m, nil
-		}
-	}
-	// Copy mode: mouse wheel scrolls the scrollback buffer
-	if m.inputMode == ModeCopy {
-		var term *terminal.Terminal
-		var windowID string
-		if m.copySnapshot != nil && m.copySnapshot.WindowID == quakeTermID {
-			term = m.quakeTerminal
-			windowID = quakeTermID
-		} else {
-			fw, t := m.focusedTerminal()
-			term = t
-			if fw != nil {
-				if fw.IsSplit() && fw.FocusedPane != "" {
-					windowID = fw.FocusedPane
-				} else {
-					windowID = fw.ID
-				}
-			}
-		}
-		if term == nil {
-			return m, nil
-		}
-		maxScroll := term.ScrollbackLen()
-		if snap := m.copySnapshotForWindow(windowID); snap != nil {
-			maxScroll = snap.ScrollbackLen()
-		}
-		switch mouse.Button {
-		case tea.MouseWheelUp:
-			m.scrollOffset += 3
-			if m.scrollOffset > maxScroll {
-				m.scrollOffset = maxScroll
-			}
-		case tea.MouseWheelDown:
-			prev := m.scrollOffset
-			m.scrollOffset -= 3
-			if m.scrollOffset < 0 {
-				m.scrollOffset = 0
-			}
-			if !m.selActive && m.scrollOffset == 0 && prev == 0 {
-				m.exitCopyMode()
-			}
-		}
-		return m, nil
-	}
-
-	p := geometry.Point{X: mouse.X, Y: mouse.Y}
-	w := m.wm.WindowAt(p)
-	if w == nil {
-		return m, nil
-	}
-
-	// Find the terminal and content rect under the mouse
-	var term *terminal.Terminal
-	var cr geometry.Rect
-	termID := w.ID
-	if w.IsSplit() {
-		// Find which pane was wheeled over
-		scr := w.SplitContentRect()
-		panes := w.SplitRoot.Layout(scr)
-		for _, pane := range panes {
-			if pane.Rect.Contains(p) {
-				termID = pane.TermID
-				term = m.terminals[pane.TermID]
-				cr = pane.Rect
-				break
-			}
-		}
+	var termID string
+	if m.quakeVisible && !m.quakeAnimating() && mouse.Y < int(m.quakeAnimH) {
+		termID = quakeTermID
+	} else if m.inputMode == ModeCopy && m.copySnapshot != nil {
+		termID = m.copySnapshot.WindowID // wherever the pointer is
 	} else {
-		cr = w.ContentRect()
-		term = m.terminals[w.ID]
+		p := geometry.Point{X: mouse.X, Y: mouse.Y}
+		if w := m.wm.WindowAt(p); w != nil {
+			termID, _ = paneAt(w, p)
+		}
+	}
+	term := m.terminals[termID]
+	if term == nil {
+		return m, nil
 	}
 
-	if term != nil && cr.Contains(p) {
-		localX := mouse.X - cr.X // 0-indexed
-		localY := mouse.Y - cr.Y
-		btn := teaToUvButton(mouse.Button)
-
-		isWheelUp := mouse.Button == tea.MouseWheelUp
-		isWheelDown := mouse.Button == tea.MouseWheelDown
-		hasScrollback := term.ScrollbackLen() > 0
-
-		// Wheel up with scrollback: enter copy mode and scroll (like tmux).
-		// Skip if the app has mouse mode enabled (nvim, htop, etc.) — forward to app instead.
-		if isWheelUp && hasScrollback && !term.HasMouseMode() {
-			if m.inputMode != ModeCopy {
-				m.enterCopyModeForWindow(termID)
-			}
-			maxScroll := term.ScrollbackLen()
-			if snap := m.copySnapshotForWindow(termID); snap != nil {
-				maxScroll = snap.ScrollbackLen()
-			}
-			m.scrollOffset += 3
-			if m.scrollOffset > maxScroll {
-				m.scrollOffset = maxScroll
-			}
+	if m.copySnapshotForWindow(termID) == nil {
+		// Turning it up shows the history (like tmux), unless the program
+		// handles the mouse itself (nvim, htop, etc.).
+		if mouse.Button != tea.MouseWheelUp || term.ScrollbackLen() == 0 || term.HasMouseMode() {
+			term.SendMouse(uv.MouseWheelEvent(localMouse(mouse, m.terminalArea(termID))))
 			return m, nil
 		}
-
-		// Wheel down in copy mode: scroll down or exit at bottom.
-		if isWheelDown && m.inputMode == ModeCopy {
-			m.scrollOffset -= 3
-			if m.scrollOffset <= 0 {
-				m.exitCopyMode()
-				m.inputMode = ModeNormal
-			}
-			return m, nil
+		mode := m.inputMode
+		m.enterCopyModeForWindow(termID)
+		if termID != m.focusedTermID() {
+			m.inputMode = mode // the keyboard stays where it is
 		}
-
-		// Forward wheel to terminal (for apps like nvim with mouse mode).
-		term.SendMouseWheel(btn, localX, localY)
 	}
+	m.wheelCopyMode(mouse.Button)
 	return m, nil
 }
 
@@ -1350,121 +1009,57 @@ func (m Model) launcherBounds() (x, y, w, h int) {
 	return startX, startY, totalW, totalH
 }
 
-// promotePendingSelection turns a deferred mouse press into an active
-// copy-mode selection on the first drag motion. Returns true if the pending
-// state was consumed (whether or not a selection was actually started).
-func (m *Model) promotePendingSelection(mouse tea.Mouse) bool {
-	termID := m.pendingSelTermID
-	startLocalX := m.pendingSelLocalX
-	startLocalY := m.pendingSelLocalY
-
-	// Quake terminal
-	if termID == quakeTermID {
-		if !m.quakeVisible || m.quakeTerminal == nil {
-			m.pendingSelActive = false
-			return false
-		}
-		contentH := int(m.quakeAnimH) - 1
-		if contentH < 1 {
-			contentH = 1
-		}
-		curX := mouse.X
-		curY := mouse.Y
-		if curX == startLocalX && curY == startLocalY {
-			return false // no motion yet
-		}
-		termW := m.quakeTerminal.Width()
-		if curX < 0 {
-			curX = 0
-		}
-		if curX >= termW {
-			curX = termW - 1
-		}
-		if curY < 0 {
-			curY = 0
-		}
-		if curY >= contentH {
-			curY = contentH - 1
-		}
-		m.enterCopyModeForQuake()
-		sbLen := m.quakeTerminal.ScrollbackLen()
-		if snap := m.copySnapshotForWindow(quakeTermID); snap != nil {
-			sbLen = snap.ScrollbackLen()
-		}
-		startAbs := mouseToAbsLine(startLocalY, m.scrollOffset, sbLen, contentH)
-		endAbs := mouseToAbsLine(curY, m.scrollOffset, sbLen, contentH)
-		m.selStart = geometry.Point{X: startLocalX, Y: startAbs}
-		m.selEnd = geometry.Point{X: curX, Y: endAbs}
-		m.copyCursorX = curX
-		m.copyCursorY = endAbs
-		m.selActive = true
-		m.selDragging = true
-		m.pendingSelActive = false
-		return true
+// localMouse returns a mouse position relative to an area of the screen, and
+// moves it to the closest edge if it is outside of the area.
+func localMouse(mouse tea.Mouse, area geometry.Rect) uv.Mouse {
+	return uv.Mouse{
+		X:      max(min(mouse.X-area.X, area.Width-1), 0),
+		Y:      max(min(mouse.Y-area.Y, area.Height-1), 0),
+		Button: mouse.Button,
+		Mod:    mouse.Mod,
 	}
-
-	// Regular window or split pane
-	pw := m.windowForTerminal(termID)
-	term := m.terminals[termID]
-	if pw == nil || term == nil {
-		m.pendingSelActive = false
-		return false
-	}
-	var cr geometry.Rect
-	if pw.IsSplit() {
-		cr = m.paneRectForTerm(pw, termID)
-	} else {
-		cr = pw.ContentRect()
-	}
-	curX := mouse.X - cr.X
-	curY := mouse.Y - cr.Y
-	if curX == startLocalX && curY == startLocalY {
-		return false // no motion yet
-	}
-	termW := term.Width()
-	if curX < 0 {
-		curX = 0
-	}
-	if curX >= termW {
-		curX = termW - 1
-	}
-	if curY < 0 {
-		curY = 0
-	}
-	if curY >= cr.Height {
-		curY = cr.Height - 1
-	}
-	m.enterCopyModeForWindow(termID)
-	sbLen := term.ScrollbackLen()
-	if snap := m.copySnapshotForWindow(termID); snap != nil {
-		sbLen = snap.ScrollbackLen()
-	}
-	startAbs := mouseToAbsLine(startLocalY, m.scrollOffset, sbLen, cr.Height)
-	endAbs := mouseToAbsLine(curY, m.scrollOffset, sbLen, cr.Height)
-	m.selStart = geometry.Point{X: startLocalX, Y: startAbs}
-	m.selEnd = geometry.Point{X: curX, Y: endAbs}
-	m.copyCursorX = curX
-	m.copyCursorY = endAbs
-	m.selActive = true
-	m.selDragging = true
-	m.pendingSelActive = false
-	return true
 }
 
-// teaToUvButton converts a Bubble Tea mouse button to an ultraviolet MouseButton.
-func teaToUvButton(b tea.MouseButton) uv.MouseButton {
-	switch b {
-	case tea.MouseLeft:
-		return uv.MouseLeft
-	case tea.MouseMiddle:
-		return uv.MouseMiddle
-	case tea.MouseRight:
-		return uv.MouseRight
-	case tea.MouseWheelUp:
-		return uv.MouseWheelUp
-	case tea.MouseWheelDown:
-		return uv.MouseWheelDown
-	default:
-		return uv.MouseNone
+// pressInTerminal handles a press of a mouse button on a terminal: it selects
+// text in copy mode and with Shift, everything else is up to the program.
+func (m *Model) pressInTerminal(termID string, mouse tea.Mouse) {
+	term := m.terminals[termID]
+	if term == nil {
+		return
 	}
+	if m.inputMode == ModeCopy || mouse.Mod&tea.ModShift != 0 {
+		if m.copySnapshotForWindow(termID) == nil {
+			m.enterCopyModeForWindow(termID)
+		}
+		m.startSelection(mouse.X, mouse.Y)
+		return
+	}
+	m.inputMode = ModeTerminal
+	area := m.terminalArea(termID)
+	if term.HasMouseMode() {
+		m.beginNativeSelection(term, area, mouse)
+		term.SendMouse(uv.MouseClickEvent(localMouse(mouse, area)))
+		m.mouseTermID = termID
+	} else if mouse.Button == tea.MouseLeft {
+		// Dragging selects text if the program does not track the mouse.
+		m.pendingSelActive = true
+		m.pendingSelTermID = termID
+		m.pendingSelX, m.pendingSelY = mouse.X, mouse.Y
+	}
+}
+
+// promotePendingSelection starts selecting text on the first drag motion after
+// a press, and returns whether it did.
+func (m *Model) promotePendingSelection(mouse tea.Mouse) bool {
+	if mouse.X == m.pendingSelX && mouse.Y == m.pendingSelY {
+		return false // no motion yet
+	}
+	m.pendingSelActive = false
+	if m.terminals[m.pendingSelTermID] == nil || m.focusedTermID() != m.pendingSelTermID {
+		return false
+	}
+	m.enterCopyModeForWindow(m.pendingSelTermID)
+	m.startSelection(m.pendingSelX, m.pendingSelY)
+	m.dragSelection(mouse.X, mouse.Y)
+	return true
 }

@@ -58,88 +58,36 @@ func extractSelText(term *terminal.Terminal, start, end geometry.Point) string {
 }
 
 func extractSelTextWithSnapshot(term *terminal.Terminal, snap *CopySnapshot, start, end geometry.Point) string {
-	sbLen := term.ScrollbackLen()
-	termW := term.Width()
-	termH := term.Height()
-	if snap != nil {
-		sbLen = snap.ScrollbackLen()
-		termW = snap.Width
-		termH = snap.Height
+	if snap == nil {
+		snap = captureCopySnapshot("", term)
 	}
-	totalLines := sbLen + termH
-
-	// Normalize: ensure start <= end
-	sLine, sCol := start.Y, start.X
-	eLine, eCol := end.Y, end.X
-	if sLine > eLine || (sLine == eLine && sCol > eCol) {
-		sLine, eLine = eLine, sLine
-		sCol, eCol = eCol, sCol
+	if start.Y > end.Y || (start.Y == end.Y && start.X > end.X) {
+		start, end = end, start
 	}
-
 	var lines []string
-	for line := sLine; line <= eLine && line < totalLines; line++ {
-		if line < 0 {
-			continue
+	for y := max(start.Y, 0); y <= end.Y && y < snap.ScrollbackLen()+snap.Height; y++ {
+		cells := snap.Line(y)
+		from, to := 0, min(snap.Width, len(cells))
+		if y == end.Y {
+			to = min(end.X+1, to)
 		}
-		colStart := 0
-		colEnd := termW
-		if line == sLine {
-			colStart = sCol
+		if y == start.Y {
+			from = min(max(start.X, 0), to)
 		}
-		if line == eLine {
-			colEnd = eCol + 1
-		}
-		if colEnd > termW {
-			colEnd = termW
-		}
-		if colStart < 0 {
-			colStart = 0
-		}
-
-		var row strings.Builder
-		if line < sbLen {
-			sbOffset := sbLen - 1 - line
-			cells := term.ScrollbackLine(sbOffset)
-			if snap != nil {
-				cells = snap.ScrollbackLine(sbOffset)
-			}
-			for col := colStart; col < colEnd && col < len(cells); col++ {
-				if cells[col].Content != "" {
-					row.WriteString(cells[col].Content)
-				} else {
-					row.WriteByte(' ')
-				}
-			}
-		} else {
-			emuRow := line - sbLen
-			if emuRow < termH {
-				if snap != nil {
-					var cells []terminal.ScreenCell
-					if emuRow < len(snap.Screen) {
-						cells = snap.Screen[emuRow]
-					}
-					for col := colStart; col < colEnd; col++ {
-						if col < len(cells) && cells[col].Content != "" {
-							row.WriteString(cells[col].Content)
-						} else {
-							row.WriteByte(' ')
-						}
-					}
-				} else {
-					for col := colStart; col < colEnd; col++ {
-						cell := term.CellAt(col, emuRow)
-						if cell != nil && cell.Content != "" {
-							row.WriteString(cell.Content)
-						} else {
-							row.WriteByte(' ')
-						}
-					}
-				}
-			}
-		}
-		lines = append(lines, strings.TrimRight(row.String(), " "))
+		lines = append(lines, cellsToString(cells[from:to]))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// copySelection copies the text selected in copy mode.
+func (m *Model) copySelection() tea.Cmd {
+	snap := m.copySnapshot
+	if !m.selActive || snap == nil {
+		return nil
+	}
+	text := extractSelTextWithSnapshot(snap.term, snap, m.selStart, m.selEnd)
+	m.clipboard.Copy(text)
+	return osc52SetCmd(text)
 }
 
 // osc52SetCmd returns a tea.Cmd that copies text to the host system clipboard

@@ -414,11 +414,27 @@ func (m *Model) focusedTerminal() (*window.Window, *terminal.Terminal) {
 	if fw == nil {
 		return nil, nil
 	}
-	if fw.IsSplit() && fw.FocusedPane != "" {
-		return fw, m.terminals[fw.FocusedPane]
+	return fw, m.terminals[activeTermID(fw)]
+}
+
+// activeTermID returns the ID of the terminal that gets a window's keys.
+func activeTermID(w *window.Window) string {
+	if w.IsSplit() && w.FocusedPane != "" {
+		return w.FocusedPane
 	}
-	term := m.terminals[fw.ID]
-	return fw, term
+	return w.ID
+}
+
+// focusedTermID returns the ID of the terminal that has the keyboard. While
+// the quake terminal is open, it is that one.
+func (m *Model) focusedTermID() string {
+	if m.quakeVisible {
+		return quakeTermID
+	}
+	if fw := m.wm.FocusedWindow(); fw != nil {
+		return activeTermID(fw)
+	}
+	return ""
 }
 
 // syncFocusInputMode updates the input mode after focus moves to a window.
@@ -1058,9 +1074,7 @@ func (m *Model) toggleQuakeTerminal() tea.Cmd {
 
 	if m.quakeVisible {
 		// Hide: animate height → 0
-		m.quakeVisible = false
-		m.quakeTargetH = 0
-		m.inputMode = ModeNormal
+		m.leaveQuake()
 		if !m.animationsOn {
 			m.quakeAnimH = 0
 			return nil
@@ -1069,6 +1083,7 @@ func (m *Model) toggleQuakeTerminal() tea.Cmd {
 	}
 
 	// Show: animate height → full
+	m.quakeReturnMode = m.inputMode
 	m.quakeVisible = true
 	m.quakeTargetH = fullH
 	// Resize terminal to current screen size. Skip if dimensions are
@@ -1084,6 +1099,17 @@ func (m *Model) toggleQuakeTerminal() tea.Cmd {
 		return nil
 	}
 	return tickAnimation()
+}
+
+// leaveQuake hides the quake terminal and gives the keyboard back to the
+// windows, in the mode they had.
+func (m *Model) leaveQuake() {
+	m.quakeVisible = false
+	m.quakeTargetH = 0
+	m.inputMode = m.quakeReturnMode
+	if m.inputMode == ModeTerminal {
+		m.syncFocusInputMode() // the window may be gone
+	}
 }
 
 // resizeQuake adjusts the quake height by delta rows and resizes the terminal.
@@ -1126,13 +1152,12 @@ func (m *Model) closeQuakeTerminal() {
 	delete(m.termCreatedAt, quakeTermID)
 	delete(m.termHasOutput, quakeTermID)
 	m.quakeTerminal = nil
-	m.quakeVisible = false
+	if m.quakeVisible {
+		m.leaveQuake()
+	}
 	m.quakeAnimH = 0
 	m.quakeTargetH = 0
 	m.quakeAnimVel = 0
-	if m.inputMode == ModeTerminal {
-		m.inputMode = ModeNormal
-	}
 }
 
 // closeExitedWindow closes a window whose process has exited (hold-open mode).

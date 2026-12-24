@@ -607,10 +607,12 @@ func (m Model) confirmAccept() (tea.Model, tea.Cmd) {
 }
 
 func (m Model) executeMenuAction(action string) (tea.Model, tea.Cmd) {
-	// Exit copy mode before handling any menu action.
-	if m.inputMode == ModeCopy {
-		m.exitCopyMode()
-		m.inputMode = ModeNormal
+	switch action {
+	case "copy_mode", "copy_search_forward", "copy_search_backward", "copy_selection", "select_all", "clear_selection":
+	default: // the action is not part of copy mode
+		if m.inputMode == ModeCopy {
+			m.exitCopyMode()
+		}
 	}
 	switch action {
 	case "new_terminal":
@@ -758,75 +760,29 @@ func (m Model) executeMenuAction(action string) (tea.Model, tea.Cmd) {
 		}
 	case "clipboard_history":
 		m.clipboard.ToggleHistory()
-	case "copy_mode":
-		if fw := m.wm.FocusedWindow(); fw != nil {
-			if _, ok := m.terminals[fw.ID]; ok {
-				m.enterCopyModeForWindow(fw.ID)
-			}
+	case "copy_mode", "copy_search_forward", "copy_search_backward":
+		if _, ok := m.terminals[m.focusedTermID()]; !ok {
+			return m, nil
 		}
-	case "copy_search_forward":
-		if fw := m.wm.FocusedWindow(); fw != nil {
-			if _, ok := m.terminals[fw.ID]; ok {
-				if m.inputMode != ModeCopy {
-					m.enterCopyModeForWindow(fw.ID)
-				}
-				m.copySearchActive = true
-				m.copySearchQuery = ""
-				m.copySearchDir = 1
-				m.copySearchMatchCount = 0
-				m.copySearchMatchIdx = 0
-			}
+		if m.inputMode != ModeCopy {
+			m.enterCopyModeForFocusedWindow()
 		}
-	case "copy_search_backward":
-		if fw := m.wm.FocusedWindow(); fw != nil {
-			if _, ok := m.terminals[fw.ID]; ok {
-				if m.inputMode != ModeCopy {
-					m.enterCopyModeForWindow(fw.ID)
-				}
-				m.copySearchActive = true
-				m.copySearchQuery = ""
-				m.copySearchDir = -1
-				m.copySearchMatchCount = 0
-				m.copySearchMatchIdx = 0
-			}
+		switch action {
+		case "copy_search_forward":
+			m.startCopySearch(1)
+		case "copy_search_backward":
+			m.startCopySearch(-1)
 		}
 	case "copy_selection":
-		if m.selActive {
-			fw, term := m.focusedTerminal()
-			if term != nil {
-				var snap *CopySnapshot
-				if fw != nil {
-					termID := fw.ID
-					if fw.IsSplit() && fw.FocusedPane != "" {
-						termID = fw.FocusedPane
-					}
-					snap = m.copySnapshotForWindow(termID)
-				}
-				text := extractSelTextWithSnapshot(term, snap, m.selStart, m.selEnd)
-				if text != "" {
-					m.clipboard.Copy(text)
-					return m, osc52SetCmd(text)
-				}
-			}
-		}
+		cmd := m.copySelection()
+		m.exitCopyMode()
+		m.inputMode = ModeTerminal
+		return m, cmd
 	case "select_all":
-		fw, term := m.focusedTerminal()
-		if fw != nil && term != nil {
-			termID := fw.ID
-			if fw.IsSplit() && fw.FocusedPane != "" {
-				termID = fw.FocusedPane
-			}
-			sbLen := term.ScrollbackLen()
-			termH := term.Height()
-			termW := term.Width()
-			if snap := m.copySnapshotForWindow(termID); snap != nil {
-				sbLen = snap.ScrollbackLen()
-				termH = snap.Height
-				termW = snap.Width
-			}
+		if snap := m.copySnapshot; snap != nil {
 			m.selActive = true
-			m.selStart = geometry.Point{X: 0, Y: 0}
-			m.selEnd = geometry.Point{X: termW - 1, Y: sbLen + termH - 1}
+			m.selStart = geometry.Point{}
+			m.selEnd = geometry.Point{X: snap.Width - 1, Y: snap.ScrollbackLen() + snap.Height - 1}
 		}
 	case "clear_selection":
 		m.selActive = false

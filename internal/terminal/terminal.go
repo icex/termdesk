@@ -164,6 +164,10 @@ func (s *emuScreen) SetCell(x, y int, c *uv.Cell) {
 		Attrs:   c.Style.Attrs,
 		Width:   w,
 	}
+	// Draw steps over the rest of a wide character.
+	for i := x + 1; i < min(x+int(w), s.w); i++ {
+		s.cells[y][i] = ScreenCell{}
+	}
 }
 
 func (s *emuScreen) WidthMethod() uv.WidthMethod {
@@ -1595,64 +1599,16 @@ func (t *Terminal) SendKey(code rune, mod uv.KeyMod, text string) {
 	t.emu.SendKey(uv.KeyPressEvent(uv.Key{Code: code, Mod: mod, Text: text}))
 }
 
-// SendMouse sends a mouse click event through the emulator's input pipeline.
-// The emulator only forwards mouse events when the terminal app has enabled
-// mouse mode — this prevents SGR sequences from appearing as "weird text".
-// col, row: 0-indexed coordinates relative to terminal content area.
-func (t *Terminal) SendMouse(button uv.MouseButton, col, row int, release bool) {
+// SendMouse passes a mouse event on to the program, if it has asked for them.
+// Positions count from 0 at the top left corner of the terminal.
+func (t *Terminal) SendMouse(ev uv.MouseEvent) {
 	t.releaseOrphanedMouse()
 	t.mu.Lock()
 	closed := t.closed
 	t.mu.Unlock()
-	if closed {
-		return
+	if !closed {
+		t.emu.SendMouse(ev)
 	}
-	if release {
-		t.emu.SendMouse(uv.MouseReleaseEvent(uv.Mouse{
-			X:      col,
-			Y:      row,
-			Button: button,
-		}))
-	} else {
-		t.emu.SendMouse(uv.MouseClickEvent(uv.Mouse{
-			X:      col,
-			Y:      row,
-			Button: button,
-		}))
-	}
-}
-
-// SendMouseMotion sends a mouse motion event through the emulator's input pipeline.
-// col, row: 0-indexed coordinates.
-func (t *Terminal) SendMouseMotion(button uv.MouseButton, col, row int) {
-	t.releaseOrphanedMouse()
-	t.mu.Lock()
-	closed := t.closed
-	t.mu.Unlock()
-	if closed {
-		return
-	}
-	t.emu.SendMouse(uv.MouseMotionEvent(uv.Mouse{
-		X:      col,
-		Y:      row,
-		Button: button,
-	}))
-}
-
-// SendMouseWheel sends a mouse wheel event through the emulator's input pipeline.
-func (t *Terminal) SendMouseWheel(button uv.MouseButton, col, row int) {
-	t.releaseOrphanedMouse()
-	t.mu.Lock()
-	closed := t.closed
-	t.mu.Unlock()
-	if closed {
-		return
-	}
-	t.emu.SendMouse(uv.MouseWheelEvent(uv.Mouse{
-		X:      col,
-		Y:      row,
-		Button: button,
-	}))
 }
 
 // IsCursorHidden returns whether the terminal app has hidden the cursor (DECTCEM).

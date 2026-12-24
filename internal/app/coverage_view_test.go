@@ -601,6 +601,7 @@ func TestCVRestoreWorkspaceEmptyState(t *testing.T) {
 }
 
 func TestCVRestoreWorkspaceWithTempFile(t *testing.T) {
+	t.Chdir(".") // switching workspaces changes it
 	tmpDir := t.TempDir()
 
 	// Save a workspace file.
@@ -736,6 +737,7 @@ func TestCVSwitchToWorkspaceSamePathNoOp(t *testing.T) {
 }
 
 func TestCVSwitchToWorkspaceFromBackground(t *testing.T) {
+	t.Chdir(".") // switching workspaces changes it
 	m := setupReadyModel()
 	m.backgroundWorkspaces = make(map[string]*backgroundWorkspace)
 	m.activeWorkspacePath = "/tmp/current/.termdesk-workspace.toml"
@@ -772,82 +774,6 @@ func TestCVSwitchToWorkspaceFromBackground(t *testing.T) {
 }
 
 // ============================================================================
-// getVisibleLineText tests
-// ============================================================================
-
-func TestCVGetVisibleLineTextWithSnapshot(t *testing.T) {
-	snap := &CopySnapshot{
-		WindowID: "test",
-		Scrollback: [][]terminal.ScreenCell{
-			// offset 0 = most recent
-			{{Content: "N", Width: 1}, {Content: "E", Width: 1}, {Content: "W", Width: 1}},
-			// offset 1 = older
-			{{Content: "O", Width: 1}, {Content: "L", Width: 1}, {Content: "D", Width: 1}},
-		},
-		Screen: [][]terminal.ScreenCell{
-			{{Content: "S", Width: 1}, {Content: "C", Width: 1}, {Content: "R", Width: 1}},
-		},
-		Width:  3,
-		Height: 1,
-	}
-
-	// absLine 0 = oldest scrollback (offset sbLen-1 = 1)
-	line0 := getVisibleLineText(0, 2, nil, snap)
-	if !strings.Contains(line0, "OLD") {
-		t.Errorf("absLine 0 should be oldest scrollback 'OLD', got %q", line0)
-	}
-
-	// absLine 1 = newest scrollback (offset 0)
-	line1 := getVisibleLineText(1, 2, nil, snap)
-	if !strings.Contains(line1, "NEW") {
-		t.Errorf("absLine 1 should be 'NEW', got %q", line1)
-	}
-
-	// absLine 2 = screen row 0
-	line2 := getVisibleLineText(2, 2, nil, snap)
-	if !strings.Contains(line2, "SCR") {
-		t.Errorf("absLine 2 should be screen 'SCR', got %q", line2)
-	}
-
-	// absLine 3 = out of range
-	line3 := getVisibleLineText(3, 2, nil, snap)
-	if line3 != "" {
-		t.Errorf("absLine 3 should be empty, got %q", line3)
-	}
-}
-
-func TestCVGetVisibleLineTextLiveTerminal(t *testing.T) {
-	term, err := terminal.New("/bin/echo", []string{"VISIBLE LINE"}, 40, 10, 0, 0, "")
-	if err != nil {
-		t.Fatalf("terminal.New: %v", err)
-	}
-	defer term.Close()
-
-	done := make(chan struct{})
-	go func() {
-		term.ReadPtyLoop()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-	}
-
-	sbLen := term.ScrollbackLen()
-	// First screen row = absLine sbLen.
-	line := getVisibleLineText(sbLen, sbLen, term, nil)
-	if !strings.Contains(line, "VISIBLE LINE") {
-		t.Errorf("expected 'VISIBLE LINE' in screen row 0, got %q", line)
-	}
-
-	// Out of range line.
-	oob := getVisibleLineText(sbLen+100, sbLen, term, nil)
-	if oob != "" {
-		t.Errorf("expected empty for out-of-range absLine, got %q", oob)
-	}
-}
-
-// ============================================================================
 // renderSearchHighlights tests
 // ============================================================================
 
@@ -857,7 +783,7 @@ func TestCVRenderSearchHighlightsEmptyQuery(t *testing.T) {
 	contentRect := geometry.Rect{X: 1, Y: 1, Width: 20, Height: 5}
 
 	// Empty query should be a no-op (no highlights).
-	renderSearchHighlights(buf, contentRect, nil, nil, 0, 0, "", theme)
+	renderSearchHighlights(buf, contentRect, &CopySnapshot{}, 0, "", theme)
 }
 
 func TestCVRenderSearchHighlightsWithMatch(t *testing.T) {
@@ -882,13 +808,11 @@ func TestCVRenderSearchHighlightsWithMatch(t *testing.T) {
 	buf := NewBuffer(30, 10, theme.DesktopBg)
 	contentRect := geometry.Rect{X: 1, Y: 1, Width: 20, Height: 5}
 
-	sbLen := term.ScrollbackLen()
-
 	// Render terminal content first.
 	renderTerminalContent(buf, contentRect, term, hexToColor("#C0C0C0"), hexToColor("#000000"), 0)
 
 	// Then highlight search.
-	renderSearchHighlights(buf, contentRect, term, nil, 0, sbLen, "FINDME", theme)
+	renderSearchHighlights(buf, contentRect, captureCopySnapshot("", term), 0, "FINDME", theme)
 
 	// Check that the highlighted cells have accent colors.
 	c := theme.C()
@@ -956,7 +880,7 @@ func TestCVRenderSearchHighlightsWithSnapshot(t *testing.T) {
 
 	// Render with snapshot.
 	renderTerminalContentWithSnapshot(buf, contentRect, term, hexToColor("#C0C0C0"), hexToColor("#000000"), 0, snap)
-	renderSearchHighlights(buf, contentRect, term, snap, 0, 0, "SEARCH", theme)
+	renderSearchHighlights(buf, contentRect, snap, 0, "SEARCH", theme)
 
 	// Should highlight "SEARCH" in the snapshot content.
 	c := theme.C()

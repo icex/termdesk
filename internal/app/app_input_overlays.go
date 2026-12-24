@@ -1,7 +1,9 @@
 package app
 
 import (
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/icex/termdesk/internal/launcher"
@@ -165,40 +167,12 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 	// up; returned at the end so the sequence is serialized with BT's frame output.
 	var clipCmd tea.Cmd
 
-	// Resolve terminal and content dimensions for copy mode.
-	// For quake terminal there is no focused window — use quake state directly.
-	var term *terminal.Terminal
-	var contentH int
-	var windowID string
-	if m.copySnapshot != nil && m.copySnapshot.WindowID == quakeTermID {
-		term = m.quakeTerminal
-		contentH = int(m.quakeAnimH) - 1
-		if contentH < 1 {
-			contentH = 1
-		}
-		windowID = quakeTermID
-	} else {
-		fw, t := m.focusedTerminal()
-		if fw == nil || t == nil {
-			m.exitCopyMode()
-			m.inputMode = ModeNormal
-			return m, nil
-		}
-		term = t
-		// For split panes, use pane rect height and pane terminal ID
-		if fw.IsSplit() && fw.FocusedPane != "" {
-			contentH = m.paneRectForTerm(fw, fw.FocusedPane).Height
-			windowID = fw.FocusedPane
-		} else {
-			contentH = fw.ContentRect().Height
-			windowID = fw.ID
-		}
-	}
-	if term == nil {
+	snap := m.copySnapshot
+	if snap == nil {
 		m.exitCopyMode()
-		m.inputMode = ModeNormal
 		return m, nil
 	}
+	contentH := m.terminalArea(snap.WindowID).Height
 	if m.copySearchActive {
 		switch key {
 		case "esc", "escape":
@@ -216,7 +190,7 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 				runes := []rune(m.copySearchQuery)
 				m.copySearchQuery = string(runes[:len(runes)-1])
 			}
-			m = m.applyCopySearch(m.copySearchDir)
+			m.applyCopySearch(m.copySearchDir, m.copySearchFrom)
 			return m, nil
 		default:
 			k := tea.Key(msg)
@@ -225,7 +199,7 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 					m.copySearchQuery += string(ch)
 				}
 			}
-			m = m.applyCopySearch(m.copySearchDir)
+			m.applyCopySearch(m.copySearchDir, m.copySearchFrom)
 			return m, nil
 		}
 	}
@@ -234,81 +208,49 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 		return m, nil
 	}
 	if key == "/" || key == "?" {
-		m.copySearchActive = true
-		m.copySearchQuery = ""
+		dir := 1
 		if key == "?" {
-			m.copySearchDir = -1
-		} else {
-			m.copySearchDir = 1
+			dir = -1
 		}
+		m.startCopySearch(dir)
 		m.copyCount = 0
 		m.copyLastKey = ""
 		return m, nil
 	}
-	if len(key) == 1 && key[0] >= '0' && key[0] <= '9' {
+	if len(key) == 1 && key[0] >= '0' && key[0] <= '9' && (key != "0" || m.copyCount > 0) {
 		m.copyCount = m.copyCount*10 + int(key[0]-'0')
 		return m, nil
 	}
 	if key != "g" {
 		m.copyLastKey = ""
 	}
-	snap := m.copySnapshotForWindow(windowID)
-	maxScroll := term.ScrollbackLen()
-	if snap != nil {
-		maxScroll = snap.ScrollbackLen()
-	}
-	termH := term.Height()
-	termW := term.Width()
-	if snap != nil {
-		termH = snap.Height
-		termW = snap.Width
-	}
-	totalLines := maxScroll + termH
-
-	// moveCursor moves the copy cursor and keeps the viewport following it.
-	moveCursor := func(dx, dy int) {
-		m.copyCursorY += dy
-		if m.copyCursorY < 0 {
-			m.copyCursorY = 0
-		}
-		if m.copyCursorY >= totalLines {
-			m.copyCursorY = totalLines - 1
-		}
-		m.copyCursorX += dx
-		if m.copyCursorX < 0 {
-			m.copyCursorX = 0
-		}
-		if m.copyCursorX >= termW {
-			m.copyCursorX = termW - 1
-		}
-		// Sync selection end to cursor when selection is active
-		if m.selActive {
-			m.selEnd.X = m.copyCursorX
-			m.selEnd.Y = m.copyCursorY
-		}
-		m.ensureCursorVisible(maxScroll, contentH, maxScroll)
-	}
+	maxScroll := snap.ScrollbackLen()
+	totalLines := maxScroll + snap.Height
 
 	setCursorPos := func(x, y int) {
-		if y < 0 {
-			y = 0
-		}
-		if y >= totalLines {
-			y = totalLines - 1
-		}
-		if x < 0 {
-			x = 0
-		}
-		if x >= termW {
-			x = termW - 1
-		}
-		m.copyCursorX = x
+		y = max(min(y, totalLines-1), 0)
+		x = max(min(x, snap.Width-1), 0)
+		m.copyCursorX = charColumn(snap.Line(y), x)
 		m.copyCursorY = y
 		if m.selActive {
-			m.selEnd.X = x
+			m.selEnd.X = m.copyCursorX
 			m.selEnd.Y = y
 		}
 		m.ensureCursorVisible(maxScroll, contentH, maxScroll)
+	}
+
+	// moveCursor moves the copy cursor and keeps the viewport following it.
+	moveCursor := func(dx, dy int) {
+		x, cells := m.copyCursorX, snap.Line(m.copyCursorY)
+		for ; dx > 0; dx-- {
+			for x++; x < len(cells) && cells[x].Width == 0; x++ {
+				// skip the second half of a wide character
+			}
+		}
+		for ; dx < 0; dx++ {
+			x = charColumn(cells, x-1)
+		}
+		setCursorPos(x, m.copyCursorY+dy)
 	}
 
 	switch key {
@@ -328,6 +270,7 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 		m.inputMode = ModeNormal
 	case "i":
 		m.exitCopyMode()
+		m.inputMode = ModeTerminal
 	case "v":
 		m.copyCount = 0
 		m.copyLastKey = ""
@@ -345,13 +288,7 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 		m.copyLastKey = ""
 		// Yank selected text (if any) and exit copy mode. Without this exit, the
 		// snapshot is nil but inputMode stays ModeCopy — keyboard appears dead.
-		if m.selActive {
-			text := extractSelTextWithSnapshot(term, snap, m.selStart, m.selEnd)
-			if text != "" {
-				clipCmd = osc52SetCmd(text)
-				m.clipboard.Copy(text)
-			}
-		}
+		clipCmd = m.copySelection()
 		m.exitCopyMode()
 		m.inputMode = ModeTerminal
 	case "p":
@@ -360,18 +297,12 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 		// focused terminal.
 		m.copyCount = 0
 		m.copyLastKey = ""
-		if m.selActive {
-			text := extractSelTextWithSnapshot(term, snap, m.selStart, m.selEnd)
-			if text != "" {
-				clipCmd = osc52SetCmd(text)
-				m.clipboard.Copy(text)
-			}
-		}
+		clipCmd = m.copySelection()
 		pasteText := m.clipboard.Paste()
 		m.exitCopyMode()
 		m.inputMode = ModeTerminal
 		if pasteText != "" {
-			term.Paste(pasteText)
+			snap.term.Paste(pasteText)
 		}
 	case "up", "k":
 		step := 1
@@ -435,7 +366,7 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 	case "end", "G", "shift+g":
 		m.copyCount = 0
 		m.copyLastKey = ""
-		setCursorPos(termW-1, totalLines-1)
+		setCursorPos(snap.Width-1, totalLines-1)
 
 	// --- Halfpage scroll (Ctrl+U / Ctrl+D) ---
 	case "ctrl+u":
@@ -463,10 +394,6 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 
 	// --- Line start (0) ---
 	case "0":
-		if m.copyCount > 0 {
-			// '0' is part of a numeric count, already handled above
-			break
-		}
 		m.copyLastKey = ""
 		setCursorPos(0, m.copyCursorY)
 
@@ -474,7 +401,7 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 	case "^", "shift+6": // ^ key
 		m.copyCount = 0
 		m.copyLastKey = ""
-		lines := collectTerminalLines(term, snap)
+		lines := collectTerminalLines(nil, snap)
 		if m.copyCursorY >= 0 && m.copyCursorY < len(lines) {
 			line := lines[m.copyCursorY]
 			col := 0
@@ -491,21 +418,15 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 	case "$", "shift+4": // $ key
 		m.copyCount = 0
 		m.copyLastKey = ""
-		lines := collectTerminalLines(term, snap)
-		if m.copyCursorY >= 0 && m.copyCursorY < len(lines) {
-			runes := []rune(lines[m.copyCursorY])
-			end := len(runes) - 1
-			for end > 0 && runes[end] == ' ' {
-				end--
-			}
-			setCursorPos(end, m.copyCursorY)
-		}
+		cells := snap.Line(m.copyCursorY)
+		end := utf8.RuneCountInString(cellsToString(cells)) - 1
+		setCursorPos(textColumn(cells, max(end, 0)), m.copyCursorY)
 
 	// --- Paragraph navigation ({/}) ---
 	case "{", "shift+[": // { — previous paragraph
 		m.copyCount = 0
 		m.copyLastKey = ""
-		lines := collectTerminalLines(term, snap)
+		lines := collectTerminalLines(nil, snap)
 		if len(lines) > 0 {
 			y := m.copyCursorY - 1
 			for y > 0 && strings.TrimSpace(lines[y]) == "" {
@@ -522,7 +443,7 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 	case "}", "shift+]": // } — next paragraph
 		m.copyCount = 0
 		m.copyLastKey = ""
-		lines := collectTerminalLines(term, snap)
+		lines := collectTerminalLines(nil, snap)
 		if len(lines) > 0 {
 			y := m.copyCursorY + 1
 			for y < len(lines) && strings.TrimSpace(lines[y]) != "" {
@@ -541,11 +462,11 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 	case "%", "shift+5": // % key
 		m.copyCount = 0
 		m.copyLastKey = ""
-		lines := collectTerminalLines(term, snap)
+		lines := collectTerminalLines(nil, snap)
 		if m.copyCursorY >= 0 && m.copyCursorY < len(lines) {
-			newY, newX := findMatchingBracket(lines, m.copyCursorY, m.copyCursorX)
+			newY, newX := findMatchingBracket(lines, m.copyCursorY, textIndex(snap.Line(m.copyCursorY), m.copyCursorX))
 			if newY >= 0 {
-				setCursorPos(newX, newY)
+				setCursorPos(textColumn(snap.Line(newY), newX), newY)
 			}
 		}
 
@@ -565,20 +486,20 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 		m.copyCount = 0
 		m.copyLastKey = ""
 		if m.copySearchQuery != "" {
-			m = m.applyCopySearch(m.copySearchDir)
+			m.applyCopySearch(m.copySearchDir, m.copyCursorY+m.copySearchDir)
 		}
 	case "N", "shift+n":
 		m.copyCount = 0
 		m.copyLastKey = ""
 		if m.copySearchQuery != "" {
-			m = m.applyCopySearch(-m.copySearchDir)
+			m.applyCopySearch(-m.copySearchDir, m.copyCursorY-m.copySearchDir)
 		}
 
 	// --- Copy line (Y) ---
 	case "Y", "shift+y":
 		m.copyCount = 0
 		m.copyLastKey = ""
-		lines := collectTerminalLines(term, snap)
+		lines := collectTerminalLines(nil, snap)
 		lineIdx := m.copyCursorY
 		if lineIdx >= 0 && lineIdx < len(lines) {
 			text := strings.TrimRight(lines[lineIdx], " ")
@@ -593,10 +514,9 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 		m.copyCount = 0
 		m.copyLastKey = ""
 		if m.selActive {
-			text := extractSelTextWithSnapshot(term, snap, m.selStart, m.selEnd)
-			if text != "" {
-				clipCmd = osc52SetCmd(text)
+			if text := extractSelTextWithSnapshot(snap.term, snap, m.selStart, m.selEnd); text != "" {
 				m.clipboard.Append(text)
+				clipCmd = osc52SetCmd(m.clipboard.Paste())
 			}
 		}
 
@@ -604,8 +524,8 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 	case "w":
 		m.copyCount = 0
 		m.copyLastKey = ""
-		lines := collectTerminalLines(term, snap)
-		y, x := m.copyCursorY, m.copyCursorX
+		lines := collectTerminalLines(nil, snap)
+		y, x := m.copyCursorY, textIndex(snap.Line(m.copyCursorY), m.copyCursorX)
 		if y >= 0 && y < len(lines) {
 			runes := []rune(lines[y])
 			// Skip current word
@@ -635,13 +555,13 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 			if x < 0 {
 				x = 0
 			}
-			setCursorPos(x, y)
+			setCursorPos(textColumn(snap.Line(y), x), y)
 		}
 	case "b":
 		m.copyCount = 0
 		m.copyLastKey = ""
-		lines := collectTerminalLines(term, snap)
-		y, x := m.copyCursorY, m.copyCursorX
+		lines := collectTerminalLines(nil, snap)
+		y, x := m.copyCursorY, textIndex(snap.Line(m.copyCursorY), m.copyCursorX)
 		if y >= 0 && y < len(lines) {
 			x--
 			// If we went before line start, wrap to previous line
@@ -671,13 +591,13 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 					x--
 				}
 			}
-			setCursorPos(x, y)
+			setCursorPos(textColumn(snap.Line(y), x), y)
 		}
 	case "e":
 		m.copyCount = 0
 		m.copyLastKey = ""
-		lines := collectTerminalLines(term, snap)
-		y, x := m.copyCursorY, m.copyCursorX
+		lines := collectTerminalLines(nil, snap)
+		y, x := m.copyCursorY, textIndex(snap.Line(m.copyCursorY), m.copyCursorX)
 		if y >= 0 && y < len(lines) {
 			x++
 			runes := []rune(lines[y])
@@ -712,7 +632,7 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 			if x >= len(runes) && len(runes) > 0 {
 				x = len(runes) - 1
 			}
-			setCursorPos(x, y)
+			setCursorPos(textColumn(snap.Line(y), x), y)
 		}
 	}
 	return m, clipCmd
@@ -790,186 +710,68 @@ func findMatchingBracket(lines []string, y, x int) (int, int) {
 	}
 }
 
-func (m Model) applyCopySearch(dir int) Model {
-	// Resolve terminal for copy search — quake or focused window.
-	var term *terminal.Terminal
-	var windowID string
-	if m.copySnapshot != nil && m.copySnapshot.WindowID == quakeTermID {
-		term = m.quakeTerminal
-		windowID = quakeTermID
-	} else {
-		fw, t := m.focusedTerminal()
-		if t == nil {
-			return m
-		}
-		term = t
-		if fw.IsSplit() && fw.FocusedPane != "" {
-			windowID = fw.FocusedPane
-		} else {
-			windowID = fw.ID
-		}
-	}
-	if term == nil {
-		return m
-	}
-	snap := m.copySnapshotForWindow(windowID)
-	query := strings.TrimSpace(m.copySearchQuery)
-	if query == "" {
-		m.copySearchMatchCount = 0
-		m.copySearchMatchIdx = 0
-		return m
+// startCopySearch opens the search prompt of copy mode.
+func (m *Model) startCopySearch(dir int) {
+	m.copySearchActive = true
+	m.copySearchQuery = ""
+	m.copySearchDir = dir
+	m.copySearchFrom = m.copyCursorY
+	m.copySearchMatchCount = 0
+	m.copySearchMatchIdx = 0
+}
+
+// copySearchText returns what a search compares. It has as many runes as the
+// text, but maybe not as many bytes.
+func copySearchText(text string) string { return strings.ToLower(text) }
+
+// applyCopySearch moves to the first line with a match in a direction,
+// starting with the line from, and goes on at the other end if there is none.
+func (m *Model) applyCopySearch(dir, from int) {
+	snap := m.copySnapshot
+	q := copySearchText(m.copySearchQuery)
+	m.copySearchMatchCount = 0
+	m.copySearchMatchIdx = 0
+	if snap == nil || q == "" {
+		return
 	}
 
-	lines := collectTerminalLines(term, snap)
-	if len(lines) == 0 {
-		return m
-	}
-
-	sbLen := term.ScrollbackLen()
-	if snap != nil {
-		sbLen = snap.ScrollbackLen()
-	}
-	// Search from cursor position rather than viewport offset
-	start := m.copyCursorY
-	if start < 0 {
-		start = 0
-	}
-	if start >= len(lines) {
-		start = len(lines) - 1
-	}
-
-	q := strings.ToLower(query)
-	match := func(idx int) bool {
-		return strings.Contains(strings.ToLower(lines[idx]), q)
-	}
-
-	// Collect all matching line indices for count
-	var matchLines []int
-	for i := 0; i < len(lines); i++ {
-		if match(i) {
-			matchLines = append(matchLines, i)
+	var matches []int
+	for y, line := range collectTerminalLines(nil, snap) {
+		if strings.Contains(copySearchText(line), q) {
+			matches = append(matches, y)
 		}
 	}
-	m.copySearchMatchCount = len(matchLines)
-
-	if len(matchLines) == 0 {
-		m.copySearchMatchIdx = 0
-		return m
+	if len(matches) == 0 {
+		return
 	}
+	m.copySearchMatchCount = len(matches)
 
-	// Find next match from current position
-	found := -1
-	if dir >= 0 {
-		for _, idx := range matchLines {
-			if idx > start {
-				found = idx
-				break
-			}
-		}
-		if found == -1 {
-			found = matchLines[0] // wrap
-		}
-	} else {
-		for i := len(matchLines) - 1; i >= 0; i-- {
-			if matchLines[i] < start {
-				found = matchLines[i]
-				break
-			}
-		}
-		if found == -1 {
-			found = matchLines[len(matchLines)-1] // wrap
-		}
+	idx, onLine := slices.BinarySearch(matches, from)
+	if dir < 0 && !onLine {
+		idx--
 	}
+	idx = (idx + len(matches)) % len(matches) // wrap
+	m.copySearchMatchIdx = idx
 
-	// Determine match index (1-based display)
-	for i, idx := range matchLines {
-		if idx == found {
-			m.copySearchMatchIdx = i
-			break
-		}
-	}
-
-	// Move cursor to the found match line
+	found := matches[idx]
+	cells := snap.Line(found)
+	text := copySearchText(cellsToString(cells))
+	m.copyCursorX = textColumn(cells, utf8.RuneCountInString(text[:strings.Index(text, q)]))
 	m.copyCursorY = found
-	// Position cursor X at the start of the match within the line
-	if found >= 0 && found < len(lines) {
-		idx := strings.Index(strings.ToLower(lines[found]), q)
-		if idx >= 0 {
-			m.copyCursorX = len([]rune(lines[found][:idx]))
-		}
-	}
 	if m.selActive {
 		m.selEnd.X = m.copyCursorX
 		m.selEnd.Y = m.copyCursorY
 	}
-
-	if found < sbLen {
-		m.scrollOffset = sbLen - found
-		if m.scrollOffset < 0 {
-			m.scrollOffset = 0
-		}
-		if m.scrollOffset > sbLen {
-			m.scrollOffset = sbLen
-		}
-	} else {
-		m.scrollOffset = 0
-	}
-	return m
+	m.scrollOffset = max(snap.ScrollbackLen()-found, 0)
 }
 
 func collectTerminalLines(term *terminal.Terminal, snap *CopySnapshot) []string {
-	if snap != nil {
-		sbLen := snap.ScrollbackLen()
-		lines := make([]string, 0, sbLen+snap.Height)
-		for offset := sbLen - 1; offset >= 0; offset-- {
-			lines = append(lines, cellsToString(snap.ScrollbackLine(offset)))
-		}
-		for y := 0; y < snap.Height; y++ {
-			if y < len(snap.Screen) {
-				lines = append(lines, cellsToString(snap.Screen[y]))
-			} else {
-				lines = append(lines, "")
-			}
-		}
-		return lines
+	if snap == nil {
+		snap = captureCopySnapshot("", term)
 	}
-
-	sbLen := term.ScrollbackLen()
-	height := term.Height()
-	lines := make([]string, 0, sbLen+height)
-
-	for offset := sbLen - 1; offset >= 0; offset-- {
-		line := term.ScrollbackLine(offset)
-		lines = append(lines, cellsToString(line))
-	}
-
-	snapScreen, _, h := term.SnapshotScreen()
-	if snapScreen != nil && h > 0 {
-		for y := 0; y < h; y++ {
-			if y < len(snapScreen) {
-				lines = append(lines, cellsToString(snapScreen[y]))
-			} else {
-				lines = append(lines, "")
-			}
-		}
-		return lines
-	}
-
-	width := term.Width()
-	for y := 0; y < height; y++ {
-		row := make([]terminal.ScreenCell, width)
-		for x := 0; x < width; x++ {
-			if cell := term.CellAt(x, y); cell != nil {
-				row[x] = terminal.ScreenCell{
-					Content: cell.Content,
-					Attrs:   cell.Style.Attrs,
-					Fg:      cell.Style.Fg,
-					Bg:      cell.Style.Bg,
-					Width:   int8(cell.Width),
-				}
-			}
-		}
-		lines = append(lines, cellsToString(row))
+	lines := make([]string, snap.ScrollbackLen()+snap.Height)
+	for y := range lines {
+		lines[y] = cellsToString(snap.Line(y))
 	}
 	return lines
 }

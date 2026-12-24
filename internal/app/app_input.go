@@ -521,11 +521,12 @@ func (m Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// (like handleTerminalModeKey but using quakeTerminal instead of focused window)
 	if m.quakeVisible && m.quakeTerminal != nil && !m.quakeAnimating() && m.inputMode == ModeTerminal {
 		// Prefix key → enter prefix pending state
-		if key == m.keybindings.Prefix {
+		if key == m.keybindings.Prefix && !m.prefixPending {
 			m.prefixPending = true
 			return m, nil
 		}
-		if !m.prefixPending {
+		if !m.prefixPending || key == m.keybindings.Prefix {
+			m.prefixPending = false
 			k := tea.Key(msg)
 			m.quakeTerminal.SendKey(k.Code, k.Mod, k.Text)
 			return m, nil
@@ -571,35 +572,18 @@ func (m Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 
 	// ── Layer 3.5: Global quick window switching (works in ALL modes) ──
-	if key == m.keybindings.QuickNextWindow {
+	if key == m.keybindings.QuickNextWindow || key == m.keybindings.QuickPrevWindow {
 		if m.inputMode == ModeCopy {
 			m.inputMode = ModeTerminal // switch to terminal mode for new window
 		}
-		m.wm.CycleForward()
+		if key == m.keybindings.QuickNextWindow {
+			m.wm.CycleForward()
+		} else {
+			m.wm.CycleBackward()
+		}
 		// If we cycled back to the copy window, restore copy mode
-		if m.copySnapshot != nil {
-			if fw := m.wm.FocusedWindow(); fw != nil {
-				if fw.ID == m.copySnapshot.WindowID ||
-					(fw.IsSplit() && fw.SplitRoot.FindLeaf(m.copySnapshot.WindowID) != nil) {
-					m.inputMode = ModeCopy
-				}
-			}
-		}
-		m.syncFocusInputMode()
-		return m, nil
-	}
-	if key == m.keybindings.QuickPrevWindow {
-		if m.inputMode == ModeCopy {
-			m.inputMode = ModeTerminal
-		}
-		m.wm.CycleBackward()
-		if m.copySnapshot != nil {
-			if fw := m.wm.FocusedWindow(); fw != nil {
-				if fw.ID == m.copySnapshot.WindowID ||
-					(fw.IsSplit() && fw.SplitRoot.FindLeaf(m.copySnapshot.WindowID) != nil) {
-					m.inputMode = ModeCopy
-				}
-			}
+		if m.copySnapshotForWindow(m.focusedTermID()) != nil {
+			m.inputMode = ModeCopy
 		}
 		m.syncFocusInputMode()
 		return m, nil

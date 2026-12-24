@@ -3,8 +3,6 @@ package app
 import (
 	"testing"
 
-	uv "github.com/charmbracelet/ultraviolet"
-
 	tea "charm.land/bubbletea/v2"
 	"github.com/icex/termdesk/internal/contextmenu"
 	"github.com/icex/termdesk/internal/notification"
@@ -372,34 +370,6 @@ func TestClickWithoutDragDoesNotEnterCopyMode(t *testing.T) {
 
 	for _, w := range m.wm.Windows() {
 		m.closeTerminal(w.ID)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// teaToUvButton tests
-// ---------------------------------------------------------------------------
-
-func TestTeaToUvButton(t *testing.T) {
-	tests := []struct {
-		name   string
-		input  tea.MouseButton
-		expect uv.MouseButton
-	}{
-		{"left", tea.MouseLeft, uv.MouseLeft},
-		{"middle", tea.MouseMiddle, uv.MouseMiddle},
-		{"right", tea.MouseRight, uv.MouseRight},
-		{"wheel up", tea.MouseWheelUp, uv.MouseWheelUp},
-		{"wheel down", tea.MouseWheelDown, uv.MouseWheelDown},
-		{"none", tea.MouseNone, uv.MouseNone},
-		{"unknown button", tea.MouseButton(255), uv.MouseNone},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := teaToUvButton(tt.input)
-			if got != tt.expect {
-				t.Errorf("teaToUvButton(%v) = %v, want %v", tt.input, got, tt.expect)
-			}
-		})
 	}
 }
 
@@ -1798,7 +1768,7 @@ func setupCopyModeWithTerminal(t *testing.T) Model {
 	}
 	term.RestoreBuffer("line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10\n")
 	m.terminals[win.ID] = term
-	m.inputMode = ModeCopy
+	m.enterCopyModeForWindow(win.ID)
 	return m
 }
 

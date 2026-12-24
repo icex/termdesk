@@ -3356,18 +3356,19 @@ func TestCaptureCopySnapshotNilTermReturnsNil(t *testing.T) {
 func TestApplyCopySearchEmptyQuery(t *testing.T) {
 	m := setupCopyModel()
 	m.copySearchQuery = ""
-	result := m.applyCopySearch(1)
-	if result.copySearchMatchCount != 0 {
-		t.Errorf("expected 0 matches for empty query, got %d", result.copySearchMatchCount)
+	m.applyCopySearch(1, 0)
+	if m.copySearchMatchCount != 0 {
+		t.Errorf("expected 0 matches for empty query, got %d", m.copySearchMatchCount)
 	}
 }
 
 func TestApplyCopySearchNoMatches(t *testing.T) {
 	m := setupCopyModel()
 	m.copySearchQuery = "xyznonexistent123456"
-	result := m.applyCopySearch(1)
-	// No matches expected for gibberish query
-	_ = result.copySearchMatchCount
+	m.applyCopySearch(1, 0)
+	if m.copySearchMatchCount != 0 {
+		t.Errorf("expected no matches, got %d", m.copySearchMatchCount)
+	}
 }
 
 // ══════════════════════════════════════════════
@@ -5235,10 +5236,11 @@ func TestEnterCopyModeForQuakeWithTerminal(t *testing.T) {
 	defer term.Close()
 
 	m.quakeTerminal = term
+	m.terminals[quakeTermID] = term
 	m.quakeVisible = true
 	m.quakeAnimH = 12
 
-	m.enterCopyModeForQuake()
+	m.enterCopyModeForWindow(quakeTermID)
 
 	if m.inputMode != ModeCopy {
 		t.Error("expected ModeCopy after enterCopyModeForQuake")
@@ -5269,7 +5271,7 @@ func TestEnterCopyModeForQuakeNilTerminal(t *testing.T) {
 	m.quakeVisible = true
 	m.quakeAnimH = 12
 
-	m.enterCopyModeForQuake()
+	m.enterCopyModeForWindow(quakeTermID)
 
 	if m.inputMode != ModeCopy {
 		t.Error("expected ModeCopy even with nil terminal")
@@ -5289,6 +5291,7 @@ func TestEnterCopyModeForFocusedWindowQuakeBranch(t *testing.T) {
 	defer term.Close()
 
 	m.quakeTerminal = term
+	m.terminals[quakeTermID] = term
 	m.quakeVisible = true
 	m.quakeAnimH = 12
 

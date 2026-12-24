@@ -2088,8 +2088,8 @@ func TestCopyModeI(t *testing.T) {
 
 	ret, _ := m.handleCopyModeKey(tea.KeyPressMsg(tea.Key{Code: 'i', Text: "i"}), "i")
 	model := ret.(Model)
-	if model.inputMode != ModeNormal {
-		t.Errorf("expected ModeNormal after i, got %s", model.inputMode)
+	if model.inputMode != ModeTerminal {
+		t.Errorf("expected ModeTerminal after i, got %s", model.inputMode)
 	}
 }
 

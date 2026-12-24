@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/base64"
 	"fmt"
@@ -846,91 +847,39 @@ func TestWidthHeight(t *testing.T) {
 	}
 }
 
-func TestSendMousePress(t *testing.T) {
-	term, err := New("/bin/cat", nil, 80, 24, 0, 0, "")
-	if err != nil {
-		t.Fatalf("New: %v", err)
+func TestSendMouse(t *testing.T) {
+	events := []uv.MouseEvent{
+		uv.MouseMotionEvent{X: 1, Y: 1},
+		uv.MouseClickEvent{X: 5, Y: 3, Button: uv.MouseLeft, Mod: uv.ModCtrl},
+		uv.MouseMotionEvent{X: 6, Y: 3, Button: uv.MouseLeft, Mod: uv.ModCtrl},
+		uv.MouseReleaseEvent{X: 6, Y: 3, Button: uv.MouseLeft, Mod: uv.ModCtrl},
+		uv.MouseWheelEvent{X: 0, Y: 0, Button: uv.MouseWheelUp, Mod: uv.ModAlt},
 	}
-	defer term.Close()
-
-	// Enable mouse mode so SendMouse has an effect
-	term.emu.Write([]byte("\x1b[?1000h"))
-
-	// SendMouse press should not panic
-	term.SendMouse(uv.MouseLeft, 5, 3, false)
-
-	// SendMouse release should not panic
-	term.SendMouse(uv.MouseLeft, 5, 3, true)
-
-	// Middle and right buttons
-	term.SendMouse(uv.MouseMiddle, 10, 10, false)
-	term.SendMouse(uv.MouseMiddle, 10, 10, true)
-	term.SendMouse(uv.MouseRight, 0, 0, false)
-	term.SendMouse(uv.MouseRight, 0, 0, true)
-}
-
-func TestSendMouseOnClosedTerminal(t *testing.T) {
-	term, err := New("/bin/echo", []string{"test"}, 80, 24, 0, 0, "")
-	if err != nil {
-		t.Fatalf("New: %v", err)
+	const hover, press, drag, release, wheel = "\x1b[<35;2;2M", "\x1b[<16;6;4M", "\x1b[<48;7;4M", "\x1b[<16;7;4m", "\x1b[<72;1;1M"
+	for mode, want := range map[string]string{
+		"":     "",
+		"1000": press + release + wheel,
+		"1002": press + drag + release + wheel,
+		"1003": hover + press + drag + release + wheel,
+	} {
+		pr, pw := io.Pipe()
+		term := NewWithDeps(&mockPty{reader: strings.NewReader(""), writer: pw}, cvt.NewSafeEmulator(80, 24), 80, 24)
+		if mode != "" {
+			term.emu.Write([]byte("\x1b[?1006;" + mode + "h"))
+		}
+		for _, ev := range events {
+			term.SendMouse(ev)
+		}
+		term.SendKey('.', 0, ".")
+		got, err := bufio.NewReader(pr).ReadString('.')
+		if got != want+"." {
+			t.Errorf("mode %q: sent %q, want %q (%v)", mode, got, want+".", err)
+		}
+		go io.Copy(io.Discard, pr)
+		term.Close()
+		term.SendMouse(events[1]) // must not panic
+		pw.Close()
 	}
-	term.Close()
-
-	// Should not panic on closed terminal
-	term.SendMouse(uv.MouseLeft, 0, 0, false)
-	term.SendMouse(uv.MouseLeft, 0, 0, true)
-}
-
-func TestSendMouseMotion(t *testing.T) {
-	term, err := New("/bin/cat", nil, 80, 24, 0, 0, "")
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	defer term.Close()
-
-	// Enable any-event mouse mode for motion tracking
-	term.emu.Write([]byte("\x1b[?1003h"))
-
-	// SendMouseMotion should not panic
-	term.SendMouseMotion(uv.MouseLeft, 5, 3)
-	term.SendMouseMotion(uv.MouseNone, 10, 10)
-}
-
-func TestSendMouseMotionOnClosedTerminal(t *testing.T) {
-	term, err := New("/bin/echo", []string{"test"}, 80, 24, 0, 0, "")
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	term.Close()
-
-	// Should not panic on closed terminal
-	term.SendMouseMotion(uv.MouseLeft, 0, 0)
-}
-
-func TestSendMouseWheel(t *testing.T) {
-	term, err := New("/bin/cat", nil, 80, 24, 0, 0, "")
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	defer term.Close()
-
-	// Enable mouse mode so wheel events are forwarded
-	term.emu.Write([]byte("\x1b[?1000h"))
-
-	// SendMouseWheel should not panic
-	term.SendMouseWheel(uv.MouseWheelUp, 5, 3)
-	term.SendMouseWheel(uv.MouseWheelDown, 5, 3)
-}
-
-func TestSendMouseWheelOnClosedTerminal(t *testing.T) {
-	term, err := New("/bin/echo", []string{"test"}, 80, 24, 0, 0, "")
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	term.Close()
-
-	// Should not panic on closed terminal
-	term.SendMouseWheel(uv.MouseWheelUp, 0, 0)
 }
 
 func TestPid(t *testing.T) {
@@ -1522,7 +1471,7 @@ exec sleep 5`
 	waitFor("child to enable mouse reporting", term.HasMouseMode)
 	waitFor("child to die", func() bool { return strings.Contains(term.CaptureBufferText(), "READY") })
 
-	term.SendMouseWheel(uv.MouseWheelDown, 5, 3)
+	term.SendMouse(uv.MouseWheelEvent{X: 5, Y: 3, Button: uv.MouseWheelDown})
 	if term.HasMouseMode() {
 		t.Error("HasMouseMode should be false once the program that enabled it has exited")
 	}

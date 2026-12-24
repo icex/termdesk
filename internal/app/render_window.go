@@ -11,7 +11,6 @@ import (
 	"github.com/icex/termdesk/internal/terminal"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
-	"github.com/mattn/go-runewidth"
 )
 
 // contentThemeCache memoizes parsed override themes by name. Built-in themes
@@ -718,98 +717,33 @@ func renderTerminalContentWithSnapshot(buf *Buffer, area geometry.Rect, term *te
 }
 
 // renderSearchHighlights highlights all search matches in the visible viewport.
-func renderSearchHighlights(buf *Buffer, contentRect geometry.Rect, term *terminal.Terminal, snap *CopySnapshot, scrollOffset, scrollbackLen int, query string, theme config.Theme) {
+func renderSearchHighlights(buf *Buffer, area geometry.Rect, snap *CopySnapshot, scrollOffset int, query string, theme config.Theme) {
+	query = copySearchText(query)
 	if query == "" {
 		return
 	}
-	q := strings.ToLower(query)
-	qLen := utf8.RuneCountInString(q)
-	contentH := contentRect.Height
 	c := theme.C()
-	hlFg := c.ContentBg
-	hlBg := c.AccentColor
-
-	for dy := 0; dy < contentH; dy++ {
-		absLine := mouseToAbsLine(dy, scrollOffset, scrollbackLen, contentH)
-		line := getVisibleLineText(absLine, scrollbackLen, term, snap)
-		lower := strings.ToLower(line)
-		runes := []rune(lower)
-		qRunes := []rune(q)
-		if len(runes) < len(qRunes) {
-			continue
-		}
-		// Build rune-index → display-column mapping
-		colMap := make([]int, len(runes)+1)
-		col := 0
-		for idx, r := range runes {
-			colMap[idx] = col
-			w := runewidth.RuneWidth(r)
-			if w < 1 {
-				w = 1
+	for dy := 0; dy < area.Height; dy++ {
+		cells := snap.Line(snap.ScrollbackLen() - scrollOffset + dy)
+		text := copySearchText(cellsToString(cells))
+		for from := 0; ; {
+			at := strings.Index(text[from:], query)
+			if at < 0 {
+				break
 			}
-			col += w
-		}
-		colMap[len(runes)] = col
-		// Find all matches on this line
-		for i := 0; i <= len(runes)-len(qRunes); i++ {
-			match := true
-			for j := 0; j < len(qRunes); j++ {
-				if runes[i+j] != qRunes[j] {
-					match = false
-					break
+			from += at
+			first := utf8.RuneCountInString(text[:from])
+			for i := range utf8.RuneCountInString(query) {
+				x, y := area.X+textColumn(cells, first+i), area.Y+dy
+				if x < min(area.Right(), buf.Width) && y < buf.Height {
+					buf.Cells[y][x].Fg = c.ContentBg
+					buf.Cells[y][x].Bg = c.AccentColor
 				}
 			}
-			if match {
-				for k := 0; k < qLen; k++ {
-					bx := contentRect.X + colMap[i+k]
-					by := contentRect.Y + dy
-					if bx >= 0 && bx < buf.Width && by >= 0 && by < buf.Height {
-						cell := &buf.Cells[by][bx]
-						cell.Fg = hlFg
-						cell.Bg = hlBg
-					}
-				}
-			}
+			_, size := utf8.DecodeRuneInString(text[from:])
+			from += size
 		}
 	}
-}
-
-// getVisibleLineText returns text for a line by absolute line number.
-func getVisibleLineText(absLine, scrollbackLen int, term *terminal.Terminal, snap *CopySnapshot) string {
-	if snap != nil {
-		sbLen := snap.ScrollbackLen()
-		if absLine < sbLen {
-			offset := sbLen - 1 - absLine
-			return cellsToString(snap.ScrollbackLine(offset))
-		}
-		screenRow := absLine - sbLen
-		if screenRow >= 0 && screenRow < len(snap.Screen) {
-			return cellsToString(snap.Screen[screenRow])
-		}
-		return ""
-	}
-	sbLen := term.ScrollbackLen()
-	if absLine < sbLen {
-		offset := sbLen - 1 - absLine
-		return cellsToString(term.ScrollbackLine(offset))
-	}
-	screenRow := absLine - sbLen
-	// For live terminal, use CellAt
-	w := term.Width()
-	h := term.Height()
-	if screenRow >= 0 && screenRow < h {
-		var sb strings.Builder
-		for x := 0; x < w; x++ {
-			c := term.CellAt(x, screenRow)
-			if c != nil && c.Content != "" {
-				sb.WriteString(c.Content)
-			} else {
-				sb.WriteByte(' ')
-			}
-		}
-		return sb.String()
-	}
-	return ""
 }
 
 // renderSelection highlights selected cells by inverting fg/bg.

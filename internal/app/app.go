@@ -101,17 +101,20 @@ type Model struct {
 	copySearchActive        bool                            // copy mode search prompt active
 	copySearchQuery         string                          // current copy mode search query
 	copySearchDir           int                             // search direction: 1 forward, -1 backward
+	copySearchFrom          int                             // line of the cursor when the search was opened
 	copySearchMatchCount    int                             // total search matches in buffer
 	copySearchMatchIdx      int                             // current match index (0-based)
 	copySnapshot            *CopySnapshot                   // frozen terminal snapshot for copy mode
+	copyReturnMode          InputMode                       // mode in which copy mode was started
 	selActive               bool                            // selection in progress
 	selDragging             bool                            // mouse drag selection in progress
 	selStart                geometry.Point                  // selection start (X=col, Y=absLine)
 	selEnd                  geometry.Point                  // selection end (X=col, Y=absLine)
 	pendingSelActive        bool                            // press in non-mouse-mode terminal awaiting first motion to start a selection
 	pendingSelTermID        string                          // terminal ID where the press happened (windowID, paneID, or quakeTermID)
-	pendingSelLocalX        int                             // press X in terminal-local coords
-	pendingSelLocalY        int                             // press Y in terminal-local coords
+	pendingSelX             int                             // screen position of the press
+	pendingSelY             int
+	mouseTermID             string                          // terminal whose program got the last press, and gets the drag and the release
 	cache                   *renderCache                    // shared view cache (survives value-receiver copies)
 	animationsOn            bool                            // animations enabled (persisted in config)
 	animationSpeed          string                          // animation speed: "slow", "normal", "fast"
@@ -165,6 +168,7 @@ type Model struct {
 	quakeAnimH              float64                         // current animated height (0 = hidden)
 	quakeAnimVel            float64                         // animation velocity for spring physics
 	quakeTargetH            float64                         // target height (0 or full quake height)
+	quakeReturnMode         InputMode                       // mode in which the quake terminal was opened
 	quakeHeightPct          int                             // quake height as % of screen (default 40, configurable)
 	quakeDragActive         bool                            // true while dragging quake bottom border
 	quakeDragStartY         int                             // mouse Y at drag start

@@ -463,8 +463,8 @@ func renderCopyOverlaysCore(buf *Buffer, cr geometry.Rect, term *terminal.Termin
 	if sel.CopySnap != nil {
 		sbLen = sel.CopySnap.ScrollbackLen()
 	}
-	if sel.SearchQuery != "" {
-		renderSearchHighlights(buf, cr, term, sel.CopySnap, scrollOffset, sbLen, sel.SearchQuery, theme)
+	if sel.CopySnap != nil {
+		renderSearchHighlights(buf, cr, sel.CopySnap, scrollOffset, sel.SearchQuery, theme)
 	}
 	if sel.Active {
 		renderSelection(buf, cr, sel.Start, sel.End, scrollOffset, sbLen, cr.Height)

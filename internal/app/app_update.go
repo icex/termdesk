@@ -30,6 +30,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// menu that was just dismissed still shows as active, permanently hiding
 	// images because hasActiveOverlay() returns true on the old state.
 	ret := retModel.(Model)
+	ret.syncCopyMode()
 	// Arm expiry only when a tooltip is shown or changed. Motion within the
 	// same dock item must not enqueue a timer for every pointer event.
 	if ret.tooltipText != "" && (ret.tooltipText != m.tooltipText ||
@@ -219,12 +220,7 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.resizeWallpaperTerminal()
 		}
 		m.resizeAllTerminals()
-		if m.inputMode == ModeCopy {
-			m.copySnapshot = nil
-			m.scrollOffset = 0
-			m.selActive = false
-			m.inputMode = ModeNormal
-		}
+		m.leaveCopyMode()
 
 		// Invalidate per-window render cache so stale buffers aren't reused.
 		for k := range m.windowCache {
@@ -259,7 +255,7 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Terminal regained focus (e.g. user switched back from another iTerm2 tab).
 		// Exit copy mode so the user isn't stuck in vim-navigation after refocusing.
 		if m.inputMode == ModeCopy {
-			m.exitCopyMode()
+			m.leaveCopyMode()
 		}
 		return m, nil
 

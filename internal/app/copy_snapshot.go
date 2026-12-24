@@ -1,6 +1,10 @@
 package app
 
-import "github.com/icex/termdesk/internal/terminal"
+import (
+	"unicode/utf8"
+
+	"github.com/icex/termdesk/internal/terminal"
+)
 
 // CopySnapshot holds a frozen view of scrollback and screen content for copy mode.
 // Scrollback lines are stored by offset (0 = most recent).
@@ -10,6 +14,8 @@ type CopySnapshot struct {
 	Screen     [][]terminal.ScreenCell
 	Width      int
 	Height     int
+
+	term *terminal.Terminal
 }
 
 func captureCopySnapshot(windowID string, term *terminal.Terminal) *CopySnapshot {
@@ -49,6 +55,7 @@ func captureCopySnapshot(windowID string, term *terminal.Terminal) *CopySnapshot
 		Screen:     screen,
 		Width:      w,
 		Height:     h,
+		term:       term,
 	}
 }
 
@@ -64,4 +71,49 @@ func (s *CopySnapshot) ScrollbackLine(offset int) []terminal.ScreenCell {
 		return nil
 	}
 	return s.Scrollback[offset]
+}
+
+// Line returns the cells of a line, counted from the oldest one in the history.
+func (s *CopySnapshot) Line(y int) []terminal.ScreenCell {
+	if y < s.ScrollbackLen() {
+		return s.ScrollbackLine(s.ScrollbackLen() - 1 - y)
+	}
+	if y -= s.ScrollbackLen(); y < len(s.Screen) {
+		return s.Screen[y]
+	}
+	return nil
+}
+
+// textIndex returns the position in the text of a line, as cellsToString
+// returns it, of the character in a column. The two differ after wide and
+// combined characters.
+func textIndex(cells []terminal.ScreenCell, col int) int {
+	col = charColumn(cells, col)
+	index := max(col-len(cells), 0)
+	for _, cell := range cells[:min(col, len(cells))] {
+		if cell.Width != 0 {
+			index += max(utf8.RuneCountInString(cell.Content), 1)
+		}
+	}
+	return index
+}
+
+// textColumn is the reverse of textIndex.
+func textColumn(cells []terminal.ScreenCell, index int) int {
+	for col, cell := range cells {
+		if cell.Width != 0 {
+			if index -= max(utf8.RuneCountInString(cell.Content), 1); index < 0 {
+				return col
+			}
+		}
+	}
+	return len(cells) + index
+}
+
+// charColumn returns the first column of the character that covers a column.
+func charColumn(cells []terminal.ScreenCell, col int) int {
+	for col > 0 && col < len(cells) && cells[col].Width == 0 {
+		col--
+	}
+	return col
 }

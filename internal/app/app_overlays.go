@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/icex/termdesk/internal/config"
@@ -71,7 +72,8 @@ func (m *Model) helpOverlay() *ModalOverlay {
 			fmt.Sprintf("  %-14s Swap L/R/U/D", kb.SwapLeft+"/"+kb.SwapRight+"/"+kb.SwapUp+"/"+kb.SwapDown),
 			fmt.Sprintf("  %-14s Expos\u00e9", kb.Expose),
 			fmt.Sprintf("  %-14s Move Window", "Shift+Arrows"),
-			fmt.Sprintf("  %-14s Resize W / H", kb.ShrinkWidth+kb.GrowWidth+" / "+kb.ShrinkHeight+kb.GrowHeight),
+			fmt.Sprintf("  %-14s Resize Width", kb.ShrinkWidth+"/"+kb.GrowWidth),
+			fmt.Sprintf("  %-14s Resize Height", kb.ShrinkHeight+"/"+kb.GrowHeight),
 			"",
 			"DOCK",
 			sep,
@@ -118,6 +120,19 @@ func (m *Model) helpOverlay() *ModalOverlay {
 		},
 	}
 
+	// action describes keys after the prefix, unless that uses them for something else.
+	const taken = "-"
+	action := func(does string, keys ...string) string {
+		for i, key := range keys {
+			if slices.Contains(prefixKeys, key) {
+				keys[i] = taken
+			}
+		}
+		if !slices.ContainsFunc(keys, func(key string) bool { return key != taken }) {
+			return taken
+		}
+		return fmt.Sprintf("  + %-11s %s", strings.Join(keys, "/"), does)
+	}
 	terminal := HelpTab{
 		Title: "\uf120  Terminal",
 		Lines: []string{
@@ -143,23 +158,23 @@ func (m *Model) helpOverlay() *ModalOverlay {
 			fmt.Sprintf("  + y           Clipboard history"),
 			fmt.Sprintf("  + ]           Paste clipboard"),
 			fmt.Sprintf("  + d           Detach session"),
-			fmt.Sprintf("  + %-11s Quit", kb.Quit),
-			fmt.Sprintf("  + %-11s New Terminal", kb.NewTerminal),
-			fmt.Sprintf("  + %-11s Close Window", kb.CloseWindow),
-			fmt.Sprintf("  + %-11s Snap Left / Right", kb.SnapLeft+"/"+kb.SnapRight),
-			fmt.Sprintf("  + %-11s Snap Top / Bottom", kb.SnapTop+"/"+kb.SnapBottom),
-			fmt.Sprintf("  + %-11s Max / Restore", kb.Maximize+"/"+kb.Restore),
-			fmt.Sprintf("  + %-11s Center", kb.Center),
-			fmt.Sprintf("  + %-11s Tile All", kb.TileAll),
-			fmt.Sprintf("  + %-11s Cols / Rows", kb.TileColumns+"/"+kb.TileRows),
-			fmt.Sprintf("  + %-11s Cascade", kb.Cascade),
-			fmt.Sprintf("  + %-11s Expos\u00e9", kb.Expose),
-			fmt.Sprintf("  + %-11s Sync Panes", kb.SyncPanes),
-			fmt.Sprintf("  + %-11s Clipboard", kb.ClipboardHistory),
-			fmt.Sprintf("  + %-11s Notifications", kb.NotificationCenter),
-			fmt.Sprintf("  + %-11s Settings", kb.Settings),
-			fmt.Sprintf("  + %-11s Help", kb.Help),
-			fmt.Sprintf("  + %-11s Menu Bar", kb.MenuBar),
+			action("Quit", kb.Quit),
+			action("New Terminal", kb.NewTerminal),
+			action("Close Window", kb.CloseWindow),
+			action("Snap Left / Right", kb.SnapLeft, kb.SnapRight),
+			action("Snap Top / Bottom", kb.SnapTop, kb.SnapBottom),
+			action("Max / Restore", kb.Maximize, kb.Restore),
+			action("Center", kb.Center),
+			action("Tile All", kb.TileAll),
+			action("Cols / Rows", kb.TileColumns, kb.TileRows),
+			action("Cascade", kb.Cascade),
+			action("Expos\u00e9", kb.Expose),
+			action("Sync Panes", kb.SyncPanes),
+			action("Clipboard", kb.ClipboardHistory),
+			action("Notifications", kb.NotificationCenter),
+			action("Settings", kb.Settings),
+			action("Help", kb.Help),
+			action("Menu Bar", kb.MenuBar),
 			fmt.Sprintf("  + %-11s %s to terminal", pfx, pfx),
 			"  + 1-9         Focus Nth window in the dock",
 			"",
@@ -174,6 +189,8 @@ func (m *Model) helpOverlay() *ModalOverlay {
 			"  + Arrows      Focus Pane in Direction",
 		},
 	}
+
+	terminal.Lines = slices.DeleteFunc(terminal.Lines, func(line string) bool { return line == taken })
 
 	copyMode := HelpTab{
 		Title: "\uf0c5  Copy",
@@ -247,8 +264,8 @@ func (m *Model) helpOverlay() *ModalOverlay {
 			"QUIT",
 			sep,
 			"",
-			"  q             Quit (from Normal mode)",
-			"  Prefix + q    Quit (from Terminal)",
+			fmt.Sprintf("  %-14sQuit (from Normal mode)", kb.Quit),
+			fmt.Sprintf("  %-14sQuit (from Terminal)", "Prefix + "+kb.Quit),
 		},
 	}
 

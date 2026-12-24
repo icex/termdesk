@@ -450,10 +450,10 @@ func (m Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.exitExpose()
 			m.inputMode = ModeNormal
 			return m, nil
-		case "tab", "down":
+		case "tab", "down", "right":
 			m.cycleExposeWindow(1)
 			return m, nil
-		case "shift+tab", "up":
+		case "shift+tab", "up", "left":
 			m.cycleExposeWindow(-1)
 			return m, nil
 		case "enter", "space":
@@ -708,6 +708,10 @@ func parseAltNumber(key string) (int, bool) {
 	}
 	return int(ch - '1'), true
 }
+
+// prefixKeys are the keys that handlePrefixAction uses itself, whatever action they
+// are configured for.
+var prefixKeys = []string{"esc", "tab", "shift+tab", "c", "y", "]", "d", `"`, "%", "x", "o", ";"}
 
 // handlePrefixAction dispatches an action after the prefix key was pressed.
 func (m Model) handlePrefixAction(msg tea.KeyPressMsg, key string) (tea.Model, tea.Cmd) {

@@ -281,7 +281,7 @@ In Terminal mode, every key goes to the running program. The **prefix key**
 | Key | Action |
 |---|---|
 | `Ctrl+A` | Activate prefix (status badge lights up) |
-| `Ctrl+A` then *anything above* | Run a Normal-mode action |
+| `Ctrl+A` then *anything above* | Run a Normal-mode action (except the keys below) |
 | `Ctrl+A` `Esc` | Drop to Normal mode |
 | `Ctrl+A` `Ctrl+A` | Send a literal `Ctrl+A` |
 | `Ctrl+A` `c` | Copy mode |
@@ -291,7 +291,7 @@ In Terminal mode, every key goes to the running program. The **prefix key**
 | `Ctrl+A` `d` | Detach session |
 | `Ctrl+A` `%` / `"` | Split pane horizontal / vertical |
 | `Ctrl+A` `x` | Close focused pane (or the window if not split) |
-| `Ctrl+A` arrows / `Tab` | Navigate panes |
+| `Ctrl+A` arrows / `Tab` / `o` / `;` | Navigate panes |
 | `` Ctrl+` `` | Toggle quake terminal |
 
 Text copied by a child app through OSC 52 (for example, Claude Code or

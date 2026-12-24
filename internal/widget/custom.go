@@ -22,6 +22,7 @@ type ShellWidget struct {
 
 	lastOutput string
 	lastRun    time.Time
+	running    bool
 }
 
 func (w *ShellWidget) Name() string { return w.WidgetName }
@@ -38,8 +39,12 @@ func (w *ShellWidget) Render() string {
 
 func (w *ShellWidget) ColorLevel() string { return "" }
 
-// NeedsRefresh returns true if the refresh interval has elapsed.
+// NeedsRefresh returns true if the refresh interval has elapsed and the command
+// is not still running.
 func (w *ShellWidget) NeedsRefresh() bool {
+	if w.running {
+		return false
+	}
 	interval := w.Interval
 	if interval <= 0 {
 		interval = shellWidgetDefaultInt
@@ -53,9 +58,18 @@ func (w *ShellWidget) SetOutput(output string) {
 	w.lastRun = time.Now()
 }
 
-// MarkRun records that a refresh attempt was made (even if pending async).
+// MarkRun records that the command was started. FinishRun must follow.
 func (w *ShellWidget) MarkRun() {
 	w.lastRun = time.Now()
+	w.running = true
+}
+
+// FinishRun records the result of the command. The last output stays on error.
+func (w *ShellWidget) FinishRun(output string, err error) {
+	w.running = false
+	if err == nil {
+		w.SetOutput(output)
+	}
 }
 
 // RunCommand executes the shell command and returns the result.

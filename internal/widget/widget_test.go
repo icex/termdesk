@@ -1,9 +1,11 @@
 package widget
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -649,6 +651,30 @@ func TestShellWidgetMarkRun(t *testing.T) {
 	}
 	if w.NeedsRefresh() {
 		t.Fatal("should not need refresh right after MarkRun")
+	}
+}
+
+func TestShellWidgetFinishRun(t *testing.T) {
+	w := &ShellWidget{WidgetName: "test"}
+	w.SetOutput("old")
+	w.MarkRun()
+	w.lastRun = time.Now().Add(-time.Minute)
+	if w.NeedsRefresh() {
+		t.Fatal("should not need refresh while the command is running")
+	}
+
+	w.FinishRun("", errors.New("timeout"))
+	if w.lastOutput != "old" {
+		t.Fatalf("lastOutput=%q after an error, want %q", w.lastOutput, "old")
+	}
+	if !w.NeedsRefresh() {
+		t.Fatal("should need refresh after a failed run")
+	}
+
+	w.MarkRun()
+	w.FinishRun("new", nil)
+	if w.lastOutput != "new" {
+		t.Fatalf("lastOutput=%q, want %q", w.lastOutput, "new")
 	}
 }
 

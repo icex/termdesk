@@ -77,9 +77,11 @@ type TerminalClipboardMsg struct {
 	forwarded bool // host write is serialized by clipboardForwarder
 }
 
-// CustomWidgetResultMsg delivers async shell widget command results.
+// CustomWidgetResultMsg delivers the result of one async shell widget command.
 type CustomWidgetResultMsg struct {
-	Results map[string]string // widget name → output (absent = command failed)
+	Name   string
+	Output string
+	Err    error
 }
 
 // BuiltinWidgetDataMsg delivers async results from slow built-in widgets

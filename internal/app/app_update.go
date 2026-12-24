@@ -343,10 +343,8 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.ClearScreen
 
 	case CustomWidgetResultMsg:
-		for name, output := range msg.Results {
-			if cw, ok := m.customWidgets[name]; ok {
-				cw.SetOutput(output)
-			}
+		if cw, ok := m.customWidgets[msg.Name]; ok {
+			cw.FinishRun(msg.Output, msg.Err)
 		}
 		return m, nil
 
@@ -502,28 +500,21 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
-		// Refresh custom shell widgets asynchronously
+		// Refresh custom shell widgets asynchronously, each with its own command
+		// so that a slow one does not hold up the others.
 		var cmds []tea.Cmd
 		cmds = append(cmds, m.tickSystemStats())
-		pending := make(map[string]string) // name → command
 		for name, cw := range m.customWidgets {
 			if cw.NeedsRefresh() {
 				cw.MarkRun()
-				pending[name] = cw.Command
+				command := cw.Command
+				cmds = append(cmds, func() tea.Msg {
+					output, err := widget.RunCommand(command)
+					return CustomWidgetResultMsg{Name: name, Output: output, Err: err}
+				})
 			}
 		}
-		if len(pending) > 0 {
-			cmds = append(cmds, func() tea.Msg {
-				results := make(map[string]string)
-				for name, command := range pending {
-					if output, err := widget.RunCommand(command); err == nil {
-						results[name] = output
-					}
-				}
-				return CustomWidgetResultMsg{Results: results}
-			})
-		}
-		// Refresh slow built-in widgets asynchronously (per-widget intervals).
+		// Refresh slow built-in widgets in the same way (per-widget intervals).
 		slowNeeded := make(map[string]bool)
 		if m.widgetBar != nil {
 			for _, w := range m.widgetBar.Widgets {
@@ -561,38 +552,27 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
-		if len(slowNeeded) > 0 {
-			needed := slowNeeded // capture for closure
+		for name := range slowNeeded {
 			cmds = append(cmds, func() tea.Msg {
-				msg := BuiltinWidgetDataMsg{Refreshed: make(map[string]bool)}
-				if needed["disk"] {
+				msg := BuiltinWidgetDataMsg{Refreshed: map[string]bool{name: true}}
+				switch name {
+				case "disk":
 					msg.DiskPct = widget.ReadDiskInfo()
-					msg.Refreshed["disk"] = true
-				}
-				if needed["load"] {
+				case "load":
 					msg.LoadAvg, msg.NumCPU = widget.ReadLoadAvg()
-					msg.Refreshed["load"] = true
-				}
-				if needed["git"] {
+				case "git":
 					msg.GitBranch, msg.GitDirty = widget.ReadGitBranch()
-					msg.Refreshed["git"] = true
-				}
-				if needed["docker"] {
+				case "docker":
 					cnt := widget.ReadDockerCount()
 					msg.DockerCount = cnt
 					msg.DockerAvail = cnt >= 0
 					if cnt < 0 {
 						msg.DockerCount = 0
 					}
-					msg.Refreshed["docker"] = true
-				}
-				if needed["weather"] {
+				case "weather":
 					msg.WeatherText = widget.ReadWeather()
-					msg.Refreshed["weather"] = true
-				}
-				if needed["mail"] {
+				case "mail":
 					msg.MailCount = widget.ReadMailCount()
-					msg.Refreshed["mail"] = true
 				}
 				return msg
 			})

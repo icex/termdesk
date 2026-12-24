@@ -1399,9 +1399,7 @@ func TestHandleUpdateCustomWidgetResultMsg(t *testing.T) {
 	cw := &widget.ShellWidget{WidgetName: "test", Command: "echo hi"}
 	m.customWidgets = map[string]*widget.ShellWidget{"test": cw}
 
-	ret, cmd := m.Update(CustomWidgetResultMsg{
-		Results: map[string]string{"test": "hello"},
-	})
+	ret, cmd := m.Update(CustomWidgetResultMsg{Name: "test", Output: "hello"})
 	model := ret.(Model)
 	if cmd != nil {
 		t.Error("expected nil cmd from CustomWidgetResultMsg")

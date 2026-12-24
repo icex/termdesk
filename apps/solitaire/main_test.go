@@ -985,6 +985,15 @@ func TestUpdateDraw(t *testing.T) {
 	}
 }
 
+func TestUpdateKeypadEnterDraws(t *testing.T) {
+	m := NewTestModel(42)
+	m.cursor = pileID{ptype: pileStock}
+	m2, _ := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyKpEnter}))
+	if len(m2.(model).waste) != 1 {
+		t.Error("the keypad's enter key on the stock should draw")
+	}
+}
+
 func TestUpdateWindowSize(t *testing.T) {
 	m := NewTestModel(42)
 	m2, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 60})

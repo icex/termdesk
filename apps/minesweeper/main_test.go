@@ -1252,6 +1252,14 @@ func TestUpdateEnterReveals(t *testing.T) {
 	}
 }
 
+func TestUpdateKeypadEnterReveals(t *testing.T) {
+	m := NewTestModel(42)
+	m2, _ := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyKpEnter}))
+	if m2.(model).grid[m.cursorY][m.cursorX].state != cellRevealed {
+		t.Error("the keypad's enter key should reveal the cell at cursor")
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Update: KeyPressMsg - 'f' to flag
 // ---------------------------------------------------------------------------

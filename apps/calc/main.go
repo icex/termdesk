@@ -186,7 +186,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.handleKey('/')
 		case k.Code == '%':
 			m.handleKey('%')
-		case k.Code == '=' || k.Code == tea.KeyEnter:
+		case k.Code == '=' || k.Code == tea.KeyEnter || k.Code == tea.KeyKpEnter:
 			m.handleKey('=')
 		case k.Code == 'c' || k.Code == 'C':
 			m.handleKey('c')

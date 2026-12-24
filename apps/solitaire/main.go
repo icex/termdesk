@@ -804,7 +804,7 @@ func (m model) handleKey(k tea.Key) (tea.Model, tea.Cmd) {
 			m.tabNext()
 		}
 
-	case k.Code == ' ' || k.Code == tea.KeyEnter:
+	case k.Code == ' ' || k.Code == tea.KeyEnter || k.Code == tea.KeyKpEnter:
 		m.ensureStarted()
 		if m.cursor.ptype == pileStock {
 			m.clearSelection()

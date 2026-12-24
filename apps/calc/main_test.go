@@ -945,6 +945,15 @@ func TestUpdateKeyPressEnter(t *testing.T) {
 	}
 }
 
+func TestUpdateKeyPressKeypadEnter(t *testing.T) {
+	m := newModel()
+	press(&m, "4+6")
+	updated, _ := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyKpEnter}))
+	if got := updated.(model).display; got != "10" {
+		t.Errorf("shows %s, want 10", got)
+	}
+}
+
 func TestUpdateKeyPressClear(t *testing.T) {
 	m := newModel()
 	msg := tea.KeyPressMsg(tea.Key{Code: '5'})

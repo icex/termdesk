@@ -369,7 +369,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.cursorX < gridW-1 {
 				m.cursorX++
 			}
-		case k.Code == ' ' || k.Code == tea.KeyEnter:
+		case k.Code == ' ' || k.Code == tea.KeyEnter || k.Code == tea.KeyKpEnter:
 			m.handleReveal(m.cursorX, m.cursorY)
 		case k.Code == 'f' || k.Code == 'F':
 			if m.grid[m.cursorY][m.cursorX].state != cellRevealed {

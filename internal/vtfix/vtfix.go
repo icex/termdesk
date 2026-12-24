@@ -22,6 +22,9 @@ const can = 0x18
 type Options struct {
 	// SyncStart is called when the program begins a synchronized frame.
 	SyncStart func()
+	// ScreenClear is called when the program clears the main or the alternate
+	// screen. Images are not part of the emulator's cells.
+	ScreenClear func(alt bool)
 	// Sixel reports whether the host can show sixel images.
 	Sixel func() bool
 	// KeyEncoding is called when the program turns an extended keyboard
@@ -37,6 +40,7 @@ func Install(emu *cvt.SafeEmulator, opts Options) {
 	raw := emu.Emulator
 	installRepeat(raw)
 	installSync(raw, opts.SyncStart)
+	installClearReports(raw, opts.ScreenClear)
 	installGraphicsReports(raw, opts.Sixel)
 	installKeyEncoding(raw, opts.KeyEncoding)
 	installEraseSaved(raw, opts.EraseSaved)
@@ -69,6 +73,25 @@ func installSync(raw *cvt.Emulator, start func()) {
 			start()
 		}
 		return true
+	})
+}
+
+// installClearReports reports screen clears (CSI 2 J, CSI 3 J) and full resets
+// (ESC c). The emulator still does the clearing.
+func installClearReports(raw *cvt.Emulator, notify func(alt bool)) {
+	if notify == nil {
+		return
+	}
+	raw.RegisterCsiHandler('J', func(params ansi.Params) bool {
+		if n, _, _ := params.Param(0, 0); n == 2 || n == 3 {
+			notify(raw.IsAltScreen())
+		}
+		return false
+	})
+	raw.RegisterEscHandler('c', func() bool {
+		notify(false)
+		notify(true)
+		return false
 	})
 }
 

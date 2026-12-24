@@ -97,8 +97,10 @@ type Terminal struct {
 
 	// Kitty graphics passthrough — intercepts APC sequences from child apps.
 	onKittyGraphics func(cmd *KittyCommand, rawData []byte) *PlacementResult
-	kittyAPCBuf     []byte // buffer for incomplete APC sequences spanning buffers
-	onScreenClear   func() // called when child app clears the screen (e.g. `clear` command)
+	kittyAPCBuf     []byte         // buffer for incomplete APC sequences spanning buffers
+	onScreenClear   func(alt bool) // called when child app clears the screen (e.g. `clear` command)
+	clearedMain     bool           // set by the emulator; fired after emu.Write returns
+	clearedAlt      bool
 	onBell          func() // called when child app sends BEL (\x07)
 	bellPending     bool   // set by emu Bell callback; fired after emu.Write returns
 
@@ -229,6 +231,12 @@ func newTerminal(pty Pty, emu Emulator, cols, rows int) *Terminal {
 				t.mu.Lock()
 				t.syncOutput = true
 				t.syncOutputTime = time.Now()
+				t.mu.Unlock()
+			},
+			ScreenClear: func(alt bool) {
+				t.mu.Lock()
+				t.clearedAlt = t.clearedAlt || alt
+				t.clearedMain = t.clearedMain || !alt
 				t.mu.Unlock()
 			},
 			Sixel: t.sixel.Load,
@@ -871,8 +879,8 @@ func (t *Terminal) SetOnKittyGraphics(fn func(cmd *KittyCommand, rawData []byte)
 }
 
 // SetOnScreenClear sets a callback that fires when the child app clears the
-// screen (CSI 2J or CSI 3J). Used to clear Kitty graphics placements.
-func (t *Terminal) SetOnScreenClear(fn func()) {
+// main or the alternate screen. Used to remove the images on it.
+func (t *Terminal) SetOnScreenClear(fn func(alt bool)) {
 	t.mu.Lock()
 	t.onScreenClear = fn
 	t.mu.Unlock()
@@ -1214,26 +1222,16 @@ func (t *Terminal) advancePastImage(rows int) {
 	}
 }
 
-// feedEmuData writes data to the emulator with screen-clear detection and
+// feedEmuData writes data to the emulator with screen-clear reports and
 // scrollback capture. Extracted from safeEmuWrite so it can be called for
 // each segment between APC sequences.
 func (t *Terminal) feedEmuData(data []byte) {
 	if len(data) == 0 {
 		return
 	}
-	// Detect screen clear sequences (CSI 2J or CSI 3J) and notify for
-	// Kitty graphics cleanup. The `clear` command and Ctrl+L send these.
-	if bytes.Contains(data, []byte("\x1b[2J")) || bytes.Contains(data, []byte("\x1b[3J")) {
-		t.mu.Lock()
-		fn := t.onScreenClear
-		t.mu.Unlock()
-		if fn != nil {
-			fn()
-		}
-	}
-
 	if _, native := t.emu.(*scrollEmulator); native {
 		t.emu.Write(data)
+		t.reportScreenClears()
 		return
 	}
 
@@ -1284,6 +1282,24 @@ func (t *Terminal) feedEmuData(data []byte) {
 	}
 	if start < len(data) {
 		t.writeLineAndCapture(data[start:])
+	}
+}
+
+// reportScreenClears fires onScreenClear for each screen the last write cleared.
+// It runs after emu.Write for the same reason as the bell.
+func (t *Terminal) reportScreenClears() {
+	t.mu.Lock()
+	fn, clearedMain, clearedAlt := t.onScreenClear, t.clearedMain, t.clearedAlt
+	t.clearedMain, t.clearedAlt = false, false
+	t.mu.Unlock()
+	if fn == nil {
+		return
+	}
+	if clearedMain {
+		fn(false)
+	}
+	if clearedAlt {
+		fn(true)
 	}
 }
 

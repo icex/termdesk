@@ -3,6 +3,7 @@ package terminal
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -193,6 +194,48 @@ func TestSeveralImagesInOneRead(t *testing.T) {
 		want = append(want, text+"end end")
 		if strings.Join(got, ", ") != strings.Join(want, ", ") {
 			t.Errorf("got  %q\nwant %q", got, want)
+		}
+	}
+}
+
+func TestScreenClearAtEveryReadBoundary(t *testing.T) {
+	for _, seq := range []string{"\x1b[H\x1b[2J", "\x1b[3J", "\x1bc"} {
+		stream := "ab" + seq + "cd"
+		for split := 1; split < len(stream); split++ {
+			term := childlessTerminal(t, 40, 4)
+			clears := 0
+			term.SetOnScreenClear(func(alt bool) {
+				if !alt {
+					clears++
+				}
+			})
+			term.safeEmuWrite([]byte(stream[:split]))
+			term.safeEmuWrite([]byte(stream[split:]))
+			if clears != 1 {
+				t.Errorf("%q split at %d: %d clears reported", seq, split, clears)
+			}
+		}
+	}
+}
+
+func TestScreenClearIsReportedOnItsScreen(t *testing.T) {
+	term := childlessTerminal(t, 40, 4)
+	var alt []bool
+	term.SetOnScreenClear(func(onAlt bool) { alt = append(alt, onAlt) })
+	for _, tc := range []struct {
+		name, data string
+		want       []bool
+	}{
+		{"shell", "\x1b[2J", []bool{false}},
+		{"program that starts and exits", "\x1b[?1049h\x1b[2Jtext\x1b[?1049l", []bool{true}},
+		{"both", "\x1b[2J\x1b[?1049h\x1b[2Jtext\x1b[?1049l", []bool{false, true}},
+		{"reset", "\x1bc", []bool{false, true}},
+		{"other erases", "\x1b[J\x1b[1J\x1b[?2J\x1b[2K", nil},
+	} {
+		alt = nil
+		term.safeEmuWrite([]byte(tc.data))
+		if !slices.Equal(alt, tc.want) {
+			t.Errorf("%s: cleared alternate screen = %v, want %v", tc.name, alt, tc.want)
 		}
 	}
 }

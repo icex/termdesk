@@ -1809,7 +1809,7 @@ func TestSetOnScreenClear(t *testing.T) {
 	defer term.Close()
 
 	called := false
-	term.SetOnScreenClear(func() { called = true })
+	term.SetOnScreenClear(func(bool) { called = true })
 	term.mu.Lock()
 	fn := term.onScreenClear
 	term.mu.Unlock()
@@ -2249,7 +2249,7 @@ func TestFeedEmuDataScreenClear(t *testing.T) {
 	defer term.Close()
 
 	clearCalled := false
-	term.SetOnScreenClear(func() { clearCalled = true })
+	term.SetOnScreenClear(func(bool) { clearCalled = true })
 
 	// Feed data with CSI 2J (screen clear)
 	term.feedEmuData([]byte("hello\x1b[2Jworld"))

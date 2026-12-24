@@ -312,6 +312,22 @@ func TestClearWindowImage(t *testing.T) {
 	ip.ClearWindow("w999")
 }
 
+func TestClearScreenImage(t *testing.T) {
+	ip := &ImagePassthrough{iterm2Enabled: true, placements: make(map[string][]*ImagePlacement)}
+	place := func(alt bool) { ip.ForwardImage([]byte("image"), ImageFormatIterm2, "w1", 0, 0, 0, alt, 3) }
+	place(false)
+	if ip.ClearScreen("w1", true) {
+		t.Error("cleared an image on the alternate screen, there is none")
+	}
+	if !ip.ClearScreen("w1", false) || ip.HasImagePlacements() {
+		t.Error("the image on the main screen should be cleared")
+	}
+	place(true)
+	if ip.ClearScreen("w1", false) || !ip.ClearScreen("w1", true) || ip.HasImagePlacements() {
+		t.Error("only a clear of the alternate screen should clear its image")
+	}
+}
+
 func TestForwardRawSequence(t *testing.T) {
 	t.Run("disabled does nothing", func(t *testing.T) {
 		ip := &ImagePassthrough{placements: make(map[string][]*ImagePlacement)}

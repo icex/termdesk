@@ -360,7 +360,7 @@ func (kp *KittyPassthrough) ForwardCommand(
 	case KittyActionPlace:
 		kp.forwardPlace(cmd, windowID,
 			windowX, windowY, windowWidth, windowHeight,
-			contentOffX, contentOffY, cursorX, cursorY, scrollbackLen)
+			contentOffX, contentOffY, cursorX, cursorY, scrollbackLen, isAltScreen)
 		return nil
 
 	case KittyActionDelete:
@@ -570,6 +570,7 @@ func (kp *KittyPassthrough) forwardPlace(
 	cmd *KittyCommand, windowID string,
 	windowX, windowY, windowWidth, windowHeight int,
 	contentOffX, contentOffY, cursorX, cursorY, scrollbackLen int,
+	isAltScreen bool,
 ) {
 	hostID := kp.getOrAllocateHostID(windowID, cmd.ImageID)
 	hostX := windowX + contentOffX + cursorX
@@ -633,6 +634,7 @@ func (kp *KittyPassthrough) forwardPlace(
 		SourceWidth: cmd.SourceWidth, SourceHeight: cmd.SourceHeight,
 		XOffset: cmd.XOffset, YOffset: cmd.YOffset,
 		ZIndex: cmd.ZIndex, Virtual: cmd.Virtual,
+		IsAltScreen: isAltScreen,
 	}
 }
 
@@ -1017,6 +1019,19 @@ func (kp *KittyPassthrough) ClearWindow(windowID string) {
 	defer kp.mu.Unlock()
 	kp.deleteAllWindowPlacements(windowID)
 	delete(kp.imageIDMap, windowID)
+}
+
+// ClearScreen removes the placements on the main or the alternate screen of a
+// window, after the program cleared it.
+func (kp *KittyPassthrough) ClearScreen(windowID string, alt bool) {
+	kp.mu.Lock()
+	defer kp.mu.Unlock()
+	for hostID, p := range kp.placements[windowID] {
+		if p.IsAltScreen == alt {
+			kp.deleteImageAndPlacements(p)
+			delete(kp.placements[windowID], hostID)
+		}
+	}
 }
 
 // HasPlacements returns true if any placements exist.

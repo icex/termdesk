@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -449,15 +450,28 @@ func (ip *ImagePassthrough) ForwardRawSequence(rawData []byte) {
 }
 
 // ClearWindow removes all stored image placements for a window.
-func (ip *ImagePassthrough) ClearWindow(windowID string) bool {
+func (ip *ImagePassthrough) ClearWindow(windowID string) {
 	ip.mu.Lock()
 	defer ip.mu.Unlock()
-	if _, ok := ip.placements[windowID]; ok {
-		imagePassDbg("ClearWindow: removing placements for window=%s", windowID)
+	imagePassDbg("ClearWindow: removing placements for window=%s", windowID)
+	delete(ip.placements, windowID)
+}
+
+// ClearScreen removes the stored image placements on the main or the alternate
+// screen of a window and reports whether there were any.
+func (ip *ImagePassthrough) ClearScreen(windowID string, alt bool) bool {
+	ip.mu.Lock()
+	defer ip.mu.Unlock()
+	before := len(ip.placements[windowID])
+	kept := slices.DeleteFunc(ip.placements[windowID], func(p *ImagePlacement) bool {
+		return p.IsAltScreen == alt
+	})
+	if len(kept) == 0 {
 		delete(ip.placements, windowID)
-		return true
+	} else {
+		ip.placements[windowID] = kept
 	}
-	return false
+	return len(kept) < before
 }
 
 // estimateIterm2CellRows parses an iTerm2 File= OSC to estimate the image

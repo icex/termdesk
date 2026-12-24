@@ -640,14 +640,14 @@ func (m *Model) spawnPTYReader(windowID string, term *terminal.Terminal) {
 	{
 		kp := m.kittyPass
 		ip := m.imagePass
-		term.SetOnScreenClear(func() {
+		term.SetOnScreenClear(func(alt bool) {
 			if kp != nil && kp.IsEnabled() {
-				kp.ClearWindow(windowID)
+				kp.ClearScreen(windowID, alt)
 				if out := kp.FlushPending(); len(out) > 0 {
 					go safeSend(p, KittyFlushMsg{Data: out})
 				}
 			}
-			if ip != nil && ip.ClearWindow(windowID) {
+			if ip != nil && ip.ClearScreen(windowID, alt) {
 				// Force full screen repaint: sixel pixels were injected
 				// via tea.Raw() — BT's diff renderer can't overwrite them.
 				go safeSend(p, ImageClearScreenMsg{})

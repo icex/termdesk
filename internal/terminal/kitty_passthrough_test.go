@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -1035,6 +1036,31 @@ func TestForwardCommandPlaceWithSourceRect(t *testing.T) {
 				t.Errorf("ZIndex = %d, want 3", p.ZIndex)
 			}
 		}
+	}
+}
+
+func TestClearScreenKeepsOtherScreen(t *testing.T) {
+	kp := newTestKP()
+	send := func(cmd *KittyCommand, alt bool) {
+		kp.ForwardCommand(cmd, nil, "win1", 0, 0, 80, 24, 1, 1, 0, 0, 0, alt, nil)
+	}
+	send(&KittyCommand{Action: KittyActionTransmitPlace, Format: KittyFormatPNG, Data: []byte("png"), ImageID: 1, Columns: 4, Rows: 2}, false)
+	send(&KittyCommand{Action: KittyActionTransmit, Format: KittyFormatPNG, Data: []byte("png"), ImageID: 2}, true)
+	send(&KittyCommand{Action: KittyActionPlace, ImageID: 2, Columns: 4, Rows: 2}, true)
+
+	images := func() (ids []uint32) {
+		for _, p := range kp.placements["win1"] {
+			ids = append(ids, p.GuestImageID)
+		}
+		return ids
+	}
+	kp.ClearScreen("win1", true)
+	if got := images(); !slices.Equal(got, []uint32{1}) {
+		t.Errorf("after clearing the alternate screen: images %v, want [1]", got)
+	}
+	kp.ClearScreen("win1", false)
+	if got := images(); len(got) != 0 {
+		t.Errorf("after clearing the main screen: images %v, want none", got)
 	}
 }
 

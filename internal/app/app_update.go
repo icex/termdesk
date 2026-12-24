@@ -42,6 +42,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return tooltipExpiredMsg(generation)
 		}))
 	}
+	// Whatever started an animation, its ticks start here and only once.
+	if ret.hasActiveAnimations() && !ret.animTicking {
+		ret.animTicking = true
+		retCmd = appendCmd(retCmd, tickAnimation())
+	}
 
 	// --- Unified image suppression (Kitty + sixel/iTerm2) ---
 	//
@@ -239,9 +244,6 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Keep tiled workspaces in sync with the actual terminal size.
 		if m.tilingMode && m.wm.VisibleCount() > 0 {
 			m.applyTilingLayout()
-			if m.animationsOn {
-				cmds = append(cmds, tickAnimation())
-			}
 		}
 
 		// Trigger project auto-start if not already done and no workspace restore pending.
@@ -786,9 +788,8 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tickCleanup()
 
 	case AnimationTickMsg:
-		if m.updateAnimations(msg.Time) {
-			return m, tickAnimation()
-		}
+		m.animTicking = false // Update() goes on while there are animations
+		m.updateAnimations(msg.Time)
 		return m, nil
 
 	case CursorBlinkMsg:
@@ -892,9 +893,6 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.closeWindow(w)
-		if m.tilingMode {
-			return m, tickAnimation()
-		}
 		return m, nil
 	}
 

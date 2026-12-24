@@ -445,29 +445,29 @@ func (m Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			if m.exposeFilter != "" {
 				m.exposeFilter = ""
 				m.relayoutExpose()
-				return m, tickAnimation()
+				return m, nil
 			}
 			m.exitExpose()
 			m.inputMode = ModeNormal
-			return m, tickAnimation()
+			return m, nil
 		case "tab", "down":
 			m.cycleExposeWindow(1)
-			return m, tickAnimation()
+			return m, nil
 		case "shift+tab", "up":
 			m.cycleExposeWindow(-1)
-			return m, tickAnimation()
+			return m, nil
 		case "enter", "space":
 			m.exitExpose()
 			m.inputMode = ModeNormal
 			m.syncFocusInputMode()
-			return m, tickAnimation()
+			return m, nil
 		case "backspace":
 			if len(m.exposeFilter) > 0 {
 				runes := []rune(m.exposeFilter)
 				m.exposeFilter = string(runes[:len(runes)-1])
 				m.relayoutExpose()
 			}
-			return m, tickAnimation()
+			return m, nil
 		default:
 			// Number keys select windows directly when no filter is active
 			if m.exposeFilter == "" && len(key) == 1 && key[0] >= '1' && key[0] <= '9' {
@@ -476,14 +476,14 @@ func (m Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.exitExpose()
 				m.inputMode = ModeNormal
 				m.syncFocusInputMode()
-				return m, tickAnimation()
+				return m, nil
 			}
 			// Single printable character → append to filter
 			runes := []rune(key)
 			if len(runes) == 1 && runes[0] > 31 {
 				m.exposeFilter += key
 				m.relayoutExpose()
-				return m, tickAnimation()
+				return m, nil
 			}
 		}
 		return m, nil
@@ -560,7 +560,7 @@ func (m Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			} else {
 				m.enterExpose()
 			}
-			return m, tickAnimation()
+			return m, nil
 		}
 	}
 

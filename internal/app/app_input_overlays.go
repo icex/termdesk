@@ -132,12 +132,11 @@ func (m Model) activateDockItem(idx int) (tea.Model, tea.Cmd) {
 		} else {
 			m.enterExpose()
 		}
-		return m, tickAnimation()
+		return m, nil
 	case "minimized":
 		// Restore the minimized window
 		if w := m.wm.WindowByID(item.WindowID); w != nil {
 			m.restoreMinimizedWindow(w)
-			return m, tickAnimation()
 		}
 		return m, nil
 	case "running":
@@ -146,7 +145,7 @@ func (m Model) activateDockItem(idx int) (tea.Model, tea.Cmd) {
 			// If the window is already focused, minimize it
 			if m.wm.FocusedWindow() != nil && m.wm.FocusedWindow().ID == w.ID {
 				m.minimizeWindow(w)
-				return m, tickAnimation()
+				return m, nil
 			}
 			// Otherwise, focus the window
 			m.wm.FocusWindow(w.ID)

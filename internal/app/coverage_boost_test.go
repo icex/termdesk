@@ -922,42 +922,6 @@ func TestMenuActionToggleTiling(t *testing.T) {
 	}
 }
 
-func TestMenuActionSwapRight(t *testing.T) {
-	m := setupReadyModel()
-	m.openDemoWindow()
-	m.openDemoWindow()
-
-	ret, cmd := m.executeMenuAction("swap_right")
-	_ = ret.(Model)
-	if cmd == nil {
-		t.Error("expected animation tick cmd")
-	}
-}
-
-func TestMenuActionSwapUp(t *testing.T) {
-	m := setupReadyModel()
-	m.openDemoWindow()
-	m.openDemoWindow()
-
-	ret, cmd := m.executeMenuAction("swap_up")
-	_ = ret.(Model)
-	if cmd == nil {
-		t.Error("expected animation tick cmd")
-	}
-}
-
-func TestMenuActionSwapDown(t *testing.T) {
-	m := setupReadyModel()
-	m.openDemoWindow()
-	m.openDemoWindow()
-
-	ret, cmd := m.executeMenuAction("swap_down")
-	_ = ret.(Model)
-	if cmd == nil {
-		t.Error("expected animation tick cmd")
-	}
-}
-
 func TestMenuActionShowKeysToggle(t *testing.T) {
 	m := setupReadyModel()
 

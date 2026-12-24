@@ -211,7 +211,7 @@ func TestActivateDockItemExpose(t *testing.T) {
 	m := setupReadyModel()
 	// The last item is expose (Special="expose")
 	last := len(m.dock.Items) - 1
-	updated, cmd := m.activateDockItem(last)
+	updated, _ := m.activateDockItem(last)
 	model := updated.(Model)
 
 	if model.dockFocused {
@@ -219,9 +219,6 @@ func TestActivateDockItemExpose(t *testing.T) {
 	}
 	if !model.exposeMode {
 		t.Error("activating expose item should enter expose mode")
-	}
-	if cmd == nil {
-		t.Error("expected animation tick cmd for expose")
 	}
 }
 
@@ -253,7 +250,7 @@ func TestActivateDockItemMinimized(t *testing.T) {
 	})
 	idx := len(m.dock.Items) - 1
 
-	updated, cmd := m.activateDockItem(idx)
+	updated, _ := m.activateDockItem(idx)
 	model := updated.(Model)
 
 	if model.dockFocused {
@@ -265,9 +262,6 @@ func TestActivateDockItemMinimized(t *testing.T) {
 	}
 	if rw.Minimized {
 		t.Error("minimized window should be restored")
-	}
-	if cmd == nil {
-		t.Error("expected animation tick cmd for restore")
 	}
 }
 
@@ -317,7 +311,7 @@ func TestActivateDockItemRunningMinimizes(t *testing.T) {
 	})
 	idx := len(m.dock.Items) - 1
 
-	updated, cmd := m.activateDockItem(idx)
+	updated, _ := m.activateDockItem(idx)
 	model := updated.(Model)
 
 	rw := model.wm.WindowByID(w.ID)
@@ -326,9 +320,6 @@ func TestActivateDockItemRunningMinimizes(t *testing.T) {
 	}
 	if !rw.Minimized {
 		t.Error("clicking running item for focused window should minimize it")
-	}
-	if cmd == nil {
-		t.Error("expected animation tick cmd for minimize")
 	}
 }
 

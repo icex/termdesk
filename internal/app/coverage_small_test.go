@@ -102,7 +102,7 @@ func TestCSToggleQuakeWithAnimation(t *testing.T) {
 	m.animationsOn = true
 	m.quakeHeightPct = 40
 
-	cmd := m.toggleQuakeTerminal()
+	m.toggleQuakeTerminal()
 	if m.quakeTerminal == nil {
 		t.Skip("could not create quake terminal (PTY limit)")
 	}
@@ -111,14 +111,15 @@ func TestCSToggleQuakeWithAnimation(t *testing.T) {
 			m.quakeTerminal.Close()
 		}
 	}()
-	if cmd == nil {
-		t.Error("expected animation tick cmd when animations on")
+	if !m.quakeAnimating() {
+		t.Error("expected an animation when animations on")
 	}
 
 	// Hide with animation
-	cmd = m.toggleQuakeTerminal()
-	if cmd == nil {
-		t.Error("expected animation tick cmd on hide")
+	m = completeAnimations(m)
+	m.toggleQuakeTerminal()
+	if !m.quakeAnimating() {
+		t.Error("expected an animation on hide")
 	}
 }
 

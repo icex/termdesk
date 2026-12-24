@@ -2499,16 +2499,19 @@ func TestExecuteMenuActionDockFocusWindowRestoresMinimizedFromInput(t *testing.T
 }
 
 func TestExecuteMenuActionSwapDirectionsFromInput(t *testing.T) {
-	m := setupReadyModel()
-	m.openDemoWindow()
-	m.openDemoWindow()
-	window.TileColumns(m.wm.Windows(), m.wm.WorkArea())
-
 	for _, dir := range []string{"swap_left", "swap_right", "swap_up", "swap_down"} {
-		result, cmd := m.executeMenuAction(dir)
-		_ = result
-		if cmd == nil {
-			t.Errorf("expected animation cmd for %s", dir)
+		m := setupReadyModel()
+		m.openDemoWindow()
+		m.openDemoWindow() // below and to the right of the first one
+		other, fw := m.wm.Windows()[0], m.wm.Windows()[1]
+		if dir == "swap_right" || dir == "swap_down" {
+			m.wm.FocusWindow(other.ID)
+			other, fw = fw, other
+		}
+		from, to := fw.Rect, other.Rect
+		m.executeMenuAction(dir)
+		if fw.Rect != to || other.Rect != from {
+			t.Errorf("%s: windows at %v and %v, want %v and %v", dir, fw.Rect, other.Rect, to, from)
 		}
 	}
 }

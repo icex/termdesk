@@ -91,6 +91,7 @@ type Model struct {
 	barDisplayName     string // preserved for widget bar rebuilds
 	exePath            string
 	animations         []Animation   // active animations
+	animTicking        bool          // an AnimationTickMsg is on its way
 	modal              *ModalOverlay // help, about, or other modal
 	keybindings        config.KeyBindings
 	actionMap          map[string]string // key string → action name (reverse lookup)

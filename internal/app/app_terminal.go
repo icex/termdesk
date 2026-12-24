@@ -349,9 +349,8 @@ func (m *Model) createTerminalWindow(opts TerminalWindowOpts) tea.Cmd {
 	if autoTile {
 		m.applyTileSpawnPreset(id, prevFocused)
 		m.applyTilingLayout()
-		return tickAnimation()
 	}
-	return tickAnimation()
+	return nil
 }
 
 func (m *Model) applyTileSpawnPreset(newWindowID, anchorID string) {
@@ -836,7 +835,7 @@ func (m Model) focusOrLaunchApp(command string) (tea.Model, tea.Cmd) {
 			if w.Minimized {
 				m.restoreMinimizedWindow(w)
 				m.inputMode = ModeTerminal
-				return m, tickAnimation()
+				return m, nil
 			}
 			m.wm.FocusWindow(w.ID)
 			m.inputMode = ModeTerminal
@@ -1062,9 +1061,8 @@ func (m *Model) toggleQuakeTerminal() tea.Cmd {
 		m.leaveQuake()
 		if !m.animationsOn {
 			m.quakeAnimH = 0
-			return nil
 		}
-		return tickAnimation()
+		return nil
 	}
 
 	// Show: animate height → full
@@ -1081,9 +1079,8 @@ func (m *Model) toggleQuakeTerminal() tea.Cmd {
 	m.inputMode = ModeTerminal
 	if !m.animationsOn {
 		m.quakeAnimH = fullH
-		return nil
 	}
-	return tickAnimation()
+	return nil
 }
 
 // leaveQuake hides the quake terminal and gives the keyboard back to the
@@ -1153,7 +1150,6 @@ func (m Model) closeExitedWindow(windowID string) (tea.Model, tea.Cmd) {
 		centerY := w.Rect.Y + w.Rect.Height/2
 		m.startWindowAnimation(windowID, AnimClose, w.Rect,
 			geometry.Rect{X: centerX, Y: centerY, Width: 1, Height: 1})
-		return m, tickAnimation()
 	}
 	return m, nil
 }

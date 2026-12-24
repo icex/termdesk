@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -652,15 +653,15 @@ title = "Auto"
 	if err := trust.Record(cfgPath); err != nil {
 		t.Fatal(err)
 	}
-	cmd := m.switchToProject(newProject)
+	m.switchToProject(newProject)
 	if m.projectConfig == nil || m.projectConfig.ProjectDir != newProject {
 		t.Fatalf("expected projectConfig to be %s", newProject)
 	}
 	if m.wm.Count() == 0 {
 		t.Fatal("expected restored window(s) after switchToProject")
 	}
-	if cmd == nil {
-		t.Fatal("expected autostart cmd when project has autostart entries")
+	if !slices.ContainsFunc(m.wm.Windows(), func(w *window.Window) bool { return w.Title == "Auto" }) {
+		t.Fatal("expected autostart window when project has autostart entries")
 	}
 }
 

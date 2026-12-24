@@ -157,6 +157,7 @@ func tickTooltipCheck() tea.Cmd {
 type CursorBlinkMsg struct{}
 
 // tickAnimation returns a Cmd that sends an AnimationTickMsg after one frame.
+// Only Update() calls it: actions just start their animations.
 func tickAnimation() tea.Cmd {
 	return tea.Tick(animFrameRate, func(t time.Time) tea.Msg {
 		return AnimationTickMsg{Time: t}
@@ -185,8 +186,8 @@ func (a *Animation) currentRect() geometry.Rect {
 	}
 }
 
-// updateAnimations advances all active animations and returns whether any are still running.
-func (m *Model) updateAnimations(now time.Time) bool {
+// updateAnimations advances all active animations.
+func (m *Model) updateAnimations(now time.Time) {
 	for i := range m.animations {
 		a := &m.animations[i]
 		if a.Done {
@@ -238,9 +239,6 @@ func (m *Model) updateAnimations(now time.Time) bool {
 		}
 	}
 	m.animations = active
-	// New animations may be started during finalizeAnimation (e.g. close -> retile),
-	// so the authoritative answer is whether any animations remain after compaction.
-	return len(m.animations) > 0 || m.quakeAnimating()
 }
 
 // finishAnimations puts all animated windows into their final state at once.

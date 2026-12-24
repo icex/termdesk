@@ -209,7 +209,7 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 		} else if wasTerminal {
 			m.inputMode = ModeNormal
 		}
-		return m, tickAnimation()
+		return m, nil
 
 	case "rename":
 		if fw := m.wm.FocusedWindow(); fw != nil {
@@ -253,7 +253,7 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 			m.startWindowAnimation(fw.ID, AnimSnap, from, fw.Rect)
 			m.resizeTerminalForWindow(fw)
 		}
-		return m, tickAnimation()
+		return m, nil
 
 	case "snap_right":
 		if fw := m.wm.FocusedWindow(); fw != nil && fw.Resizable && !fw.Minimized {
@@ -262,7 +262,7 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 			m.startWindowAnimation(fw.ID, AnimSnap, from, fw.Rect)
 			m.resizeTerminalForWindow(fw)
 		}
-		return m, tickAnimation()
+		return m, nil
 
 	case "maximize":
 		if fw := m.wm.FocusedWindow(); fw != nil && fw.Resizable && !fw.Minimized {
@@ -274,7 +274,7 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 			m.resizeTerminalForWindow(fw)
 			m.updateDockReserved()
 		}
-		return m, tickAnimation()
+		return m, nil
 
 	case "restore":
 		if fw := m.wm.FocusedWindow(); fw != nil && !fw.Minimized {
@@ -284,36 +284,36 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 			m.resizeTerminalForWindow(fw)
 			m.updateDockReserved()
 		}
-		return m, tickAnimation()
+		return m, nil
 
 	case "tile_all":
 		m.setTilingLayout("all")
 		m.animateTileAll()
-		return m, tickAnimation()
+		return m, nil
 
 	case "tile_columns":
 		m.setTilingLayout("columns")
 		m.animateTileColumns()
-		return m, tickAnimation()
+		return m, nil
 
 	case "tile_rows":
 		m.setTilingLayout("rows")
 		m.animateTileRows()
-		return m, tickAnimation()
+		return m, nil
 
 	case "cascade":
 		m.disablePersistentTiling()
 		m.animateCascade()
-		return m, tickAnimation()
+		return m, nil
 
 	case "tile_maximized":
 		m.disablePersistentTiling()
 		m.animateTileMaximized()
-		return m, tickAnimation()
+		return m, nil
 
 	case "show_desktop":
 		m.showDesktop()
-		return m, tickAnimation()
+		return m, nil
 
 	case "split_horizontal":
 		cmd := m.splitPane(window.SplitHorizontal)
@@ -346,7 +346,7 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 			m.startWindowAnimation(fw.ID, AnimSnap, from, fw.Rect)
 			m.resizeTerminalForWindow(fw)
 		}
-		return m, tickAnimation()
+		return m, nil
 
 	case "snap_bottom":
 		if fw := m.wm.FocusedWindow(); fw != nil && fw.Resizable && !fw.Minimized {
@@ -355,7 +355,7 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 			m.startWindowAnimation(fw.ID, AnimSnap, from, fw.Rect)
 			m.resizeTerminalForWindow(fw)
 		}
-		return m, tickAnimation()
+		return m, nil
 
 	case "center":
 		if fw := m.wm.FocusedWindow(); fw != nil && fw.Resizable && !fw.Minimized {
@@ -364,7 +364,7 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 			m.startWindowAnimation(fw.ID, AnimSnap, from, fw.Rect)
 			m.resizeTerminalForWindow(fw)
 		}
-		return m, tickAnimation()
+		return m, nil
 
 	case "move_left":
 		if fw := m.wm.FocusedWindow(); fw != nil && !fw.Minimized {
@@ -443,7 +443,7 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 		if wasTerminal {
 			m.inputMode = ModeNormal
 		}
-		return m, tickAnimation()
+		return m, nil
 
 	case "paste":
 		return m, m.requestClipboardPaste()
@@ -472,20 +472,19 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 		m.persistTilingSettings()
 		if m.tilingMode {
 			m.applyTilingLayout()
-			return m, tickAnimation()
 		}
 		return m, nil
 	case "tile_spawn_cycle":
 		m.cycleTileSpawnPreset()
 		return m, nil
 	case "swap_left":
-		return m.swapFocusedWindow(swapLeft), tickAnimation()
+		return m.swapFocusedWindow(swapLeft), nil
 	case "swap_right":
-		return m.swapFocusedWindow(swapRight), tickAnimation()
+		return m.swapFocusedWindow(swapRight), nil
 	case "swap_up":
-		return m.swapFocusedWindow(swapUp), tickAnimation()
+		return m.swapFocusedWindow(swapUp), nil
 	case "swap_down":
-		return m.swapFocusedWindow(swapDown), tickAnimation()
+		return m.swapFocusedWindow(swapDown), nil
 
 	case "save_workspace":
 		m.saveWorkspaceNow()
@@ -531,7 +530,7 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 		if wasTerminal {
 			m.inputMode = ModeNormal
 		}
-		return m, tickAnimation()
+		return m, nil
 
 	case "menu_bar":
 		m.menuBar.OpenMenu(0)
@@ -601,7 +600,7 @@ func (m Model) confirmAccept() (tea.Model, tea.Cmd) {
 		centerY := w.Rect.Y + w.Rect.Height/2
 		m.startWindowAnimation(wid, AnimClose, w.Rect,
 			geometry.Rect{X: centerX, Y: centerY, Width: 1, Height: 1})
-		return m, tickAnimation()
+		return m, nil
 	}
 	m.closeTerminal(wid)
 	m.wm.RemoveWindow(wid)
@@ -609,7 +608,6 @@ func (m Model) confirmAccept() (tea.Model, tea.Cmd) {
 	m.syncFocusInputMode()
 	if m.tilingMode {
 		m.applyTilingLayout()
-		return m, tickAnimation()
 	}
 	return m, nil
 }
@@ -655,7 +653,7 @@ func (m Model) executeMenuAction(action string) (tea.Model, tea.Cmd) {
 	case "tile_all":
 		m.setTilingLayout("all")
 		m.animateTileAll()
-		return m, tickAnimation()
+		return m, nil
 	case "dock_focus_window":
 		if fw := m.wm.FocusedWindow(); fw != nil {
 			if fw.Minimized {
@@ -684,7 +682,6 @@ func (m Model) executeMenuAction(action string) (tea.Model, tea.Cmd) {
 			}
 			m.resizeTerminalForWindow(fw)
 			m.updateDockReserved()
-			return m, tickAnimation()
 		}
 	case "snap_left":
 		if fw := m.wm.FocusedWindow(); fw != nil && fw.Resizable {
@@ -692,7 +689,6 @@ func (m Model) executeMenuAction(action string) (tea.Model, tea.Cmd) {
 			window.SnapLeft(fw, m.wm.WorkArea())
 			m.startWindowAnimation(fw.ID, AnimSnap, from, fw.Rect)
 			m.resizeTerminalForWindow(fw)
-			return m, tickAnimation()
 		}
 	case "snap_right":
 		if fw := m.wm.FocusedWindow(); fw != nil && fw.Resizable {
@@ -700,7 +696,6 @@ func (m Model) executeMenuAction(action string) (tea.Model, tea.Cmd) {
 			window.SnapRight(fw, m.wm.WorkArea())
 			m.startWindowAnimation(fw.ID, AnimSnap, from, fw.Rect)
 			m.resizeTerminalForWindow(fw)
-			return m, tickAnimation()
 		}
 	case "snap_top":
 		if fw := m.wm.FocusedWindow(); fw != nil && fw.Resizable {
@@ -708,7 +703,6 @@ func (m Model) executeMenuAction(action string) (tea.Model, tea.Cmd) {
 			window.SnapTop(fw, m.wm.WorkArea())
 			m.startWindowAnimation(fw.ID, AnimSnap, from, fw.Rect)
 			m.resizeTerminalForWindow(fw)
-			return m, tickAnimation()
 		}
 	case "snap_bottom":
 		if fw := m.wm.FocusedWindow(); fw != nil && fw.Resizable {
@@ -716,7 +710,6 @@ func (m Model) executeMenuAction(action string) (tea.Model, tea.Cmd) {
 			window.SnapBottom(fw, m.wm.WorkArea())
 			m.startWindowAnimation(fw.ID, AnimSnap, from, fw.Rect)
 			m.resizeTerminalForWindow(fw)
-			return m, tickAnimation()
 		}
 	case "center":
 		if fw := m.wm.FocusedWindow(); fw != nil && fw.Resizable {
@@ -724,47 +717,45 @@ func (m Model) executeMenuAction(action string) (tea.Model, tea.Cmd) {
 			window.CenterWindow(fw, m.wm.WorkArea())
 			m.startWindowAnimation(fw.ID, AnimSnap, from, fw.Rect)
 			m.resizeTerminalForWindow(fw)
-			return m, tickAnimation()
 		}
 	case "swap_left":
 		m = m.swapFocusedWindow(swapLeft)
-		return m, tickAnimation()
+		return m, nil
 	case "swap_right":
 		m = m.swapFocusedWindow(swapRight)
-		return m, tickAnimation()
+		return m, nil
 	case "swap_up":
 		m = m.swapFocusedWindow(swapUp)
-		return m, tickAnimation()
+		return m, nil
 	case "swap_down":
 		m = m.swapFocusedWindow(swapDown)
-		return m, tickAnimation()
+		return m, nil
 	case "tile_columns":
 		m.setTilingLayout("columns")
 		m.animateTileColumns()
-		return m, tickAnimation()
+		return m, nil
 	case "tile_rows":
 		m.setTilingLayout("rows")
 		m.animateTileRows()
-		return m, tickAnimation()
+		return m, nil
 	case "cascade":
 		m.disablePersistentTiling()
 		m.animateCascade()
-		return m, tickAnimation()
+		return m, nil
 	case "tile_maximized":
 		m.disablePersistentTiling()
 		m.animateTileMaximized()
-		return m, tickAnimation()
+		return m, nil
 	case "show_desktop":
 		for _, w := range m.wm.Windows() {
 			if w.Visible && !w.Minimized {
 				m.minimizeWindow(w)
 			}
 		}
-		return m, tickAnimation()
+		return m, nil
 	case "minimize":
 		if fw := m.wm.FocusedWindow(); fw != nil {
 			m.minimizeWindow(fw)
-			return m, tickAnimation()
 		}
 	case "clipboard_history":
 		m.clipboard.ToggleHistory()

@@ -1055,8 +1055,8 @@ func TestUpdateAnimationsDockPulseDone(t *testing.T) {
 
 	start := m.animations[0].StartTime
 	now := start.Add(500 * time.Millisecond) // past dockPulseDur (400ms)
-	hasActive := m.updateAnimations(now)
-	if hasActive {
+	m.updateAnimations(now)
+	if m.hasActiveAnimations() {
 		t.Error("expected dock pulse to be done after 500ms")
 	}
 }
@@ -1068,8 +1068,8 @@ func TestUpdateAnimationsDockPulseInProgress(t *testing.T) {
 
 	start := m.animations[0].StartTime
 	now := start.Add(200 * time.Millisecond) // 50% of 400ms
-	hasActive := m.updateAnimations(now)
-	if !hasActive {
+	m.updateAnimations(now)
+	if !m.hasActiveAnimations() {
 		t.Error("expected dock pulse to still be active at 50%")
 	}
 	if m.animations[0].Progress <= 0 {

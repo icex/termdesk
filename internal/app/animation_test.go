@@ -2,12 +2,15 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/icex/termdesk/internal/menubar"
+	"github.com/icex/termdesk/internal/settings"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
 )
@@ -261,6 +264,75 @@ func TestTerminalsFitWindowsAfterInterruptedAnimations(t *testing.T) {
 		cr, term := w.ContentRect(), m.terminals[w.ID]
 		if w.Minimized || term.Width() != cr.Width || term.Height() != cr.Height {
 			t.Errorf("terminal of %dx%d in a window with room for %dx%d (minimized=%v)", term.Width(), term.Height(), cr.Width, cr.Height, w.Minimized)
+		}
+	}
+}
+
+// feed sends messages to the model and returns what its commands send back.
+func feed(m Model, msgs ...tea.Msg) (Model, []tea.Msg) {
+	var replies []tea.Msg
+	for _, msg := range msgs {
+		ret, cmd := m.Update(msg)
+		m = ret.(Model)
+		cmds := []tea.Cmd{cmd}
+		for len(cmds) > 0 {
+			if cmds[0] != nil {
+				reply := cmds[0]()
+				if batch, ok := reply.(tea.BatchMsg); ok {
+					cmds = append(cmds, batch...)
+				} else {
+					replies = append(replies, reply)
+				}
+			}
+			cmds = cmds[1:]
+		}
+	}
+	return m, replies
+}
+
+func TestAnimationsShareOneTick(t *testing.T) {
+	m := steppingModel(false)
+	var ticks []tea.Msg
+	for round := 0; round < 2; round++ {
+		m, ticks = feed(m,
+			tea.KeyPressMsg(tea.Key{Code: 'h', Text: "h"}), tea.KeyPressMsg(tea.Key{Code: 'l', Text: "l"}),
+			tea.KeyPressMsg(tea.Key{Code: 'h', Text: "h"}), tea.KeyPressMsg(tea.Key{Code: 'l', Text: "l"}))
+		if len(ticks) != 1 {
+			t.Fatalf("snapping left and right started %d ticks, want 1", len(ticks))
+		}
+		for len(ticks) > 0 {
+			m, ticks = feed(m, ticks...)
+		}
+		if m.hasActiveAnimations() {
+			t.Fatal("ticks stopped before the animation was done")
+		}
+	}
+}
+
+func TestTurningOnTilingMovesWindows(t *testing.T) {
+	for name, prepare := range map[string]func(*Model){
+		"menu": func(m *Model) {
+			m.menuBar.OpenMenu(3)
+			m.menuBar.HoverIndex = slices.IndexFunc(m.menuBar.Menus[3].Items, func(it menubar.MenuItem) bool { return it.Action == "toggle_tiling" })
+		},
+		"settings": func(m *Model) {
+			m.showSettings()
+			m.settings.SetItem(slices.IndexFunc(m.settings.Sections[0].Items, func(it settings.Item) bool { return it.Key == "tiling_mode" }))
+		},
+	} {
+		m := steppingModel(false)
+		prepare(&m)
+		m, msgs := feed(m, tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+		if !m.tilingMode {
+			t.Fatalf("%s: tiling is still off", name)
+		}
+		for len(msgs) > 0 {
+			m, msgs = feed(m, msgs...)
+		}
+		for _, w := range m.wm.Windows() {
+			if r, ok := m.animatedRect(w.ID); ok {
+				t.Errorf("%s: %s is still drawn at %v instead of %v", name, w.ID, r, w.Rect)
+			}
 		}
 	}
 }

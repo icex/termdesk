@@ -278,7 +278,8 @@ clients should negotiate direct transmission. Images and partial APCs are bounde
 - Animations only draw. Set `w.Rect`, `w.Minimized`, … *before*
   `startWindowAnimation()`: the dock entry appears immediately and the end of an
   animation cannot undo what the user did meanwhile. To place a window without an
-  animation, call `finishWindowAnimation()` first.
+  animation, call `finishWindowAnimation()` first. `Update()` starts the ticks:
+  each `tickAnimation()` returned by an action would be a second chain of them.
 - Never override `TERM` for child PTYs. `ssh` forwards `$TERM` verbatim, so a
   host-specific terminfo name (`xterm-kitty`) breaks every ncurses app on
   remotes that lack the entry — `htop` over ssh dies with "Error opening

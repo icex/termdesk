@@ -879,11 +879,8 @@ func TestExecuteActionTileColumns(t *testing.T) {
 	m.openDemoWindow()
 	m.openDemoWindow()
 
-	result, cmd := m.executeAction("tile_columns", tea.KeyPressMsg(tea.Key{}), "")
+	result, _ := m.executeAction("tile_columns", tea.KeyPressMsg(tea.Key{}), "")
 	m = result.(Model)
-	if cmd == nil {
-		t.Error("expected non-nil cmd (tickAnimation)")
-	}
 	m = completeAnimations(m)
 
 	wa := m.wm.WorkArea()
@@ -899,11 +896,8 @@ func TestExecuteActionTileRows(t *testing.T) {
 	m.openDemoWindow()
 	m.openDemoWindow()
 
-	result, cmd := m.executeAction("tile_rows", tea.KeyPressMsg(tea.Key{}), "")
+	result, _ := m.executeAction("tile_rows", tea.KeyPressMsg(tea.Key{}), "")
 	m = result.(Model)
-	if cmd == nil {
-		t.Error("expected non-nil cmd (tickAnimation)")
-	}
 	m = completeAnimations(m)
 
 	wa := m.wm.WorkArea()
@@ -920,11 +914,8 @@ func TestExecuteActionCascade(t *testing.T) {
 	m.openDemoWindow()
 	m.tilingMode = true
 
-	result, cmd := m.executeAction("cascade", tea.KeyPressMsg(tea.Key{}), "")
+	result, _ := m.executeAction("cascade", tea.KeyPressMsg(tea.Key{}), "")
 	m = result.(Model)
-	if cmd == nil {
-		t.Error("expected non-nil cmd (tickAnimation)")
-	}
 	if m.tilingMode {
 		t.Fatal("expected persistent tiling mode to be disabled by cascade action")
 	}
@@ -943,11 +934,8 @@ func TestExecuteActionShowDesktop(t *testing.T) {
 	m.openDemoWindow()
 	m.openDemoWindow()
 
-	result, cmd := m.executeAction("show_desktop", tea.KeyPressMsg(tea.Key{}), "")
+	result, _ := m.executeAction("show_desktop", tea.KeyPressMsg(tea.Key{}), "")
 	m = result.(Model)
-	if cmd == nil {
-		t.Error("expected non-nil cmd (tickAnimation)")
-	}
 
 	for i, w := range m.wm.Windows() {
 		if !w.Minimized {
@@ -965,11 +953,8 @@ func TestExecuteActionCenterWindow(t *testing.T) {
 		t.Fatal("expected focused window")
 	}
 
-	result, cmd := m.executeAction("center", tea.KeyPressMsg(tea.Key{}), "")
+	result, _ := m.executeAction("center", tea.KeyPressMsg(tea.Key{}), "")
 	m = result.(Model)
-	if cmd == nil {
-		t.Error("expected non-nil cmd (tickAnimation)")
-	}
 	m = completeAnimations(m)
 
 	wa := m.wm.WorkArea()
@@ -988,11 +973,8 @@ func TestExecuteActionExpose(t *testing.T) {
 	m := setupReadyModel()
 	m.openDemoWindow()
 
-	result, cmd := m.executeAction("expose", tea.KeyPressMsg(tea.Key{}), "")
+	result, _ := m.executeAction("expose", tea.KeyPressMsg(tea.Key{}), "")
 	m = result.(Model)
-	if cmd == nil {
-		t.Error("expected non-nil cmd (tickAnimation)")
-	}
 	if !m.exposeMode {
 		t.Error("expected exposeMode=true after expose action")
 	}
@@ -1038,11 +1020,8 @@ func TestConfirmCloseRelayoutsWithAutoTilingRows(t *testing.T) {
 	closeID := wins[0].ID
 	m.confirmClose = &ConfirmDialog{WindowID: closeID, Selected: 0}
 
-	result, cmd := m.confirmAccept()
+	result, _ := m.confirmAccept()
 	m = result.(Model)
-	if cmd == nil {
-		t.Fatal("expected non-nil cmd for close confirmation")
-	}
 	m = completeAnimations(m)
 
 	wa := m.wm.WorkArea()
@@ -1103,11 +1082,8 @@ func TestExecuteActionTileMaximized(t *testing.T) {
 	m.openDemoWindow()
 	m.tilingMode = true
 
-	result, cmd := m.executeAction("tile_maximized", tea.KeyPressMsg(tea.Key{}), "")
+	result, _ := m.executeAction("tile_maximized", tea.KeyPressMsg(tea.Key{}), "")
 	m = result.(Model)
-	if cmd == nil {
-		t.Error("expected non-nil cmd (tickAnimation)")
-	}
 	if m.tilingMode {
 		t.Fatal("expected persistent tiling mode to be disabled by tile_maximized action")
 	}
@@ -1126,11 +1102,8 @@ func TestExecuteActionMaximizeDisablesPersistentTiling(t *testing.T) {
 	m.openDemoWindow()
 	m.tilingMode = true
 
-	result, cmd := m.executeAction("maximize", tea.KeyPressMsg(tea.Key{}), "")
+	result, _ := m.executeAction("maximize", tea.KeyPressMsg(tea.Key{}), "")
 	m = result.(Model)
-	if cmd == nil {
-		t.Fatal("expected non-nil cmd for maximize")
-	}
 	if m.tilingMode {
 		t.Fatal("expected persistent tiling mode to be disabled by maximize action")
 	}
@@ -1145,11 +1118,8 @@ func TestExecuteActionMinimize(t *testing.T) {
 		t.Fatal("expected focused window")
 	}
 
-	result, cmd := m.executeAction("minimize", tea.KeyPressMsg(tea.Key{}), "")
+	result, _ := m.executeAction("minimize", tea.KeyPressMsg(tea.Key{}), "")
 	m = result.(Model)
-	if cmd == nil {
-		t.Error("expected non-nil cmd (tickAnimation)")
-	}
 
 	if !fw.Minimized {
 		t.Error("expected window to be minimized after minimize action")
@@ -1160,11 +1130,8 @@ func TestExecuteActionSnapLeft(t *testing.T) {
 	m := setupReadyModel()
 	m.openDemoWindow()
 
-	result, cmd := m.executeAction("snap_left", tea.KeyPressMsg(tea.Key{}), "")
+	result, _ := m.executeAction("snap_left", tea.KeyPressMsg(tea.Key{}), "")
 	m = result.(Model)
-	if cmd == nil {
-		t.Error("expected non-nil cmd (tickAnimation)")
-	}
 	m = completeAnimations(m)
 
 	wa := m.wm.WorkArea()
@@ -1181,11 +1148,8 @@ func TestExecuteActionSnapRight(t *testing.T) {
 	m := setupReadyModel()
 	m.openDemoWindow()
 
-	result, cmd := m.executeAction("snap_right", tea.KeyPressMsg(tea.Key{}), "")
+	result, _ := m.executeAction("snap_right", tea.KeyPressMsg(tea.Key{}), "")
 	m = result.(Model)
-	if cmd == nil {
-		t.Error("expected non-nil cmd (tickAnimation)")
-	}
 	m = completeAnimations(m)
 
 	wa := m.wm.WorkArea()
@@ -1478,11 +1442,8 @@ func TestExecuteMenuActionShowDesktop(t *testing.T) {
 	m.openDemoWindow()
 	m.openDemoWindow()
 
-	result, cmd := m.executeMenuAction("show_desktop")
+	result, _ := m.executeMenuAction("show_desktop")
 	m = result.(Model)
-	if cmd == nil {
-		t.Error("expected non-nil cmd (tickAnimation)")
-	}
 
 	for i, w := range m.wm.Windows() {
 		if !w.Minimized {
@@ -1612,11 +1573,8 @@ func TestExecuteMenuActionMinimize(t *testing.T) {
 		t.Fatal("expected focused window")
 	}
 
-	result, cmd := m.executeMenuAction("minimize")
+	result, _ := m.executeMenuAction("minimize")
 	m = result.(Model)
-	if cmd == nil {
-		t.Error("expected non-nil cmd (tickAnimation)")
-	}
 
 	if !fw.Minimized {
 		t.Error("expected window to be minimized after minimize menu action")
@@ -1711,11 +1669,8 @@ func TestExecuteMenuActionSwapLeft(t *testing.T) {
 	}
 	before := fw.Rect
 
-	result, cmd := m.executeMenuAction("swap_left")
+	result, _ := m.executeMenuAction("swap_left")
 	m = result.(Model)
-	if cmd == nil {
-		t.Fatal("expected tickAnimation cmd for swap_left")
-	}
 
 	fw = m.wm.FocusedWindow()
 	if fw == nil {
@@ -2202,11 +2157,8 @@ func TestExecuteActionMaximize(t *testing.T) {
 		t.Fatal("expected focused window")
 	}
 
-	result, cmd := m.executeAction("maximize", tea.KeyPressMsg(tea.Key{}), "")
+	result, _ := m.executeAction("maximize", tea.KeyPressMsg(tea.Key{}), "")
 	m = result.(Model)
-	if cmd == nil {
-		t.Error("expected non-nil cmd (tickAnimation)")
-	}
 	m = completeAnimations(m)
 
 	wa := m.wm.WorkArea()
@@ -2219,10 +2171,10 @@ func TestExecuteActionMaximize(t *testing.T) {
 func TestExecuteActionMaximizeNoWindow(t *testing.T) {
 	m := setupReadyModel()
 
-	result, cmd := m.executeAction("maximize", tea.KeyPressMsg(tea.Key{}), "")
-	_ = result.(Model)
-	if cmd == nil {
-		t.Error("expected tickAnimation cmd even without focused window")
+	result, _ := m.executeAction("maximize", tea.KeyPressMsg(tea.Key{}), "")
+	m = result.(Model)
+	if m.hasActiveAnimations() {
+		t.Error("expected no animation without a window")
 	}
 }
 
@@ -2239,11 +2191,8 @@ func TestExecuteActionRestore(t *testing.T) {
 	window.Maximize(fw, m.wm.WorkArea())
 	origPreMax := fw.PreMaxRect
 
-	result, cmd := m.executeAction("restore", tea.KeyPressMsg(tea.Key{}), "")
+	result, _ := m.executeAction("restore", tea.KeyPressMsg(tea.Key{}), "")
 	m = result.(Model)
-	if cmd == nil {
-		t.Error("expected non-nil cmd (tickAnimation)")
-	}
 	m = completeAnimations(m)
 
 	fw = m.wm.FocusedWindow()
@@ -2255,10 +2204,10 @@ func TestExecuteActionRestore(t *testing.T) {
 func TestExecuteActionRestoreNoWindow(t *testing.T) {
 	m := setupReadyModel()
 
-	result, cmd := m.executeAction("restore", tea.KeyPressMsg(tea.Key{}), "")
-	_ = result.(Model)
-	if cmd == nil {
-		t.Error("expected tickAnimation cmd")
+	result, _ := m.executeAction("restore", tea.KeyPressMsg(tea.Key{}), "")
+	m = result.(Model)
+	if m.hasActiveAnimations() {
+		t.Error("expected no animation without a window")
 	}
 }
 
@@ -2266,11 +2215,8 @@ func TestExecuteActionSnapTop(t *testing.T) {
 	m := setupReadyModel()
 	m.openDemoWindow()
 
-	result, cmd := m.executeAction("snap_top", tea.KeyPressMsg(tea.Key{}), "")
+	result, _ := m.executeAction("snap_top", tea.KeyPressMsg(tea.Key{}), "")
 	m = result.(Model)
-	if cmd == nil {
-		t.Error("expected non-nil cmd (tickAnimation)")
-	}
 	m = completeAnimations(m)
 
 	wa := m.wm.WorkArea()
@@ -2287,11 +2233,8 @@ func TestExecuteActionSnapBottom(t *testing.T) {
 	m := setupReadyModel()
 	m.openDemoWindow()
 
-	result, cmd := m.executeAction("snap_bottom", tea.KeyPressMsg(tea.Key{}), "")
+	result, _ := m.executeAction("snap_bottom", tea.KeyPressMsg(tea.Key{}), "")
 	m = result.(Model)
-	if cmd == nil {
-		t.Error("expected non-nil cmd (tickAnimation)")
-	}
 	m = completeAnimations(m)
 
 	wa := m.wm.WorkArea()
@@ -2529,21 +2472,15 @@ func TestExecuteActionToggleExpose(t *testing.T) {
 	m.openDemoWindow()
 
 	// Toggle on
-	result, cmd := m.executeAction("toggle_expose", tea.KeyPressMsg(tea.Key{}), "")
+	result, _ := m.executeAction("toggle_expose", tea.KeyPressMsg(tea.Key{}), "")
 	m = result.(Model)
-	if cmd == nil {
-		t.Error("expected non-nil cmd (tickAnimation)")
-	}
 	if !m.exposeMode {
 		t.Error("expected exposeMode=true after toggle_expose")
 	}
 
 	// Toggle off
-	result, cmd = m.executeAction("toggle_expose", tea.KeyPressMsg(tea.Key{}), "")
+	result, _ = m.executeAction("toggle_expose", tea.KeyPressMsg(tea.Key{}), "")
 	m = result.(Model)
-	if cmd == nil {
-		t.Error("expected non-nil cmd (tickAnimation)")
-	}
 	if m.exposeMode {
 		t.Error("expected exposeMode=false after second toggle_expose")
 	}
@@ -2665,10 +2602,10 @@ func TestExecuteActionQuitFromTerminalMode(t *testing.T) {
 func TestExecuteActionMinimizeNoWindow(t *testing.T) {
 	m := setupReadyModel()
 
-	result, cmd := m.executeAction("minimize", tea.KeyPressMsg(tea.Key{}), "")
-	_ = result.(Model)
-	if cmd == nil {
-		t.Error("expected tickAnimation cmd")
+	result, _ := m.executeAction("minimize", tea.KeyPressMsg(tea.Key{}), "")
+	m = result.(Model)
+	if m.hasActiveAnimations() {
+		t.Error("expected no animation without a window")
 	}
 }
 
@@ -2788,11 +2725,8 @@ func TestConfirmAcceptCloseWindowWithAnimation(t *testing.T) {
 		Selected: 0, // Yes
 	}
 
-	result, cmd := m.confirmAccept()
+	result, _ := m.confirmAccept()
 	m = result.(Model)
-	if cmd == nil {
-		t.Error("expected tickAnimation cmd for close animation")
-	}
 	if m.confirmClose != nil {
 		t.Error("expected confirmClose to be cleared")
 	}
@@ -2915,10 +2849,10 @@ func TestExecuteMenuActionDetach(t *testing.T) {
 func TestExecuteMenuActionShowDesktopNoWindows(t *testing.T) {
 	m := setupReadyModel()
 
-	result, cmd := m.executeMenuAction("show_desktop")
-	_ = result.(Model)
-	if cmd == nil {
-		t.Error("expected tickAnimation cmd for show_desktop")
+	result, _ := m.executeMenuAction("show_desktop")
+	m = result.(Model)
+	if m.hasActiveAnimations() {
+		t.Error("expected no animation without a window")
 	}
 }
 

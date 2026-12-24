@@ -286,16 +286,13 @@ func TestCreateTerminalWindowSkipAutoTileKeepsExistingLayout(t *testing.T) {
 		orig[w.ID] = w.Rect
 	}
 
-	cmd := m.createTerminalWindow(TerminalWindowOpts{
+	m.createTerminalWindow(TerminalWindowOpts{
 		Command:      "/bin/echo",
 		Args:         []string{"autostart"},
 		DisplayName:  "Auto",
 		WorkDir:      "/tmp",
 		SkipAutoTile: true,
 	})
-	if cmd == nil {
-		t.Fatal("expected createTerminalWindow cmd")
-	}
 
 	for _, w := range m.wm.Windows() {
 		if prev, ok := orig[w.ID]; ok && w.Rect != prev {
@@ -312,15 +309,12 @@ func TestCreateTerminalWindowAppliesSelectedRowsTiling(t *testing.T) {
 	m.tilingLayout = "rows"
 	m.applyTilingLayout()
 
-	cmd := m.createTerminalWindow(TerminalWindowOpts{
+	m.createTerminalWindow(TerminalWindowOpts{
 		Command:     "/bin/echo",
 		Args:        []string{"rows"},
 		DisplayName: "Rows",
 		WorkDir:     "/tmp",
 	})
-	if cmd == nil {
-		t.Fatal("expected createTerminalWindow cmd")
-	}
 	m = completeAnimations(m)
 
 	wa := m.wm.WorkArea()
@@ -605,12 +599,9 @@ func TestFocusOrLaunchAppRestoresMinimized(t *testing.T) {
 	w.Command = "htop"
 	w.Minimized = true
 
-	result, cmd := m.focusOrLaunchApp("htop")
+	result, _ := m.focusOrLaunchApp("htop")
 	m = result.(Model)
 
-	if cmd == nil {
-		t.Error("expected animation cmd for restore")
-	}
 	w = m.wm.WindowByID(w.ID)
 	if w.Minimized {
 		t.Error("expected window to be restored from minimized")

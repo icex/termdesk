@@ -174,7 +174,7 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 			m.inputMode = ModeNormal
 			m.syncFocusInputMode()
 		}
-		return m, tickAnimation()
+		return m, nil
 	}
 
 	// Launcher: click inside selects item, click outside dismisses
@@ -237,11 +237,10 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 			} else {
 				m.enterExpose()
 			}
-			return m, tickAnimation()
+			return m, nil
 		case "minimized":
 			if w := m.wm.WindowByID(item.WindowID); w != nil {
 				m.restoreMinimizedWindow(w)
-				return m, tickAnimation()
 			}
 			return m, nil
 		case "running":
@@ -249,7 +248,7 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 				// If the window is already focused, minimize it
 				if m.wm.FocusedWindow() != nil && m.wm.FocusedWindow().ID == w.ID {
 					m.minimizeWindow(w)
-					return m, tickAnimation()
+					return m, nil
 				}
 				// Otherwise, focus the window
 				m.wm.FocusWindow(w.ID)
@@ -262,7 +261,7 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 		m.startDockPulse(idx)
 		mdl, cmd := m.focusOrLaunchApp(item.Command)
 		m = mdl.(Model)
-		return m, tea.Batch(cmd, tickAnimation())
+		return m, cmd
 	}
 
 	// Check if click is on menu bar (y=0)
@@ -417,7 +416,7 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 
 	case window.HitMinButton:
 		m.minimizeWindow(w)
-		return m, tickAnimation()
+		return m, nil
 
 	case window.HitMaxButton:
 		if w.Resizable {
@@ -429,7 +428,7 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 			m.startWindowAnimation(w.ID, AnimMaximize, from, w.Rect)
 			m.resizeTerminalForWindow(w)
 		}
-		return m, tickAnimation()
+		return m, nil
 
 	case window.HitSnapLeftButton:
 		if w.Resizable {
@@ -438,7 +437,7 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 			m.startWindowAnimation(w.ID, AnimSnap, from, w.Rect)
 			m.resizeTerminalForWindow(w)
 		}
-		return m, tickAnimation()
+		return m, nil
 
 	case window.HitSnapRightButton:
 		if w.Resizable {
@@ -447,7 +446,7 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 			m.startWindowAnimation(w.ID, AnimSnap, from, w.Rect)
 			m.resizeTerminalForWindow(w)
 		}
-		return m, tickAnimation()
+		return m, nil
 
 	case window.HitContent:
 		if w.IsSplit() {

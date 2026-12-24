@@ -202,8 +202,7 @@ func New(command string, args []string, cols, rows, cellPixelW, cellPixelH int, 
 
 	emu := cvt.NewSafeEmulator(cols, rows)
 	t := newTerminal(p, emu, cols, rows)
-	t.cellPixelW = cellPixelW
-	t.cellPixelH = cellPixelH
+	t.SetCellPixelSize(cellPixelW, cellPixelH)
 	return t, nil
 }
 
@@ -692,71 +691,6 @@ func (t *Terminal) stripOSC667(data []byte) []byte {
 	return t.stripOSC667(result)
 }
 
-// interceptCSIWindowOps scans PTY output for CSI window operation queries
-// (XTWINOPS) and responds with appropriate pixel/cell dimensions.
-// Called from safeEmuWrite before data reaches the emulator.
-// Only called from emuWriteLoop (single goroutine).
-func (t *Terminal) interceptCSIWindowOps(data []byte) []byte {
-	t.mu.Lock()
-	cpw := t.cellPixelW
-	cph := t.cellPixelH
-	t.mu.Unlock()
-	if cpw == 0 || cph == 0 {
-		return data // no pixel info available
-	}
-
-	// Scan for CSI Ps t patterns: \x1b [ <digits> t
-	i := 0
-	for i < len(data)-3 { // minimum: \x1b [ N t = 4 bytes
-		if data[i] != '\x1b' || data[i+1] != '[' {
-			i++
-			continue
-		}
-		// Parse digits after CSI
-		j := i + 2
-		for j < len(data) && data[j] >= '0' && data[j] <= '9' {
-			j++
-		}
-		if j >= len(data) || j == i+2 || data[j] != 't' {
-			i++
-			continue
-		}
-		// Parse the parameter number
-		param, err := strconv.Atoi(string(data[i+2 : j]))
-		if err != nil {
-			i++
-			continue
-		}
-		seqEnd := j + 1 // past the 't'
-
-		var response string
-		switch param {
-		case 14: // Report window size in pixels → CSI 4 ; height ; width t
-			w := t.emu.Width()
-			h := t.emu.Height()
-			response = fmt.Sprintf("\x1b[4;%d;%dt", h*cph, w*cpw)
-		case 16: // Report cell size in pixels → CSI 6 ; height ; width t
-			response = fmt.Sprintf("\x1b[6;%d;%dt", cph, cpw)
-		case 18: // Report text area size in chars → CSI 8 ; rows ; cols t
-			response = fmt.Sprintf("\x1b[8;%d;%dt", t.emu.Height(), t.emu.Width())
-		}
-
-		if response != "" {
-			// Send response back to child via PTY write channel
-			resp := []byte(response)
-			select {
-			case t.writeCh <- resp:
-			default:
-			}
-			// Remove the query from data
-			data = append(data[:i], data[seqEnd:]...)
-			continue // don't advance i — next seq might be at same position
-		}
-		i++
-	}
-	return data
-}
-
 // kittyAPCSegment describes a segment of data followed by an APC command.
 // The emulator should process DataBefore, then the callback fires for Cmd.
 type kittyAPCSegment struct {
@@ -1056,10 +990,6 @@ func (t *Terminal) safeEmuWrite(data []byte) {
 	data = t.holdIncomplete(data)
 	data = t.stripOSC667(data)
 	data = t.extractOSC52(data)
-	if len(data) == 0 {
-		return
-	}
-	data = t.interceptCSIWindowOps(data)
 	if len(data) == 0 {
 		return
 	}

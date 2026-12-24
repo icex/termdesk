@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/cvt"
 )
@@ -237,5 +238,62 @@ func TestScreenClearIsReportedOnItsScreen(t *testing.T) {
 		if !slices.Equal(alt, tc.want) {
 			t.Errorf("%s: cleared alternate screen = %v, want %v", tc.name, alt, tc.want)
 		}
+	}
+}
+
+// replies passes on what the terminal sends to its child.
+type replies chan string
+
+func (r replies) Write(data []byte) (int, error) {
+	r <- string(data)
+	return len(data), nil
+}
+
+func TestWindowSizeQueryAtEveryReadBoundary(t *testing.T) {
+	for query, want := range map[string]string{
+		"\x1b[14t": "\x1b[4;432;720t",
+		"\x1b[16t": "\x1b[6;18;9t",
+		"\x1b[18t": "\x1b[8;24;80t",
+	} {
+		for split := 1; split < len(query); split++ {
+			toChild := make(replies, 8)
+			term := NewWithDeps(&mockPty{reader: strings.NewReader(""), writer: toChild}, cvt.NewSafeEmulator(80, 24), 80, 24)
+			term.SetCellPixelSize(9, 18)
+			term.safeEmuWrite([]byte(query[:split]))
+			term.safeEmuWrite([]byte(query[split:]))
+			select {
+			case got := <-toChild:
+				if got != want {
+					t.Errorf("%q split at %d: reply %q, want %q", query, split, got, want)
+				}
+			case <-time.After(10 * time.Second):
+				t.Errorf("%q split at %d: no reply", query, split)
+			}
+			term.Close()
+		}
+	}
+}
+
+func TestChildLearnsCellSize(t *testing.T) {
+	// The pause makes the query arrive in two reads.
+	script := `stty raw -echo; printf '\033['; sleep 0.3; printf '16t'; dd bs=1 count=9 2>/dev/null | tr '\033' E; sleep 60`
+	term, err := New("/bin/sh", []string{"-c", script}, 80, 24, 9, 18, "")
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer term.Close()
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			if _, err := term.ReadOnce(buf); err != nil {
+				return
+			}
+		}
+	}()
+	for deadline := time.Now().Add(10 * time.Second); screenText(term) != "E[6;18;9t"; {
+		if time.Now().After(deadline) {
+			t.Fatalf("screen shows %q", screenText(term))
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

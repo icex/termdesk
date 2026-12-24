@@ -1563,118 +1563,6 @@ func BenchmarkSafeEmuWriteBulk500(b *testing.B) {
 	}
 }
 
-// TestInterceptCSIWindowOps verifies CSI 14t/16t/18t queries are intercepted
-// and appropriate responses are sent back via writeCh.
-func TestInterceptCSIWindowOps(t *testing.T) {
-	// Build a minimal Terminal struct without goroutines so writeCh isn't drained.
-	emu := &mockEmulator{w: 80, h: 24}
-	term := &Terminal{
-		emu:        emu,
-		writeCh:    make(chan []byte, 256),
-		cellPixelW: 10,
-		cellPixelH: 20,
-	}
-
-	tests := []struct {
-		name     string
-		input    string
-		wantResp string
-		wantData string // remaining data after stripping
-	}{
-		{
-			name:     "CSI 14t pixel size",
-			input:    "\x1b[14t",
-			wantResp: "\x1b[4;480;800t", // 24*20=480, 80*10=800
-			wantData: "",
-		},
-		{
-			name:     "CSI 16t cell size",
-			input:    "\x1b[16t",
-			wantResp: "\x1b[6;20;10t", // cellH=20, cellW=10
-			wantData: "",
-		},
-		{
-			name:     "CSI 18t text area",
-			input:    "\x1b[18t",
-			wantResp: "\x1b[8;24;80t", // rows=24, cols=80
-			wantData: "",
-		},
-		{
-			name:     "mixed data",
-			input:    "hello\x1b[14tworld",
-			wantResp: "\x1b[4;480;800t",
-			wantData: "helloworld",
-		},
-		{
-			name:     "non-query CSI t",
-			input:    "\x1b[2t",
-			wantResp: "",
-			wantData: "\x1b[2t",
-		},
-		{
-			name:     "no cell pixels",
-			input:    "\x1b[14t",
-			wantResp: "", // no response when cellPixel = 0
-			wantData: "\x1b[14t",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if tt.name == "no cell pixels" {
-				term.mu.Lock()
-				term.cellPixelW = 0
-				term.cellPixelH = 0
-				term.mu.Unlock()
-				defer func() {
-					term.mu.Lock()
-					term.cellPixelW = 10
-					term.cellPixelH = 20
-					term.mu.Unlock()
-				}()
-			}
-
-			// Drain writeCh
-			for {
-				select {
-				case <-term.writeCh:
-				default:
-					goto drained
-				}
-			}
-		drained:
-
-			result := term.interceptCSIWindowOps([]byte(tt.input))
-
-			if tt.wantData != "" {
-				if string(result) != tt.wantData {
-					t.Errorf("data: got %q, want %q", string(result), tt.wantData)
-				}
-			} else if tt.wantResp != "" && len(result) != 0 {
-				t.Errorf("data: got %q, want empty", string(result))
-			}
-
-			if tt.wantResp != "" {
-				select {
-				case resp := <-term.writeCh:
-					if string(resp) != tt.wantResp {
-						t.Errorf("response: got %q, want %q", string(resp), tt.wantResp)
-					}
-				default:
-					t.Error("expected response in writeCh but none found")
-				}
-			} else {
-				select {
-				case resp := <-term.writeCh:
-					t.Errorf("unexpected response in writeCh: %q", string(resp))
-				default:
-					// good
-				}
-			}
-		})
-	}
-}
-
 // mockEmulator is a minimal Emulator for unit tests that don't need real VT parsing.
 type mockEmulator struct {
 	w, h int
@@ -2399,26 +2287,6 @@ func TestSafeEmuWriteOSC667(t *testing.T) {
 	term.safeEmuWrite([]byte("\x1b]667;key=value\x07rest"))
 }
 
-func TestInterceptCSIWindowOps14t(t *testing.T) {
-	term, err := New("/bin/echo", nil, 80, 24, 0, 0, "")
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	defer term.Close()
-
-	// Set cellPixel sizes — interceptCSIWindowOps requires them to be non-zero
-	term.SetCellPixelSize(10, 20)
-
-	// CSI 14t (report pixel size) should be intercepted
-	result := term.interceptCSIWindowOps([]byte("\x1b[14trest"))
-	if strings.Contains(string(result), "[14t") {
-		t.Errorf("expected CSI 14t to be intercepted, got %q", result)
-	}
-	if string(result) != "rest" {
-		t.Errorf("expected remaining 'rest', got %q", result)
-	}
-}
-
 func TestDetectKittyGraphicsSupportEnvVars(t *testing.T) {
 	// Save and clear all relevant env vars
 	vars := []string{"TERMDESK_GRAPHICS", "KITTY_WINDOW_ID", "WEZTERM_PANE",
@@ -2727,57 +2595,6 @@ func TestSafeEmuWriteWithKittyCallbackCursorMoveOne(t *testing.T) {
 
 	// CursorMove=1 means no newline injection
 	term.safeEmuWrite([]byte("\x1b_Ga=T,i=1,f=32,s=1,v=1,C=1;AAAA\x1b\\"))
-}
-
-// ---------------------------------------------------------------------------
-// interceptCSIWindowOps additional branch coverage
-// ---------------------------------------------------------------------------
-
-func TestInterceptCSIWindowOpsMultipleQueries(t *testing.T) {
-	emu := &mockEmulator{w: 80, h: 24}
-	term := &Terminal{
-		emu:        emu,
-		writeCh:    make(chan []byte, 256),
-		cellPixelW: 10,
-		cellPixelH: 20,
-	}
-
-	// Multiple queries in one data chunk
-	result := term.interceptCSIWindowOps([]byte("\x1b[14t\x1b[16t\x1b[18t"))
-	if len(result) != 0 {
-		t.Errorf("expected empty result after stripping all queries, got %q", result)
-	}
-
-	// Should have 3 responses
-	count := 0
-	for {
-		select {
-		case <-term.writeCh:
-			count++
-		default:
-			goto done
-		}
-	}
-done:
-	if count != 3 {
-		t.Errorf("expected 3 responses, got %d", count)
-	}
-}
-
-func TestInterceptCSIWindowOpsInvalidParam(t *testing.T) {
-	emu := &mockEmulator{w: 80, h: 24}
-	term := &Terminal{
-		emu:        emu,
-		writeCh:    make(chan []byte, 256),
-		cellPixelW: 10,
-		cellPixelH: 20,
-	}
-
-	// CSI with non-numeric content should pass through
-	result := term.interceptCSIWindowOps([]byte("\x1b[abct"))
-	if string(result) != "\x1b[abct" {
-		t.Errorf("non-numeric CSI should pass through, got %q", result)
-	}
 }
 
 // ---------------------------------------------------------------------------

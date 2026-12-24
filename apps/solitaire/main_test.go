@@ -7,8 +7,10 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func viewContent(v tea.View) string {
@@ -525,6 +527,82 @@ func TestHitTestOutOfBounds(t *testing.T) {
 	hit := m.hitTest(0, 0)
 	if hit.valid {
 		t.Error("out of bounds should not be valid")
+	}
+}
+
+// A click must land on the card drawn under the pointer, whatever the window
+// size. A won game has one more line below the cards.
+func TestHitTestMatchesView(t *testing.T) {
+	m := lateGame([]int{3, 2, 1}, nil)
+	m.tableau[0][0].faceUp = false // drawn one row high
+
+	type drawn struct {
+		pile    pileID
+		cardIdx int
+		rows    int
+	}
+	cards := map[string]drawn{
+		"A♠": {pileID{ptype: pileWaste}, 2, cardH},
+		"K♣": {pileID{pileFoundation, 0}, 12, cardH},
+		"K♦": {pileID{pileFoundation, 1}, 12, cardH},
+		"3❤": {pileID{pileFoundation, 2}, 2, cardH},
+	}
+	for col := range m.tableau {
+		for i, c := range m.tableau[col] {
+			rows := 2
+			if i == len(m.tableau[col])-1 {
+				rows = cardH
+			}
+			if c.faceUp {
+				cards[rankString(c.rank)+suitDisplay(c.suit)] = drawn{pileID{pileTableau, col}, i, rows}
+			}
+		}
+	}
+
+	for _, tt := range []struct {
+		width, height int
+		state         gameState
+		visible       int
+	}{
+		{80, 50, statePlaying, 23},
+		{81, 51, statePlaying, 23},
+		{80, 50, stateWon, 23},
+		{81, 51, stateWon, 23},
+		{55, 32, statePlaying, 23}, // exactly the board
+		{54, 31, statePlaying, 23},
+		{68, 20, statePlaying, 15}, // too low
+		{30, 50, statePlaying, 21}, // too narrow
+		{12, 10, statePlaying, 2},
+	} {
+		m.width, m.height, m.state = tt.width, tt.height, tt.state
+		lines := strings.Split(ansi.Strip(m.View().Content), "\n")
+		visible := 0
+		for labelY, line := range lines[:min(len(lines), m.height)] {
+			for label, c := range cards {
+				before, _, found := strings.Cut(line, label)
+				left, top := utf8.RuneCountInString(before)-1, labelY-1
+				if !found || left+1 >= m.width {
+					continue
+				}
+				visible++
+				want := hitResult{pile: c.pile, cardIdx: c.cardIdx, valid: true}
+				for _, corner := range [][2]int{{left, top}, {left + cardW - 1, top + c.rows - 1}} {
+					if hit := m.hitTest(corner[0], corner[1]); hit != want {
+						t.Errorf("%dx%d state %d: click at %v on %s hits %+v, want %+v",
+							m.width, m.height, m.state, corner, label, hit, want)
+					}
+				}
+				for _, outside := range [][2]int{{left - 1, top}, {left, top - 1}} {
+					if hit := m.hitTest(outside[0], outside[1]); hit == want {
+						t.Errorf("%dx%d state %d: click at %v beside %s hits it",
+							m.width, m.height, m.state, outside, label)
+					}
+				}
+			}
+		}
+		if visible != tt.visible {
+			t.Errorf("%dx%d state %d: %d cards visible, want %d", m.width, m.height, m.state, visible, tt.visible)
+		}
 	}
 }
 

@@ -1167,14 +1167,18 @@ func (m model) contentSize() (int, int) {
 	if h < tabStart+cardH {
 		h = tabStart + cardH
 	}
-	h += 3 // footer
+	h++ // status line
+	if m.state == stateWon {
+		h++ // key hints
+	}
 	return w, h
 }
 
 func (m model) contentOrigin() (int, int) {
 	cw, ch := m.contentSize()
-	ox := (m.width - cw) / 2
-	oy := (m.height - ch) / 2
+	// A board larger than the window is drawn from the top left corner.
+	ox := max(0, (m.width-cw)/2)
+	oy := max(0, (m.height-ch)/2)
 	return ox, oy
 }
 

@@ -216,8 +216,9 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.quakeTerminal != nil && m.quakeVisible {
 			cols, rows := m.quakeContentSize()
 			m.quakeTerminal.Resize(cols, rows)
+			animating := m.quakeAnimating()
 			m.quakeTargetH = float64(m.quakeFullHeight())
-			if !m.quakeAnimating() {
+			if !animating {
 				m.quakeAnimH = m.quakeTargetH
 			}
 		}

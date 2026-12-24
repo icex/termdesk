@@ -358,3 +358,16 @@ func TestResizesShareOneTick(t *testing.T) {
 		}
 	}
 }
+
+func TestResizeAdjustsQuakeHeight(t *testing.T) {
+	m := setupReadyModel()
+	m.animationsOn = true
+	defer m.closeAllTerminals()
+	m.toggleQuakeTerminal()
+	m = animationFrames(m, 1000)
+	ret, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 60})
+	m = ret.(Model)
+	if m.quakeAnimH != float64(m.quakeFullHeight()) {
+		t.Errorf("quake terminal is %v rows high after a resize, want %d", m.quakeAnimH, m.quakeFullHeight())
+	}
+}

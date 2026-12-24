@@ -50,7 +50,8 @@ type Server struct {
 
 	clientMu sync.Mutex
 	writeMu  sync.Mutex
-	client   net.Conn // current connected client (nil if none)
+	client   net.Conn  // current connected client (nil if none)
+	modes    termModes // what the app's output has set so far; guarded by clientMu
 
 	done     chan struct{}
 	doneOnce sync.Once
@@ -227,6 +228,7 @@ func (s *Server) readPtyLoop() {
 			// Forward to connected client with a write deadline to prevent
 			// blocking the PTY read loop if the client is slow to consume.
 			s.clientMu.Lock()
+			s.modes.track(data)
 			c := s.client
 			s.clientMu.Unlock()
 			if c != nil && len(data) > 0 {
@@ -262,21 +264,13 @@ func (s *Server) acceptLoop() {
 		// Disconnect existing client (new one replaces it)
 		s.disconnectClient()
 
+		// The client's terminal starts fresh: send it the modes the app has
+		// set so far. Holding writeMu keeps the output after them behind them.
+		s.writeMu.Lock()
 		s.clientMu.Lock()
 		s.client = conn
+		preamble := s.modes.replay()
 		s.clientMu.Unlock()
-
-		// Send terminal mode preamble for reattach.
-		// The client's terminal starts fresh — re-enable alt screen,
-		// mouse mode, and colors. A forced PTY resize follows to trigger
-		// SIGWINCH so BT redraws the full frame with correct dimensions.
-		var preamble []byte
-		preamble = append(preamble, "\x1b[?1049h"...) // alt screen
-		preamble = append(preamble, "\x1b[?1002h"...) // mouse cell motion
-		preamble = append(preamble, "\x1b[?1006h"...) // SGR mouse encoding
-		preamble = append(preamble, "\x1b[?25l"...)   // hide cursor (BT manages it)
-		preamble = append(preamble, "\x1b[?2004h"...) // bracketed paste
-		s.writeMu.Lock()
 		conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 		err = WriteMsg(conn, MsgRedraw, preamble)
 		conn.SetWriteDeadline(time.Time{})

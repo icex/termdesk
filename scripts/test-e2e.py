@@ -6,17 +6,20 @@ All configuration, trust records, logs, buffers and sockets live in a temporary
 root. Only processes launched by this script are terminated during cleanup.
 """
 import base64
+import fcntl
 import json
 import shutil
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import signal
 import socket
 import struct
 import subprocess
 import tempfile
+import termios
 import time
 
 REPO = Path(__file__).resolve().parents[1]
@@ -165,6 +168,131 @@ def check_attach_without_terminal_reply(session):
         os.close(fd)
 
 
+MODE_SEQUENCE = re.compile(
+    rb'\x1b\[\?(?P<modes>[\d;]+)(?P<set>[hl])'
+    rb'|\x1b\[>4(?:;(?P<other_keys>\d+))?m'
+    rb'|\x1b\[(?P<kitty>[<=>])(?P<flags>\d*)[\d;]*u'
+    rb'|\x1b\[(?P<style>\d*) q'
+    rb'|\x1b\](?:12;(?P<color>[^\x07\x1b]*)|112)(?:\x07|\x1b\\)')
+
+
+def terminal_modes(output):
+    """The modes a fresh terminal is in after it has received output."""
+    on, other_keys, style, color = {7, 25}, 0, 0, None  # auto-wrap, visible cursor
+    kitty = {'main': [], 'alt': []}  # each screen has its own stack of flags
+    for m in MODE_SEQUENCE.finditer(output):
+        if m['modes']:
+            for mode in map(int, m['modes'].split(b';')):
+                (on.add if m['set'] == b'h' else on.discard)(mode)
+        elif m['kitty']:
+            stack, flags = kitty['alt' if 1049 in on else 'main'], int(m['flags'] or 0)
+            if m['kitty'] == b'<':
+                del stack[-(flags or 1):]
+            else:
+                if m['kitty'] == b'=':
+                    del stack[-1:]
+                if m['kitty'] == b'>' or flags:
+                    stack.append(flags)
+        elif m['style'] is not None:
+            style = int(m['style'] or 0)
+        elif m[0].startswith(b'\x1b]'):
+            color = m['color']
+        else:
+            other_keys = int(m['other_keys'] or 0)
+    return {'modes': sorted(on), 'kitty keyboard': kitty, 'modifyOtherKeys': other_keys,
+            'cursor style': style, 'cursor color': color}
+
+
+class Client:
+    """A real client on its own controlling PTY, with a terminal that knows mode 2026."""
+    def __init__(self, session, *args):
+        self.output, self.status = b'', None
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            os.chdir(session.root)
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
+            os.execve(session.binary, [session.binary, *args], session.env)
+
+    def drain(self, duration=0.05):
+        end = time.monotonic() + duration
+        while time.monotonic() < end:
+            if select.select([self.fd], [], [], max(0, end-time.monotonic()))[0]:
+                try:
+                    data = os.read(self.fd, 65536)
+                except OSError:  # the client has closed its terminal
+                    return
+                self.output += data
+                if b'\x1b[?2026$p' in data:
+                    os.write(self.fd, b'\x1b[?2026;2$y')
+
+    def wait_modes(self, check, description):
+        wait_for(lambda: (self.drain(), check(terminal_modes(self.output)))[1],
+                 description, timeout=20)
+        self.drain(0.5)
+        return terminal_modes(self.output)
+
+    def ended(self):
+        self.drain()
+        if self.status is None:
+            pid, status = os.waitpid(self.pid, os.WNOHANG)
+            if pid:
+                self.status = os.waitstatus_to_exitcode(status)
+                self.drain()
+        return self.status is not None
+
+    def wait_clean_exit(self, description):
+        wait_for(self.ended, f'client did not exit after {description}', timeout=20)
+        assert self.status == 0, f'client failed after {description}: {self.output[-200:]}'
+        left, fresh = terminal_modes(self.output), terminal_modes(b'')
+        assert left == fresh, f'modes left on after {description}:\n {left}\n {fresh}'
+
+    def close(self):
+        if not self.ended():
+            os.kill(self.pid, signal.SIGKILL)
+            os.waitpid(self.pid, 0)
+        os.close(self.fd)
+
+
+def check_terminal_modes(session):
+    """Every client gets the modes the app uses, and gives all of them back."""
+    clients = []
+
+    def client(*args):
+        clients.append(Client(session, *args))
+        return clients[-1]
+
+    try:
+        first = client('new', 'modes')
+        first.wait_modes(lambda modes: 1049 in modes['modes'], 'new session did not draw')
+        wait_for(lambda: (first.drain(), b'File' in first.output)[1], 'no menu bar', timeout=20)
+        os.write(first.fd, b'\x0e')  # a terminal shows the text cursor
+        modes = first.wait_modes(lambda modes: 25 in modes['modes'], 'no text cursor in terminal')
+        os.write(first.fd, b'\x01d')
+        first.wait_clean_exit('a detach')
+
+        def attach(description):
+            again = client('attach', 'modes')
+            wait_for(lambda: (again.drain(), b'File' in again.output)[1], 'no menu bar', timeout=20)
+            again.drain(0.5)
+            got = terminal_modes(again.output)
+            assert got == modes, f'{description} differs from the first attach:\n {got}\n {modes}'
+            return again
+
+        second = attach('reattached terminal')
+        third = attach('replacing terminal')
+        second.wait_clean_exit('being replaced')
+        os.write(third.fd, b'\x01\x11')
+        third.drain(0.3)
+        os.write(third.fd, b'\r')
+        third.wait_clean_exit('quitting')
+    finally:
+        for c in clients:
+            c.close()
+        pid_file = session.root / 'termdesk' / 'modes.pid'
+        if pid_file.exists():  # started by the first client, so not a child of ours
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)
+
+
 def main():
     results = []
     with tempfile.TemporaryDirectory(prefix='td-e2e-', dir='/tmp') as temp:
@@ -240,6 +368,9 @@ def main():
             s.detach()
             check_attach_without_terminal_reply(s)
             results.append('detach/reattach works without terminal probe replies')
+
+            check_terminal_modes(s)
+            results.append('every client gets the app\'s terminal modes and gives them back')
         finally:
             s.close()
 

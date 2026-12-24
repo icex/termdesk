@@ -4,12 +4,17 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"charm.land/cvt"
+	"golang.org/x/sys/unix"
 )
 
 // scriptedPty is a program that prints the given chunks and then exits, or
@@ -58,11 +63,11 @@ func (p *scriptedPty) Pid() int                       { return 0 }
 func (p *scriptedPty) Fd() uintptr                    { return 0 }
 
 // readUntilEnd is the loop the app runs for every terminal.
-func readUntilEnd(tr *Terminal) {
+func readUntilEnd(tr *Terminal) error {
 	buf := make([]byte, 32768)
 	for {
 		if _, err := tr.ReadOnce(buf); err != nil {
-			return
+			return err
 		}
 	}
 }
@@ -144,4 +149,104 @@ func TestCloseWhileProgramFloods(t *testing.T) {
 		t.Fatal("the reader is stuck after Close")
 	}
 	<-tr.emuWriteDone
+}
+
+func fileExists(name string) bool {
+	_, err := os.Stat(name)
+	return err == nil
+}
+
+// A silent process that ignores the hangup must not keep the terminal open.
+func TestCloseReleasesTerminalUsedInBackground(t *testing.T) {
+	noticed := filepath.Join(t.TempDir(), "noticed")
+	tr, err := New("/bin/sh", []string{"-c", `
+		exec 3<&0
+		(trap "" HUP; read line <&3; : > "$NOTICED") &
+		echo started
+		exec sleep 60`}, 80, 24, 0, 0, "", "NOTICED="+noticed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- readUntilEnd(tr) }()
+	waitFor(t, "output", func() bool { return strings.Contains(tr.CaptureBufferText(), "started") })
+	tr.Resize(100, 30)
+	tr.Close()
+	waitFor(t, "the background process to notice that the terminal is gone", func() bool { return fileExists(noticed) })
+	select {
+	case err := <-ended:
+		if err != io.EOF { // the app warns about anything unusual
+			t.Errorf("reading a closed terminal reported %v, want EOF", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("the reader is still blocked after Close")
+	}
+}
+
+func TestPollableKeepsFileThatCannotBePolled(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("epoll refuses regular files, kqueue does not")
+	}
+	f, err := os.Create(filepath.Join(t.TempDir(), "regular"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if got := pollable(f); got != f {
+		t.Fatal("got another file")
+	}
+	if flags, err := unix.FcntlInt(f.Fd(), unix.F_GETFL, 0); err != nil || flags&unix.O_NONBLOCK != 0 {
+		t.Errorf("file left in non-blocking mode (flags %#x, %v)", flags, err)
+	}
+	if _, err := f.WriteString("still usable"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestCloseHangsUpBackgroundJobs(t *testing.T) {
+	hangup := filepath.Join(t.TempDir(), "hangup")
+	tr, err := New("/bin/bash", []string{"--norc", "--noprofile", "-i"}, 80, 24, 0, 0, "", "HANGUP="+hangup)
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	go readUntilEnd(tr)
+	tr.WriteInput([]byte("(trap ': > \"$HANGUP\"; exit' HUP; echo job $((6*7)) runs; while :; do sleep 0.05; done) &\r"))
+	waitFor(t, "the background job", func() bool { return strings.Contains(tr.CaptureBufferText(), "job 42 runs") })
+	tr.Close()
+	waitFor(t, "the background job to be hung up", func() bool { return fileExists(hangup) })
+}
+
+func TestCloseEndsProgramThatIgnoresHangup(t *testing.T) {
+	tr, err := New("/bin/sh", []string{"-c", `trap "" HUP; echo started; while :; do sleep 0.05; done`}, 80, 24, 0, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go readUntilEnd(tr)
+	waitFor(t, "output", func() bool { return strings.Contains(tr.CaptureBufferText(), "started") })
+	pid := tr.Pid()
+	tr.Close()
+	if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
+		t.Errorf("the program still exists after Close: %v", err)
+	}
+}
+
+func TestLargePasteReachesSlowProgram(t *testing.T) {
+	tr, err := New("/bin/sh", []string{"-c", `stty raw -echo; echo started; sleep 0.2; head -c 500000 | cksum; exec sleep 60`}, 80, 24, 0, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	go readUntilEnd(tr)
+	waitFor(t, "output", func() bool { return strings.Contains(tr.CaptureBufferText(), "started") })
+	paste := strings.Repeat("0123456789abcdefghijklmnopqrstuvwxyz.ABCDEFGHIJKL\n", 10000)
+	cmd := exec.Command("cksum")
+	cmd.Stdin = strings.NewReader(paste)
+	want, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr.Paste(paste)
+	waitFor(t, "the checksum "+string(want), func() bool {
+		return strings.Contains(tr.CaptureBufferText(), strings.TrimSpace(string(want)))
+	})
 }

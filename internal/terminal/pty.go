@@ -6,9 +6,11 @@ import (
 	"os/exec"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/creack/pty"
 	"github.com/icex/termdesk/internal/clientenv"
+	"golang.org/x/sys/unix"
 )
 
 // PtySession wraps a pseudo-terminal.
@@ -52,7 +54,27 @@ func NewPtySession(command string, args []string, rows, cols, cellPixelW, cellPi
 		return nil, err
 	}
 
-	return &PtySession{file: f, cmd: cmd, cellPixelW: cellPixelW, cellPixelH: cellPixelH}, nil
+	return &PtySession{file: pollable(f), cmd: cmd, cellPixelW: cellPixelW, cellPixelH: cellPixelH}, nil
+}
+
+// pollable reopens f in non-blocking mode, so that Close interrupts a pending
+// Read. The pty package leaves f in blocking mode, where Close has no effect
+// until every process has let go of the terminal. If the system cannot poll
+// the terminal, f is returned as it is.
+func pollable(f *os.File) *os.File {
+	fd, err := unix.FcntlInt(f.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		return f
+	}
+	err = unix.SetNonblock(fd, true)
+	p := os.NewFile(uintptr(fd), f.Name())
+	if err != nil || p.SetDeadline(time.Time{}) != nil {
+		_ = unix.SetNonblock(fd, false) // both descriptors share the mode
+		_ = p.Close()
+		return f
+	}
+	_ = f.Close()
+	return p
 }
 
 // Read reads from the PTY output.
@@ -75,12 +97,15 @@ func (p *PtySession) Resize(rows, cols uint16) error {
 	})
 }
 
-// Close terminates the PTY session.
+// Close terminates the PTY session. Closing the terminal sends the program a
+// hangup, which a shell passes on to its background jobs, so it is killed only
+// if it ignores that. Shells and editors exit within milliseconds.
 func (p *PtySession) Close() error {
 	_ = p.file.Close()
 	if p.cmd.Process != nil {
-		_ = p.cmd.Process.Kill()
+		kill := time.AfterFunc(250*time.Millisecond, func() { _ = p.cmd.Process.Kill() })
 		_, _ = p.cmd.Process.Wait()
+		kill.Stop()
 	}
 	return nil
 }

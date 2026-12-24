@@ -408,10 +408,10 @@ func (t *Terminal) ReadPtyLoop() error {
 // While the emulator is behind, ReadOnce blocks, and with it the program that
 // prints. It returns an error only after the emulator has processed all output.
 func (t *Terminal) ReadOnce(buf []byte) (int, error) {
+	n, err := t.pty.Read(buf)
 	if t.IsClosed() {
 		return 0, io.EOF
 	}
-	n, err := t.pty.Read(buf)
 	if n > 0 {
 		select {
 		case t.emuCh <- bytes.Clone(buf[:n]):

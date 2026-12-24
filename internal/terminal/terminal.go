@@ -1066,183 +1066,161 @@ func (t *Terminal) safeEmuWrite(data []byte) {
 
 	if apcFn != nil {
 		segments, trailing := t.extractKittyAPCs(data)
-		if len(segments) > 0 {
-			for _, seg := range segments {
-				if len(seg.DataBefore) > 0 {
-					t.feedEmuData(seg.DataBefore)
-				}
-				if seg.Cmd != nil {
-					result := apcFn(seg.Cmd, seg.RawData)
-					// When a Kitty image is placed with C=0 (default), the real
-					// terminal advances the cursor past the image. Since we strip
-					// the APC, the emulator cursor stays put. Inject newlines to
-					// match real terminal behavior — otherwise the next prompt
-					// appears under the image instead of below it.
-					if result != nil && result.Rows > 0 && result.CursorMove != 1 {
-						posBefore := t.emu.CursorPosition()
-						t.mu.Lock()
-						scrollBefore := t.scrollLen
-						t.mu.Unlock()
+		for _, seg := range segments {
+			t.feedSixel(seg.DataBefore)
+			if seg.Cmd != nil {
+				result := apcFn(seg.Cmd, seg.RawData)
+				// When a Kitty image is placed with C=0 (default), the real
+				// terminal advances the cursor past the image. Since we strip
+				// the APC, the emulator cursor stays put. Inject newlines to
+				// match real terminal behavior — otherwise the next prompt
+				// appears under the image instead of below it.
+				if result != nil && result.Rows > 0 && result.CursorMove != 1 {
+					posBefore := t.emu.CursorPosition()
+					t.mu.Lock()
+					scrollBefore := t.scrollLen
+					t.mu.Unlock()
 
-						var nl []byte
-						for i := 0; i < min(result.Rows, 4096); i++ {
-							nl = append(nl, '\n')
-						}
-						// Reset cursor X to column 0, matching real terminal behavior
-						// after image placement. Without this, the prompt appears
-						// centered under the image instead of at the left margin.
-						nl = append(nl, '\r')
-						t.feedEmuData(nl)
-
-						posAfter := t.emu.CursorPosition()
-						t.mu.Lock()
-						scrollAfter := t.scrollLen
-						t.mu.Unlock()
-						kittyPassDbg("cursor injection: %d newlines, cursor (%d,%d)->(%d,%d), scrollback %d->%d",
-							result.Rows, posBefore.X, posBefore.Y, posAfter.X, posAfter.Y, scrollBefore, scrollAfter)
+					var nl []byte
+					for i := 0; i < min(result.Rows, 4096); i++ {
+						nl = append(nl, '\n')
 					}
+					// Reset cursor X to column 0, matching real terminal behavior
+					// after image placement. Without this, the prompt appears
+					// centered under the image instead of at the left margin.
+					nl = append(nl, '\r')
+					t.feedEmuData(nl)
+
+					posAfter := t.emu.CursorPosition()
+					t.mu.Lock()
+					scrollAfter := t.scrollLen
+					t.mu.Unlock()
+					kittyPassDbg("cursor injection: %d newlines, cursor (%d,%d)->(%d,%d), scrollback %d->%d",
+						result.Rows, posBefore.X, posBefore.Y, posAfter.X, posAfter.Y, scrollBefore, scrollAfter)
 				}
 			}
-			if len(trailing) > 0 {
-				t.feedEmuData(trailing)
-			}
-			return
 		}
-		// No APCs found — trailing is the full data, fall through.
 		data = trailing
 	}
+	t.feedSixel(data)
+}
 
-	// Extract image sequences (sixel DCS or iTerm2 OSC). Same interleaving
-	// pattern as Kitty APCs: feed data before each image to the emulator first,
-	// then fire the image callback, then advance the emulator cursor.
-	//
-	// Cursor advancement uses newlines (\n) — they scroll at the bottom
-	// margin like a real terminal would after sixel rendering. CUD (CSI B)
-	// stops at the bottom margin WITHOUT scrolling, which prevents text
-	// from moving up to make room for the image.
-	t.mu.Lock()
-	imgFn := t.onImageGraphics
-	t.mu.Unlock()
-
-	if imgFn != nil {
-		// Try sixel DCS extraction
-		sixelSegs, sixelTrailing := t.extractSixelDCS(data)
-		if len(sixelSegs) > 0 {
-			for _, seg := range sixelSegs {
-				if len(seg.DataBefore) > 0 {
-					t.feedEmuData(seg.DataBefore)
-				}
-				cpH := t.cellPixelH
-				if cpH <= 0 {
-					cpH = 16 // reasonable default cell height in pixels
-				}
-				cellRows := min(4096, max(0, (seg.PixelRows+cpH-1)/cpH))
-
-				imagePassDbg("safeEmuWrite: sixel seg pixelRows=%d cpH=%d cellRows=%d rawLen=%d",
-					seg.PixelRows, cpH, cellRows, len(seg.RawDCS))
-				imgFn(seg.RawDCS, ImageFormatSixel, 0)
-				if cellRows > 0 {
-					advance := make([]byte, cellRows+1)
-					for i := 0; i < cellRows; i++ {
-						advance[i] = '\n'
-					}
-					advance[cellRows] = '\r'
-					t.feedEmuData(advance)
-				}
-			}
-			if len(sixelTrailing) > 0 {
-				t.feedEmuData(sixelTrailing)
-			}
-			return
-		}
-
-		// Try iTerm2 OSC extraction (File=, MultipartFile=, FilePart=, FileEnd)
-		iterm2Segs, iterm2Trailing := t.extractIterm2OSC(sixelTrailing)
-		if len(iterm2Segs) > 0 {
-			for _, seg := range iterm2Segs {
-				if len(seg.DataBefore) > 0 {
-					t.feedEmuData(seg.DataBefore)
-				}
-				if seg.IsMultipart {
-					// FilePart/FileEnd: forward raw without cursor injection.
-					imagePassDbg("safeEmuWrite: iterm2 multipart chunk len=%d", len(seg.RawOSC))
-					imgFn(seg.RawOSC, ImageFormatIterm2, 0)
-				} else {
-					// File= or MultipartFile=: constrain width AND height
-					// to fit within the guest terminal so the host terminal
-					// doesn't scroll when rendering the image (which would
-					// corrupt the entire viewport in a composited WM).
-					// Use placement tracking (cellRows > 0) so that
-					// RefreshAllImages positions the image inside the
-					// correct window via CUP. Without this, the image
-					// renders wherever BT's host cursor happens to be.
-					cols := t.emu.Width()
-					rows := t.emu.Height()
-					constrained := constrainIterm2Width(seg.RawOSC, cols, t.cellPixelW)
-					cellRows := estimateIterm2CellRows(seg.RawOSC, cols, t.cellPixelW, t.cellPixelH)
-					if cellRows <= 0 {
-						cellRows = 1
-					}
-
-					// Clamp cellRows to available space from cursor to
-					// bottom of terminal. Without this, large images
-					// (e.g. yazi previews) cause excessive scrolling in
-					// both the guest emulator and the host terminal.
-					cy := t.emu.CursorPosition().Y
-					availRows := rows - cy
-					if availRows < 1 {
-						availRows = 1
-					}
-					heightClamped := false
-					if cellRows > availRows {
-						imagePassDbg("safeEmuWrite: iterm2 clamping cellRows %d → %d (curY=%d rows=%d)",
-							cellRows, availRows, cy, rows)
-						cellRows = availRows
-						heightClamped = true
-					}
-
-					// Add explicit height param only when the image was
-					// clamped — avoids scaling small images UP to fill
-					// the available space (which causes distortion).
-					if heightClamped {
-						constrained = constrainIterm2Height(constrained, cellRows)
-					}
-
-					imagePassDbg("safeEmuWrite: iterm2 image len=%d cols=%d cellRows=%d curY=%d",
-						len(seg.RawOSC), cols, cellRows, cy)
-					imgFn(constrained, ImageFormatIterm2, cellRows)
-					if cellRows > 0 {
-						advance := make([]byte, cellRows+1)
-						for i := 0; i < cellRows; i++ {
-							advance[i] = '\n'
-						}
-						advance[cellRows] = '\r'
-						t.feedEmuData(advance)
-					}
-				}
-			}
-			if len(iterm2Trailing) > 0 {
-				t.feedEmuData(iterm2Trailing)
-			}
-			return
-		}
-
-		data = iterm2Trailing
-	} else {
-		imagePassDbg("safeEmuWrite: imgFn is nil, image extraction skipped (dataLen=%d)", len(data))
-	}
-
+// feedSixel takes the sixel images out of data and passes the text around them
+// on. Same interleaving pattern as Kitty APCs: feed data before each image to
+// the emulator first, then fire the image callback, then advance the emulator
+// cursor.
+//
+// Cursor advancement uses newlines (\n) — they scroll at the bottom
+// margin like a real terminal would after sixel rendering. CUD (CSI B)
+// stops at the bottom margin WITHOUT scrolling, which prevents text
+// from moving up to make room for the image.
+func (t *Terminal) feedSixel(data []byte) {
 	if len(data) == 0 {
 		return
 	}
+	t.mu.Lock()
+	imgFn := t.onImageGraphics
+	t.mu.Unlock()
+	if imgFn == nil {
+		imagePassDbg("feedSixel: imgFn is nil, image extraction skipped (dataLen=%d)", len(data))
+		t.feedEmuData(data)
+		return
+	}
 
-	t.feedEmuData(data)
+	segments, trailing := t.extractSixelDCS(data)
+	for _, seg := range segments {
+		t.feedIterm2(seg.DataBefore, imgFn)
+		cpH := t.cellPixelH
+		if cpH <= 0 {
+			cpH = 16 // reasonable default cell height in pixels
+		}
+		cellRows := min(4096, max(0, (seg.PixelRows+cpH-1)/cpH))
+
+		imagePassDbg("feedSixel: pixelRows=%d cpH=%d cellRows=%d rawLen=%d",
+			seg.PixelRows, cpH, cellRows, len(seg.RawDCS))
+		imgFn(seg.RawDCS, ImageFormatSixel, 0)
+		t.advancePastImage(cellRows)
+	}
+	t.feedIterm2(trailing, imgFn)
+}
+
+// feedIterm2 takes the iTerm2 images (File=, MultipartFile=, FilePart=, FileEnd)
+// out of data and feeds the text around them to the emulator.
+func (t *Terminal) feedIterm2(data []byte, imgFn func([]byte, ImageFormat, int) int) {
+	if len(data) == 0 {
+		return
+	}
+	segments, trailing := t.extractIterm2OSC(data)
+	for _, seg := range segments {
+		t.feedEmuData(seg.DataBefore)
+		if seg.IsMultipart {
+			// FilePart/FileEnd: forward raw without cursor injection.
+			imagePassDbg("feedIterm2: multipart chunk len=%d", len(seg.RawOSC))
+			imgFn(seg.RawOSC, ImageFormatIterm2, 0)
+			continue
+		}
+		// File= or MultipartFile=: constrain width AND height
+		// to fit within the guest terminal so the host terminal
+		// doesn't scroll when rendering the image (which would
+		// corrupt the entire viewport in a composited WM).
+		// Use placement tracking (cellRows > 0) so that
+		// RefreshAllImages positions the image inside the
+		// correct window via CUP. Without this, the image
+		// renders wherever BT's host cursor happens to be.
+		cols := t.emu.Width()
+		rows := t.emu.Height()
+		constrained := constrainIterm2Width(seg.RawOSC, cols, t.cellPixelW)
+		cellRows := estimateIterm2CellRows(seg.RawOSC, cols, t.cellPixelW, t.cellPixelH)
+		if cellRows <= 0 {
+			cellRows = 1
+		}
+
+		// Clamp cellRows to available space from cursor to
+		// bottom of terminal. Without this, large images
+		// (e.g. yazi previews) cause excessive scrolling in
+		// both the guest emulator and the host terminal.
+		cy := t.emu.CursorPosition().Y
+		availRows := rows - cy
+		if availRows < 1 {
+			availRows = 1
+		}
+		heightClamped := false
+		if cellRows > availRows {
+			imagePassDbg("feedIterm2: clamping cellRows %d → %d (curY=%d rows=%d)",
+				cellRows, availRows, cy, rows)
+			cellRows = availRows
+			heightClamped = true
+		}
+
+		// Add explicit height param only when the image was
+		// clamped — avoids scaling small images UP to fill
+		// the available space (which causes distortion).
+		if heightClamped {
+			constrained = constrainIterm2Height(constrained, cellRows)
+		}
+
+		imagePassDbg("feedIterm2: image len=%d cols=%d cellRows=%d curY=%d",
+			len(seg.RawOSC), cols, cellRows, cy)
+		imgFn(constrained, ImageFormatIterm2, cellRows)
+		t.advancePastImage(cellRows)
+	}
+	t.feedEmuData(trailing)
+}
+
+// advancePastImage moves the emulator cursor to the line below an image.
+func (t *Terminal) advancePastImage(rows int) {
+	if rows > 0 {
+		t.feedEmuData([]byte(strings.Repeat("\n", rows) + "\r"))
+	}
 }
 
 // feedEmuData writes data to the emulator with screen-clear detection and
 // scrollback capture. Extracted from safeEmuWrite so it can be called for
 // each segment between APC sequences.
 func (t *Terminal) feedEmuData(data []byte) {
+	if len(data) == 0 {
+		return
+	}
 	// Detect screen clear sequences (CSI 2J or CSI 3J) and notify for
 	// Kitty graphics cleanup. The `clear` command and Ctrl+L send these.
 	if bytes.Contains(data, []byte("\x1b[2J")) || bytes.Contains(data, []byte("\x1b[3J")) {

@@ -161,3 +161,38 @@ func TestTextBeforeUnfinishedSequenceIsShownAtOnce(t *testing.T) {
 		t.Errorf("after a held ESC: screen %q", screenText(term))
 	}
 }
+
+func TestSeveralImagesInOneRead(t *testing.T) {
+	images := []struct{ kind, seq string }{
+		{"kitty", "\x1b_Ga=t,i=7;aGVsbG8=\x1b\\"},
+		{"sixel", "\x1bPq~~\x1b\\"},
+		{"iterm2", "\x1b]1337;File=inline=1:aGVsbG8=\x07"},
+	}
+	for n := range 27 {
+		order := []int{n / 9, n / 3 % 3, n % 3}
+		term := childlessTerminal(t, 40, 6)
+		var got []string
+		// Each image is logged with the text that was on the screen when it came.
+		log := func(kind string) {
+			got = append(got, strings.ReplaceAll(screenText(term), "|", "")+" "+kind)
+		}
+		term.SetOnKittyGraphics(func(*KittyCommand, []byte) *PlacementResult { log("kitty"); return nil })
+		term.SetOnImageGraphics(func(_ []byte, format ImageFormat, _ int) int {
+			log(map[ImageFormat]string{ImageFormatSixel: "sixel", ImageFormatIterm2: "iterm2"}[format])
+			return 0
+		})
+		stream, text := "", ""
+		var want []string
+		for i, image := range order {
+			text += string(rune('a' + i))
+			stream += string(rune('a'+i)) + images[image].seq
+			want = append(want, text+" "+images[image].kind)
+		}
+		term.safeEmuWrite([]byte(stream + "end"))
+		log("end")
+		want = append(want, text+"end end")
+		if strings.Join(got, ", ") != strings.Join(want, ", ") {
+			t.Errorf("got  %q\nwant %q", got, want)
+		}
+	}
+}

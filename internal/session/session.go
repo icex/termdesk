@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/icex/termdesk/internal/fileutil"
 	"golang.org/x/sys/unix"
 )
 
@@ -120,26 +121,15 @@ func ListSessions() ([]SessionInfo, error) {
 			continue
 		}
 		name := strings.TrimSuffix(e.Name(), ".sock")
-		sockPath := filepath.Join(dir, e.Name())
-		pidPath := filepath.Join(dir, name+".pid")
-
-		pid := readPid(pidPath)
-		if pid > 0 && !processAlive(pid) {
-			os.Remove(sockPath)
-			os.Remove(pidPath)
-			continue
-		}
-
-		if pid <= 0 || !socketPresent(sockPath) {
-			os.Remove(sockPath)
-			os.Remove(pidPath)
+		pid := runningServer(name)
+		if pid == 0 {
 			continue
 		}
 
 		sessions = append(sessions, SessionInfo{
 			Name: name,
 			Pid:  pid,
-			Sock: sockPath,
+			Sock: filepath.Join(dir, e.Name()),
 		})
 	}
 	return sessions, nil
@@ -147,19 +137,37 @@ func ListSessions() ([]SessionInfo, error) {
 
 // SessionExists checks if a named session is running.
 func SessionExists(name string) bool {
-	if validateSocketDir() != nil {
-		return false
+	return validateSocketDir() == nil && runningServer(name) > 0
+}
+
+// runningServer returns the pid of a session's server, or 0 if the session is
+// not running. It removes what a killed server has left behind.
+func runningServer(name string) int {
+	sockPath, pidPath := SocketPath(name), PidPath(name)
+	if pid := serverPid(name); pid > 0 && socketPresent(sockPath) {
+		return pid
 	}
-	sockPath := SocketPath(name)
-	pidPath := PidPath(name)
-	pid := readPid(pidPath)
-	if pid > 0 && processAlive(pid) && socketPresent(sockPath) {
-		return true
+	// A socket without a pid file may belong to a server that is just starting.
+	stale := func() bool { return readPid(pidPath) > 0 && serverPid(name) == 0 }
+	if stale() {
+		fileutil.WithLock(sockPath, func() error {
+			if stale() { // unless a new server has taken over meanwhile
+				os.Remove(sockPath)
+				os.Remove(pidPath)
+			}
+			return nil
+		})
 	}
-	// Clean up stale files
-	os.Remove(sockPath)
-	os.Remove(pidPath)
-	return false
+	return 0
+}
+
+// serverPid returns the pid of a session's server, or 0 if it is not running.
+func serverPid(name string) int {
+	pid := readPid(PidPath(name))
+	if pid <= 0 || !processAlive(pid) {
+		return 0
+	}
+	return pid
 }
 
 func readPid(path string) int {

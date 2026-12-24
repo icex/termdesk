@@ -22,6 +22,26 @@ func shortTempDir(t *testing.T) string {
 	return dir
 }
 
+// writeSessionFiles creates the socket of a session that nobody listens on
+// and, unless pid is 0, its pid file.
+func writeSessionFiles(t *testing.T, name string, pid int) {
+	t.Helper()
+	if err := EnsureSocketDir(); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: SocketPath(name), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.SetUnlinkOnClose(false)
+	ln.Close()
+	if pid != 0 {
+		if err := os.WriteFile(PidPath(name), []byte(strconv.Itoa(pid)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestSocketDir(t *testing.T) {
 	dir := SocketDir()
 	if dir == "" {
@@ -236,10 +256,10 @@ func TestListSessionsCleansStaleDeadSocket(t *testing.T) {
 
 	t.Setenv("XDG_RUNTIME_DIR", tmp)
 
-	// Create a .sock file (regular file, not a real socket) with no PID file.
-	// The process check is skipped (pid=0), but socketAlive will fail.
+	// A socket path that is not a socket, with the pid of a dead process.
 	sockPath := filepath.Join(sockDir, "dead.sock")
 	os.WriteFile(sockPath, []byte{}, 0o600)
+	os.WriteFile(filepath.Join(sockDir, "dead.pid"), []byte("999999999"), 0o600)
 
 	sessions, err := ListSessions()
 	if err != nil {
@@ -418,6 +438,36 @@ func TestSessionExistsCleansStaleSocket(t *testing.T) {
 	}
 	if _, err := os.Stat(pidPath); !os.IsNotExist(err) {
 		t.Error("stale .pid should have been removed by SessionExists")
+	}
+}
+
+// A server listens before it writes its pid file. Looking for it in between
+// must not take its socket away.
+func TestStartingServerKeepsItsSocket(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", shortTempDir(t))
+	writeSessionFiles(t, "new", 0)
+	if SessionExists("new") {
+		t.Error("session without a pid file reported as running")
+	}
+	if sessions, err := ListSessions(); err != nil || len(sessions) != 0 {
+		t.Errorf("ListSessions = %v, %v, want none", sessions, err)
+	}
+	if !socketPresent(SocketPath("new")) {
+		t.Error("the socket of a starting server was removed")
+	}
+}
+
+// The pid file of a server that has lost its socket is still needed to end it.
+func TestServerWithoutSocketKeepsItsPidFile(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", shortTempDir(t))
+	pid := os.Getpid()
+	writeSessionFiles(t, "lost", pid)
+	os.Remove(SocketPath("lost"))
+	if SessionExists("lost") {
+		t.Error("session without a socket reported as running")
+	}
+	if got := readPid(PidPath("lost")); got != pid {
+		t.Errorf("pid file now has %d, want %d", got, pid)
 	}
 }
 

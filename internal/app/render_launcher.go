@@ -66,7 +66,7 @@ func RenderLauncher(buf *Buffer, l *launcher.Launcher, theme config.Theme) {
 	searchStr := searchStyle.Render(" " + queryDisplay)
 
 	// Results
-	maxResults := min(launcher.VisibleRows, len(l.Results))
+	maxResults := min(l.Rows, len(l.Results))
 	textResultW := innerW - hPad - 2
 	var resultLines []string
 	if maxResults == 0 {

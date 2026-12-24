@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,13 +18,8 @@ import (
 // programs in PATH.
 func openLauncher(t *testing.T, programs ...string) Model {
 	t.Helper()
-	bin := t.TempDir()
-	for _, name := range programs {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", bin)
+	t.Setenv("PATH", t.TempDir())
+	installPrograms(t, programs...)
 
 	m := setupReadyModel()
 	t.Cleanup(m.closeAllTerminals)
@@ -32,6 +28,15 @@ func openLauncher(t *testing.T, programs ...string) Model {
 	m = press(m, tea.Key{Code: tea.KeySpace, Mod: tea.ModCtrl})
 	ret, _ := m.Update(launcher.ScanExecIndex()())
 	return ret.(Model)
+}
+
+func installPrograms(t *testing.T, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(os.Getenv("PATH"), name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func press(m Model, key tea.Key) Model {
@@ -80,6 +85,22 @@ func TestLauncherEnterRunsTypedText(t *testing.T) {
 	}
 }
 
+func TestLauncherFindsProgramsInstalledLater(t *testing.T) {
+	m := openLauncher(t, "cargo")
+	m = press(m, tea.Key{Code: tea.KeyEscape})
+	installPrograms(t, "rg")
+
+	ret, scan := m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Mod: tea.ModCtrl})
+	if scan == nil {
+		t.Fatal("opening the launcher again does not look for new programs")
+	}
+	ret, _ = ret.Update(scan())
+	m = typeText(ret.(Model), "rg")
+	if got := m.launcher.SelectedEntry(); got == nil || got.Command != "rg" {
+		t.Errorf("typing %q selects %+v", "rg", got)
+	}
+}
+
 // scrolledLauncher returns a model whose launcher lists app00 to app19 with
 // app12 selected, which is past the rows that fit.
 func scrolledLauncher(t *testing.T) Model {
@@ -114,12 +135,15 @@ func shownApps(m Model) (rows map[int]string, highlighted string) {
 
 func TestLauncherListFollowsSelection(t *testing.T) {
 	m := scrolledLauncher(t)
-	for _, key := range []rune{tea.KeyDown, tea.KeyUp} {
-		for range 21 { // around both ends
-			m = press(m, tea.Key{Code: key})
-			rows, highlighted := shownApps(m)
-			if want := m.launcher.SelectedEntry().Name; highlighted != want || len(rows) != 8 {
-				t.Fatalf("%s is selected, but %q is highlighted in %v", want, highlighted, rows)
+	for height := 40; height > 8; height -= 5 { // the list starts on row 8
+		m = resizeTo(m, 120, height)
+		for _, key := range []rune{tea.KeyDown, tea.KeyUp} {
+			for range 21 { // around both ends
+				rows, highlighted := shownApps(m)
+				if want := m.launcher.SelectedEntry().Name; highlighted != want || len(rows) != min(8, height-8) {
+					t.Fatalf("height %d: %s is selected, but %q is highlighted in %v", height, want, highlighted, rows)
+				}
+				m = press(m, tea.Key{Code: key})
 			}
 		}
 	}
@@ -163,6 +187,28 @@ func TestLauncherPinsHighlightedApp(t *testing.T) {
 	}
 	if m = press(m, pin); len(m.launcher.Favorites) != 0 {
 		t.Errorf("pinning twice leaves favorites %v", m.launcher.Favorites)
+	}
+}
+
+func TestLauncherKeepsSelectionWhenProgramsChange(t *testing.T) {
+	m := scrolledLauncher(t)
+	for range 7 {
+		m = press(m, tea.Key{Code: tea.KeyDown})
+	}
+	apps := m.launcher.ExecIndex
+	for _, tt := range []struct {
+		programs []string
+		want     string
+	}{
+		{slices.Concat([]string{"app"}, apps), "app19"},
+		{apps[4:], "app19"},
+		{apps[:12], "app00"}, // app19 is gone
+	} {
+		ret, _ := m.Update(launcher.ExecIndexReadyMsg(tt.programs))
+		m = ret.(Model)
+		if rows, highlighted := shownApps(m); highlighted != tt.want || len(rows) != 8 {
+			t.Errorf("with programs %v, %q is highlighted in %v, want %s", tt.programs, highlighted, rows, tt.want)
+		}
 	}
 }
 

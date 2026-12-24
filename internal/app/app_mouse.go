@@ -184,7 +184,7 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 			// Click inside launcher — check if on a result item
 			idx := m.launcherResultIdx(mouse.Y, ly)
 			if idx >= 0 {
-				m.launcher.SelectedIdx = idx
+				m.launcher.Select(idx)
 				entry := m.launcher.SelectedEntry()
 				m.launcher.Hide()
 				if entry != nil {
@@ -605,7 +605,7 @@ func (m Model) handleMouseMotion(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 		lx, ly, lw, lh := m.launcherBounds()
 		if mouse.X >= lx && mouse.X < lx+lw && mouse.Y >= ly && mouse.Y < ly+lh {
 			if idx := m.launcherResultIdx(mouse.Y, ly); idx >= 0 {
-				m.launcher.SelectedIdx = idx
+				m.launcher.Select(idx)
 			}
 		}
 		return m, nil
@@ -962,7 +962,7 @@ func (m Model) workspacePickerBounds() (x, y, w, h int) {
 // mouseY is the screen Y, boundsY is the launcher top edge.
 func (m Model) launcherResultIdx(mouseY, boundsY int) int {
 	relY := mouseY - boundsY - 7 // border(1) + 6 header lines
-	maxResults := min(launcher.VisibleRows, len(m.launcher.Results))
+	maxResults := min(m.launcher.Rows, len(m.launcher.Results))
 	if relY >= 0 && relY < maxResults {
 		return m.launcher.Scroll + relY
 	}
@@ -977,7 +977,7 @@ func (m Model) launcherBounds() (x, y, w, h int) {
 		boxW = m.width - 4
 	}
 	// Inner content lines: spacer, title, sep, search, sep, spacer, results..., spacer, sep, footer, spacer
-	maxResults := min(launcher.VisibleRows, len(m.launcher.Results))
+	maxResults := min(m.launcher.Rows, len(m.launcher.Results))
 	if maxResults == 0 {
 		maxResults = 1 // "No results" line
 	}

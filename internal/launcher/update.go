@@ -69,15 +69,17 @@ func (l *Launcher) MoveSelection(delta int) {
 	l.Select(idx)
 }
 
-// Select selects the result at idx and scrolls it into view.
+// SetRows sets how many results fit on the screen.
+func (l *Launcher) SetRows(fit int) {
+	l.Rows = max(1, min(fit, maxRows))
+	l.Select(l.SelectedIdx)
+}
+
+// Select selects the result at idx and scrolls just enough to show it.
 func (l *Launcher) Select(idx int) {
 	l.SelectedIdx = idx
-	if idx < l.Scroll {
-		l.Scroll = idx
-	}
-	if idx >= l.Scroll+VisibleRows {
-		l.Scroll = idx - VisibleRows + 1
-	}
+	end := len(l.Results) - l.Rows // scrolled to the last result
+	l.Scroll = max(0, idx-l.Rows+1, min(l.Scroll, idx, end))
 }
 
 // SelectedEntry returns the currently selected entry, or nil.
@@ -117,14 +119,7 @@ func (l *Launcher) ToggleFavorite() bool {
 		return false
 	}
 	l.Favorites[entry.Command] = true
-	l.updateResults()
-	// Favorites sort first, so the entry has moved: keep it selected.
-	for i, e := range l.Results {
-		if e.Command == entry.Command {
-			l.Select(i)
-			break
-		}
-	}
+	l.RefreshResults() // favorites sort first
 	return true
 }
 

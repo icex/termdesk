@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 
@@ -13,9 +14,10 @@ import (
 // ExecIndexReadyMsg is sent when the async PATH scan completes.
 type ExecIndexReadyMsg []string
 
-// NeedsExecScan returns true if the exec index hasn't been loaded or started.
+// NeedsExecScan returns true unless a scan is already running. A loaded index
+// is scanned again: programs come and go during a long session.
 func (l *Launcher) NeedsExecScan() bool {
-	return !l.execLoaded && !l.execLoading
+	return !l.execLoading
 }
 
 // MarkExecLoading marks the exec index as currently loading.
@@ -37,9 +39,15 @@ func ScanExecIndex() tea.Cmd {
 	}
 }
 
-// RefreshResults re-runs the result filter with the current query.
+// RefreshResults re-runs the result filter with the current query. The
+// selection stays on the first result or, if it was moved, on its entry.
 func (l *Launcher) RefreshResults() {
+	entry := l.SelectedEntry()
 	l.updateResults()
+	if entry != nil && l.SelectedIdx > 0 {
+		idx := slices.IndexFunc(l.Results, func(e AppEntry) bool { return e.Command == entry.Command })
+		l.Select(max(idx, 0))
+	}
 }
 
 func (l *Launcher) ensureExecIndex() {

@@ -227,6 +227,7 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.menuBar.SetWidth(msg.Width)
 		m.dock.SetWidth(msg.Width)
+		m.launcher.SetRows(msg.Height - 8) // the list starts on row 8
 		m.ready = true
 		// Resize quake terminal to match new screen size
 		if m.quakeTerminal != nil && m.quakeVisible {

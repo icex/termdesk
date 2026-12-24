@@ -2,8 +2,8 @@ package launcher
 
 import "github.com/icex/termdesk/internal/apps/registry"
 
-// VisibleRows is how many results are shown at once.
-const VisibleRows = 8
+// maxRows is how many results are shown at once on a screen with enough room.
+const maxRows = 8
 
 // AppEntry represents a launchable application.
 type AppEntry struct {
@@ -22,6 +22,7 @@ type Launcher struct {
 	Results      []AppEntry
 	SelectedIdx  int
 	Scroll       int // index of the first visible result
+	Rows         int // how many results are shown at once
 	Width        int
 	Height       int
 	RecentApps   []string        // last 5 launched app commands
@@ -48,6 +49,7 @@ func New(entries []registry.RegistryEntry) *Launcher {
 	}
 	l := &Launcher{
 		Registry:  reg,
+		Rows:      maxRows,
 		Favorites: make(map[string]bool),
 	}
 	l.updateResults()

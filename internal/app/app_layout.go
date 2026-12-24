@@ -14,8 +14,9 @@ import (
 )
 
 // sanitizeTitle strips invisible Unicode characters (variation selectors,
-// zero-width joiners/spaces, BOM) from a window title. Keeps all visible
-// characters including Unicode symbols like ✳ and braille patterns.
+// zero-width joiners/spaces, BOM) from a window title and puts it on one line.
+// Keeps all visible characters including Unicode symbols like ✳ and braille
+// patterns. The result is empty when nothing is visible.
 func sanitizeTitle(s string) string {
 	var b strings.Builder
 	for _, r := range s {
@@ -26,16 +27,14 @@ func sanitizeTitle(s string) string {
 			continue
 		case r == '\uFEFF': // BOM / zero-width no-break space
 			continue
-		case !unicode.IsPrint(r) && !unicode.IsSpace(r): // non-printable
+		case unicode.IsSpace(r):
+			r = ' '
+		case !unicode.IsPrint(r):
 			continue
 		}
 		b.WriteRune(r)
 	}
-	result := strings.TrimSpace(b.String())
-	if result == "" {
-		return s
-	}
-	return result
+	return strings.TrimSpace(b.String())
 }
 
 // isLocalShellTitle returns true if the title looks like a local shell prompt
@@ -421,8 +420,8 @@ func (m *Model) updateDockRunning() {
 			continue
 		}
 		if term, ok := m.terminals[w.ID]; ok {
-			if vtTitle := term.Title(); vtTitle != "" && !isLocalShellTitle(vtTitle) {
-				w.Title = sanitizeTitle(vtTitle)
+			if vtTitle := sanitizeTitle(term.Title()); vtTitle != "" && !isLocalShellTitle(vtTitle) {
+				w.Title = vtTitle
 			}
 		}
 	}

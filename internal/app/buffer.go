@@ -14,6 +14,12 @@ import (
 	"github.com/mattn/go-runewidth"
 )
 
+func init() {
+	// Box-drawing characters take one column in the grid, the emulator and
+	// Lip Gloss. Runewidth would count two in Chinese, Japanese and Korean locales.
+	runewidth.DefaultCondition.EastAsianWidth = false
+}
+
 // bufferPool reuses Buffer allocations across frames.
 var bufferPool = sync.Pool{}
 

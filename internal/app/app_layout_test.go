@@ -3062,6 +3062,8 @@ func TestSanitizeTitle(t *testing.T) {
 		{"braille kept", "⠂ thinking", "⠂ thinking"},
 		{"unicode letters kept", "日本語タイトル", "日本語タイトル"},
 		{"unicode punctuation kept", "title — dash", "title — dash"},
+		{"multi-line command", "for i in 1 2; do\n\techo $i\ndone", "for i in 1 2; do  echo $i done"},
+		{"nothing visible", "\x1b\u200b\n", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -2,10 +2,13 @@ package app
 
 import (
 	"image/color"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/icex/termdesk/internal/clipboard"
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/pkg/geometry"
@@ -589,5 +592,37 @@ func TestClipboardHistoryShowsTextWithTerminalQueries(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("rendering the clipboard history hangs")
+	}
+}
+
+// A row that does not fill its columns exactly displaces everything after it.
+func TestBufferToStringKeepsRowsAligned(t *testing.T) {
+	for _, ch := range []rune{0, '\t', '\n', '\r', 0x1b, 0x7f, 0x9b, '\u0301', '\u200b'} {
+		buf := NewBuffer(4, 2, "")
+		buf.SetString(0, 0, "a"+string(ch)+"bc", "", "")
+		if got := ansi.Strip(BufferToString(buf)); got != "a bc\n    " {
+			t.Errorf("%q: got %q", ch, got)
+		}
+	}
+	buf := NewBuffer(4, 1, "")
+	buf.SetString(3, 0, "界", "", "")
+	if got := ansi.Strip(BufferToString(buf)); got != "    " {
+		t.Errorf("wide character at the edge: got %q", got)
+	}
+}
+
+func TestBorderWidthDoesNotDependOnLocale(t *testing.T) {
+	if os.Getenv("LC_ALL") != "ja_JP.UTF-8" {
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+		cmd.Env = append(os.Environ(), "LC_ALL=ja_JP.UTF-8")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return
+	}
+	buf := NewBuffer(4, 1, "")
+	buf.SetString(0, 0, "┌──┐", "", "")
+	if got := ansi.Strip(BufferToString(buf)); got != "┌──┐" {
+		t.Errorf("got %q", got)
 	}
 }

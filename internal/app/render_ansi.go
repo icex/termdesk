@@ -568,9 +568,21 @@ func BufferToString(buf *Buffer) string {
 				firstCell = false
 			}
 
+			// Control characters, lone combining marks and wide characters cut by
+			// the right edge would displace the rest of the frame.
+			var displayW int
 			if cell.Content != "" {
-				sb.WriteString(cell.Content)
+				displayW = runewidth.StringWidth(cell.Content)
 			} else {
+				displayW = runewidth.RuneWidth(cell.Char)
+			}
+			switch {
+			case displayW == 0 || x+displayW > buf.Width:
+				sb.WriteByte(' ')
+				displayW = 1
+			case cell.Content != "":
+				sb.WriteString(cell.Content)
+			default:
 				sb.WriteRune(cell.Char)
 			}
 
@@ -579,12 +591,6 @@ func BufferToString(buf *Buffer) string {
 			advance := int(cell.Width)
 			if advance < 1 {
 				advance = 1
-			}
-			var displayW int
-			if cell.Content != "" {
-				displayW = runewidth.StringWidth(cell.Content)
-			} else {
-				displayW = runewidth.RuneWidth(cell.Char)
 			}
 			if displayW > advance {
 				advance = displayW

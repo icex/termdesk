@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/term"
 	"github.com/icex/termdesk/internal/logging"
@@ -813,7 +814,9 @@ func (t *Terminal) extractSixelDCS(data []byte) (segments []sixelDCSSegment, tra
 		isDCS7 := data[i] == '\x1b' && i+1 < len(data) && data[i+1] == 'P'
 		isDCS8 := data[i] == 0x90
 		if !isDCS7 && !isDCS8 {
-			i++
+			// Step over whole characters: 0x90 is part of many, such as U+2190.
+			_, size := utf8.DecodeRune(data[i:])
+			i += size
 			continue
 		}
 
@@ -846,6 +849,10 @@ func (t *Terminal) extractSixelDCS(data []byte) (segments []sixelDCSSegment, tra
 		// Find ST: ESC \ (7-bit) or 0x9C (8-bit C1)
 		found := false
 		for k := sixelDataStart; k < len(data); k++ {
+			if _, size := utf8.DecodeRune(data[k:]); size > 1 {
+				k += size - 1
+				continue
+			}
 			var rawDCS []byte
 			if data[k] == '\x1b' && k+1 < len(data) && data[k+1] == '\\' {
 				rawDCS = data[dcsStart : k+2] // 7-bit ST

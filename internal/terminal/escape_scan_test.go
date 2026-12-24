@@ -46,3 +46,48 @@ func TestTitleComesBackAfterFullScreenProgram(t *testing.T) {
 		t.Fatalf("title after vim: %q, want %q", term.Title(), "shell")
 	}
 }
+
+// screenText joins the non-empty rows of the screen with "|".
+func screenText(term *Terminal) string {
+	var rows []string
+	for _, row := range strings.Split(term.CaptureBufferText(), "\n") {
+		if row = strings.TrimRight(row, " "); row != "" {
+			rows = append(rows, row)
+		}
+	}
+	return strings.Join(rows, "|")
+}
+
+func TestCharactersEndingIn0x90AreNotSixel(t *testing.T) {
+	// The last UTF-8 byte of all these characters is 90, the 8-bit DCS.
+	for _, text := range []string{"←q quit", "═q", "▐0;1q bar", "Аq", "x 😐q"} {
+		stream := text + "\r\nnext line"
+		for split := 0; split < len(stream); split++ {
+			term := childlessTerminal(t, 40, 4)
+			images := 0
+			term.SetOnImageGraphics(func([]byte, ImageFormat, int) int { images++; return 0 })
+			term.safeEmuWrite([]byte(stream[:split]))
+			term.safeEmuWrite([]byte(stream[split:]))
+			if got := strings.ReplaceAll(screenText(term), "😐 ", "😐"); got != text+"|next line" || images != 0 {
+				t.Fatalf("%q split %d: screen %q, %d images", text, split, got, images)
+			}
+		}
+	}
+}
+
+func TestCharactersContaining0x9CDoNotEndSixel(t *testing.T) {
+	const stream = "\x1bPq~~✳~“~\x1b\\after"
+	for split := 0; split < len(stream); split++ {
+		term := childlessTerminal(t, 40, 4)
+		var images []string
+		term.SetOnImageGraphics(func(raw []byte, _ ImageFormat, _ int) int {
+			images = append(images, string(raw))
+			return 0
+		})
+		term.safeEmuWrite([]byte(stream[:split]))
+		term.safeEmuWrite([]byte(stream[split:]))
+		if len(images) != 1 || images[0] != strings.TrimSuffix(stream, "after") || screenText(term) != "after" {
+			t.Fatalf("split %d: images %q, screen %q", split, images, screenText(term))
+		}
+	}
+}

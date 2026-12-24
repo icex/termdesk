@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"charm.land/cvt"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -91,6 +92,8 @@ type Terminal struct {
 	// Cell pixel dimensions — for CSI 14t/16t/18t query responses and PTY pixel size.
 	cellPixelW int // cell width in pixels
 	cellPixelH int // cell height in pixels
+
+	heldTail []byte // end of the last read, incomplete until the next one (emuWriteLoop only)
 
 	// Kitty graphics passthrough — intercepts APC sequences from child apps.
 	onKittyGraphics func(cmd *KittyCommand, rawData []byte) *PlacementResult
@@ -433,6 +436,36 @@ func (t *Terminal) ReadOnce(buf []byte) (int, error) {
 		<-t.emuWriteDone
 	}
 	return n, err
+}
+
+// holdIncomplete adds what the previous read left unfinished to data, and holds
+// back a new unfinished tail. The emulator could not show those bytes yet either.
+// Only called from emuWriteLoop (single goroutine).
+func (t *Terminal) holdIncomplete(data []byte) []byte {
+	if len(t.heldTail) > 0 {
+		data = append(t.heldTail, data...)
+		t.heldTail = nil
+	}
+	if n := incompleteTail(data); n > 0 {
+		t.heldTail = bytes.Clone(data[len(data)-n:])
+		data = data[:len(data)-n]
+	}
+	return data
+}
+
+// incompleteTail returns how many bytes at the end of data the scanners cannot
+// judge yet: part of a UTF-8 character, whose last byte may look like an 8-bit
+// control.
+func incompleteTail(data []byte) int {
+	for n := 1; n < utf8.UTFMax && n <= len(data); n++ {
+		if tail := data[len(data)-n:]; utf8.RuneStart(tail[0]) {
+			if !utf8.FullRune(tail) {
+				return n
+			}
+			break
+		}
+	}
+	return 0
 }
 
 // OSC 667 markers for app state protocol.
@@ -1005,6 +1038,7 @@ func (t *Terminal) safeEmuWrite(data []byte) {
 		}
 	}()
 
+	data = t.holdIncomplete(data)
 	data = t.stripOSC667(data)
 	data = t.extractOSC52(data)
 	if len(data) == 0 {

@@ -653,9 +653,12 @@ func TestUpdateResetKeyNotGameOver(t *testing.T) {
 
 func TestUpdateQuitCtrlC(t *testing.T) {
 	m := seedModel(42)
-	_, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: 3}))
+	_, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: 'c', Mod: tea.ModCtrl}))
 	if cmd == nil {
-		t.Error("Ctrl+C should produce a quit command")
+		t.Fatal("Ctrl+C should produce a quit command")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Error("Ctrl+C should quit, not hold the piece")
 	}
 }
 

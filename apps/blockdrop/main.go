@@ -606,7 +606,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		k := tea.Key(msg)
 		switch {
-		case k.Code == 'q' || k.Code == 'Q' || k.Code == 3: // q or Ctrl+C
+		case k.Code == 'q' || k.Code == 'Q' || msg.String() == "ctrl+c":
 			return m, tea.Quit
 
 		case k.Code == 'r' || k.Code == 'R':

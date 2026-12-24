@@ -170,7 +170,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch {
 		case k.Code == tea.KeyEscape || k.Code == 'q' || k.Code == 'Q':
 			return m, tea.Quit
-		case k.Code == 3: // ctrl+c
+		case msg.String() == "ctrl+c":
 			return m, tea.Quit
 		case k.Code >= '0' && k.Code <= '9':
 			m.handleKey(byte(k.Code))

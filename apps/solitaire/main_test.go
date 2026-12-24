@@ -953,6 +953,14 @@ func TestUpdateQuit(t *testing.T) {
 	}
 }
 
+func TestUpdateQuitCtrlC(t *testing.T) {
+	m := NewTestModel(42)
+	_, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: 'c', Mod: tea.ModCtrl}))
+	if cmd == nil {
+		t.Error("Ctrl+C should produce quit cmd")
+	}
+}
+
 func TestUpdateRestart(t *testing.T) {
 	m := NewTestModel(42)
 	m.width = 80

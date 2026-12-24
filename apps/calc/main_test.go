@@ -795,7 +795,7 @@ func TestUpdateKeyPressQuit(t *testing.T) {
 	}
 
 	// Test ctrl+c
-	msg = tea.KeyPressMsg(tea.Key{Code: 3})
+	msg = tea.KeyPressMsg(tea.Key{Code: 'c', Mod: tea.ModCtrl})
 	_, cmd = m.Update(msg)
 	if cmd == nil {
 		t.Fatal("ctrl+c should return quit cmd")

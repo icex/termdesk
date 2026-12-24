@@ -970,7 +970,7 @@ func TestUpdateQuitCtrlC(t *testing.T) {
 	m.width = 80
 	m.height = 40
 
-	k := tea.Key{Code: 3} // Ctrl+C
+	k := tea.Key{Code: 'c', Mod: tea.ModCtrl}
 	_, cmd := m.Update(tea.KeyPressMsg(k))
 	if cmd == nil {
 		t.Fatal("expected quit command for Ctrl+C")

@@ -757,7 +757,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m model) handleKey(k tea.Key) (tea.Model, tea.Cmd) {
 	switch {
-	case k.Code == 'q' || k.Code == 'Q' || k.Code == tea.KeyEscape || k.Code == 3:
+	case k.Code == 'q' || k.Code == 'Q' || k.Code == tea.KeyEscape || k.String() == "ctrl+c":
 		return m, tea.Quit
 	case k.Code == 'r' || k.Code == 'R':
 		m.reset()

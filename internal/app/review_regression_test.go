@@ -22,7 +22,10 @@ func isolatedReviewModel(t *testing.T) Model {
 	t.Setenv("TERMDESK_CONFIG_PATH", filepath.Join(home, "config.toml"))
 	m := setupReadyModel()
 	m.projectConfig = nil
-	t.Cleanup(func() { m.closeAllTerminals() })
+	t.Cleanup(func() {
+		m.closeAllTerminals()
+		waitForSaves()
+	})
 	return m
 }
 func TestCapturePreservesOtherWorkspaceBuffers(t *testing.T) {
@@ -40,6 +43,7 @@ func TestGlobalWorkspaceSwitchLoadsSavedWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.switchToWorkspace(workspace.GetWorkspacePath(""))
+	defer m.closeAllTerminals()
 	if m.wm.Count() != 1 {
 		t.Fatal("global workspace not loaded")
 	}

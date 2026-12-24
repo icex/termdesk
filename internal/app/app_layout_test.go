@@ -3377,6 +3377,7 @@ func TestFocusWindowClearsBell(t *testing.T) {
 
 func TestDockShowsWideTitles(t *testing.T) {
 	m := setupReadyModel()
+	m.width = 200 // enough for whole titles
 	m.dock.SetWidth(m.width)
 	for i, title := range []string{"日本語タイトル", "cafe\u0301", "after"} {
 		w := window.NewWindow(title, title, geometry.Rect{X: i, Y: 2, Width: 40, Height: 10}, nil)

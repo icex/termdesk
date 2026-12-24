@@ -66,6 +66,7 @@ func newLiveDesk(t *testing.T) *liveDesk {
 		d.m.closeAllTerminals()
 		p.Kill()
 		<-done
+		waitForSaves()
 	})
 	return d
 }

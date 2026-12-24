@@ -17,6 +17,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
 	"github.com/icex/termdesk/internal/logging"
+	"github.com/icex/termdesk/internal/vtrep"
 )
 
 // ScreenCell captures a single cell's content and style for scrollback storage.
@@ -205,6 +206,7 @@ func newTerminal(pty Pty, emu Emulator, cols, rows int) *Terminal {
 	}
 
 	if native, ok := emu.(*vt.SafeEmulator); ok {
+		vtrep.Install(native)
 		wrapped := &scrollEmulator{SafeEmulator: native, onScroll: t.appendScrolledLine}
 		t.emu = wrapped
 		emu = wrapped

@@ -3602,3 +3602,13 @@ func TestRealPtyOSC52ReachesCallback(t *testing.T) {
 		t.Fatal("onClipboard never fired for a real shell's OSC 52")
 	}
 }
+
+func TestTerminalRepeatsBoxDrawing(t *testing.T) {
+	emu := vt.NewSafeEmulator(20, 2)
+	term := NewWithDeps(&mockPty{reader: strings.NewReader(""), writer: io.Discard}, emu, 20, 2)
+	defer term.Close()
+	term.emu.Write([]byte("e\r─\x1b[9b"))
+	if got, want := strings.TrimRight(emu.String(), " \n"), strings.Repeat("─", 10); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

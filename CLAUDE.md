@@ -273,6 +273,10 @@ clients should negotiate direct transmission. Images and partial APCs are bounde
   → `osc52SetCmd`. Without this, copying from any app that has no local
   clipboard access (Claude Code over ssh, tmux, nvim with `clipboard=osc52`)
   silently does nothing. The wallpaper terminal is deliberately excluded.
+- The `vt` emulator's REP (`CSI n b`) only remembers single-byte characters, so
+  `─` + REP repeated the last ASCII letter (`─eeeee` rules in Claude Code).
+  `internal/vtrep` overrides the handler; install it on every emulator fed by
+  child or session output. Still broken upstream, including `charm.land/cvt` v1.1.0.
 - Mouse modes outlive the program that set them. When ssh drops under a remote
   TUI, the DECRST never arrives and the shell gets wheel reports typed in as
   `65;20;67M`. `Terminal` records the foreground process group on mouse enable

@@ -18,6 +18,7 @@ import (
 	"github.com/creack/pty"
 	"github.com/icex/termdesk/internal/clientenv"
 	"github.com/icex/termdesk/internal/fileutil"
+	"github.com/icex/termdesk/internal/vtrep"
 )
 
 // detachOSC is the OSC sequence the app writes to trigger detach.
@@ -142,6 +143,7 @@ func newServer(name string, cols, rows int, opts ServerOptions) (*Server, error)
 
 	// VT emulator to track screen state for reattach
 	emu := vt.NewSafeEmulator(cols, rows)
+	vtrep.Install(emu)
 
 	// Build the Server struct early so we can use ptyMu for the DECRQM write.
 	s := &Server{

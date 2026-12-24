@@ -22,7 +22,19 @@ func TestMain(m *testing.M) {
 		}
 		return
 	}
-	os.Exit(m.Run())
+
+	// Keep away from the user's sessions and settings.
+	dir, err := os.MkdirTemp("", "termdesk-test-*")
+	if err != nil {
+		panic(err)
+	}
+	for _, name := range []string{"HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "TERMDESK_HOME"} {
+		os.Setenv(name, dir)
+	}
+	os.Setenv("TERMDESK_CONFIG_PATH", dir+"/config.toml")
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 // fakeSession is a session that createAndAttach waits for and attaches to.

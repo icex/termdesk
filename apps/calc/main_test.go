@@ -1241,6 +1241,32 @@ func TestKeepsPrecision(t *testing.T) {
 	})
 }
 
+// A percentage is the right operand of a pending operation, and so is the zero
+// left when backspace deletes one.
+func TestNextOperatorKeepsOperands(t *testing.T) {
+	testKeys(t, []keyTest{
+		{"200*10%+5=", "25"},
+		{"6*50%*2=", "6"},
+		{"100-25%-1=", "98.75"},
+		{"100-10%-10%=", "99.8"},
+		{"200*%+5=", "405"},
+		{"1/3%*3=", "100"},
+		{"0.1*10%+5=", "5.01"}, // left and right are the same number
+		{"50%+1=", "1.5"},
+		{"5+7<+3=", "8"},
+		{"5+12<<-3=", "2"},
+
+		// These keys do not edit a percentage.
+		{"200*10%=", "20"},
+		{"200*10%<=", "20"},
+		{"200*10%<+5=", "25"},
+		{"200*10%5=", "1000"},
+		{"200*10%.5=", "100"},
+		{"200*10%%=", "0.2"},
+		{"5+7<8=", "13"},
+	})
+}
+
 func TestPendingLineRoundsLikeDisplay(t *testing.T) {
 	for _, tt := range []struct{ keys, want string }{
 		{"0.3-0.1-0.2+", "0 +"}, // -2.8e-17 to the computer
@@ -1261,6 +1287,10 @@ func TestRestoreOlderState(t *testing.T) {
 	for _, tt := range []struct{ state, keys, want string }{
 		{`{"d":"12.5","r":"","o":43,"l":7.5,"h":true,"n":false}`, "=", "20"},
 		{`{"d":"0.3333333333","r":"0.3333333333","o":0,"l":1,"h":false,"n":true}`, "+1=", "1.3333333333"},
+		{`{"d":"1.50","r":"","o":43,"l":1.5,"h":true,"n":true}`, "*2=", "3"}, // another operator
+		{`{"d":"0.1","r":"","o":42,"l":200,"h":true,"n":true}`, "+5=", "25"}, // 200*10%
+		{`{"d":"0.1","r":"","o":42,"l":200,"h":true,"n":true}`, "5=", "1000"},
+		{`{"d":"0","r":"","o":43,"l":5,"h":true,"n":true}`, "+3=", "8"}, // 5+7 and backspace
 	} {
 		t.Setenv("TERMDESK_APP_STATE", base64.StdEncoding.EncodeToString([]byte(tt.state)))
 		m := newModel()

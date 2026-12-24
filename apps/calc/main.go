@@ -124,6 +124,10 @@ func newModel() model {
 				m.newNum = cs.NewNum
 				if cs.Value != nil {
 					m.value, m.computed = *cs.Value, true
+				} else if val, err := m.number(); err == nil && m.hasLeft && m.newNum && val != m.left {
+					// How older versions saved an operand made by % or backspace.
+					m.show(val)
+					m.newNum = false
 				}
 			}
 		}
@@ -489,7 +493,7 @@ func (m *model) handleKey(b byte) {
 }
 
 func (m *model) appendDigit(b byte) {
-	if m.newNum {
+	if m.newNum || m.computed {
 		m.display = string(b)
 		m.newNum = false
 		m.computed = false
@@ -503,7 +507,7 @@ func (m *model) appendDigit(b byte) {
 }
 
 func (m *model) appendDot() {
-	if m.newNum {
+	if m.newNum || m.computed {
 		m.display = "0."
 		m.newNum = false
 		m.computed = false
@@ -572,14 +576,14 @@ func (m *model) clear() {
 }
 
 func (m *model) backspace() {
-	if m.newNum {
+	if m.newNum || m.computed {
 		return
 	}
 	if len(m.display) > 1 {
 		m.display = m.display[:len(m.display)-1]
 	} else {
 		m.display = "0"
-		m.newNum = true
+		m.newNum = !m.hasLeft // the right operand is 0 now, not missing
 	}
 }
 
@@ -589,7 +593,7 @@ func (m *model) percent() {
 		return
 	}
 	m.show(val / 100)
-	m.newNum = true
+	m.newNum = false // it can be the right operand
 }
 
 func formatNum(f float64) string {

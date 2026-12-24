@@ -613,6 +613,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case k.Code == 'p' || k.Code == 'P':
 			if m.started && !m.gameOver {
 				m.paused = !m.paused
+				m.gen++ // drop the pending tick
 				if !m.paused {
 					return m, scheduleTick(m.speed, m.gen)
 				}

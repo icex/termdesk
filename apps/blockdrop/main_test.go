@@ -565,6 +565,24 @@ func TestUpdatePauseToggle(t *testing.T) {
 	}
 }
 
+func TestUpdateResumeDropsOldTick(t *testing.T) {
+	m := seedModel(42)
+	m.started = true
+	pending := tickMsg{gen: m.gen}
+	row := m.curRow
+
+	// Pause and resume before the pending tick arrives. Resuming schedules
+	// another one, so with both alive the pieces would fall twice as fast.
+	for range 2 {
+		updated, _ := m.Update(tea.KeyPressMsg(tea.Key{Code: 'p'}))
+		m = updated.(model)
+	}
+	updated, cmd := m.Update(pending)
+	if m = updated.(model); m.curRow != row || cmd != nil {
+		t.Errorf("tick from before the pause: row %d -> %d, scheduled another = %v", row, m.curRow, cmd != nil)
+	}
+}
+
 func TestUpdatePauseNotStarted(t *testing.T) {
 	m := seedModel(42)
 	m.started = false

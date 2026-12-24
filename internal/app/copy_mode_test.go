@@ -234,14 +234,7 @@ func TestCopyModeEndsWhenTheFocusMoves(t *testing.T) {
 		move func(m Model) Model
 		want string
 	}{
-		{"window number", func(m Model) Model {
-			for i, w := range m.wm.Windows() {
-				if w.ID == "left" {
-					return prefixed(m, tea.Key{Code: rune('1' + i), Text: string(rune('1' + i))})
-				}
-			}
-			return m
-		}, "left"},
+		{"window number", func(m Model) Model { return prefixed(m, tea.Key{Code: '1', Text: "1"}) }, "left"},
 		{"dock", func(m Model) Model { return click(m, dockItem(t, m, "left")) }, "left"},
 		{"dock and back", func(m Model) Model {
 			m = click(m, dockItem(t, m, "left"))

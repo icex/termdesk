@@ -523,7 +523,7 @@ func TestRenderExpose(t *testing.T) {
 		wm := window.NewManager(80, 24)
 		wm.SetReserved(1, 1)
 
-		buf := RenderExpose(wm, theme, "")
+		buf := RenderExpose(wm, theme, "", true)
 
 		// Should contain "No open windows" message
 		found := false
@@ -550,7 +550,7 @@ func TestRenderExpose(t *testing.T) {
 		w.Focused = true
 		wm.AddWindow(w)
 
-		buf := RenderExpose(wm, theme, "")
+		buf := RenderExpose(wm, theme, "", true)
 
 		if buf == nil {
 			t.Fatal("expected non-nil buffer")
@@ -577,7 +577,7 @@ func TestRenderExpose(t *testing.T) {
 		// Re-focus w1 after AddWindow (which focuses w2)
 		wm.FocusWindow("w1")
 
-		buf := RenderExpose(wm, theme, "")
+		buf := RenderExpose(wm, theme, "", true)
 
 		if buf == nil {
 			t.Fatal("expected non-nil buffer")
@@ -602,7 +602,7 @@ func TestRenderExpose(t *testing.T) {
 		wm.AddWindow(w2)
 		wm.FocusWindow("w1")
 
-		buf := RenderExpose(wm, theme, "Term")
+		buf := RenderExpose(wm, theme, "Term", true)
 
 		if buf == nil {
 			t.Fatal("expected non-nil buffer")
@@ -624,7 +624,7 @@ func TestRenderExpose(t *testing.T) {
 		wm.AddWindow(w1)
 
 		// Filter that matches nothing falls back to all visible
-		buf := RenderExpose(wm, theme, "zzzzz")
+		buf := RenderExpose(wm, theme, "zzzzz", true)
 		if buf == nil {
 			t.Fatal("expected non-nil buffer")
 		}
@@ -644,7 +644,7 @@ func TestRenderExpose(t *testing.T) {
 		w2.Minimized = true
 		wm.AddWindow(w2)
 
-		buf := RenderExpose(wm, theme, "")
+		buf := RenderExpose(wm, theme, "", true)
 		if buf == nil {
 			t.Fatal("expected non-nil buffer")
 		}
@@ -652,7 +652,7 @@ func TestRenderExpose(t *testing.T) {
 
 	t.Run("zero size returns small buffer", func(t *testing.T) {
 		wm := window.NewManager(0, 0)
-		buf := RenderExpose(wm, theme, "")
+		buf := RenderExpose(wm, theme, "", true)
 		if buf.Width != 1 || buf.Height != 1 {
 			t.Errorf("expected 1x1 buffer for zero size, got %dx%d", buf.Width, buf.Height)
 		}
@@ -830,7 +830,7 @@ func TestRenderExposeTransition(t *testing.T) {
 		wm.AddWindow(w1)
 
 		var animations []Animation
-		buf := RenderExposeTransition(wm, theme, animations, "")
+		buf := RenderExposeTransition(wm, theme, animations, "", true)
 		if buf == nil {
 			t.Fatal("expected non-nil buffer")
 		}
@@ -849,7 +849,7 @@ func TestRenderExposeTransition(t *testing.T) {
 		w1.Focused = true
 		wm.AddWindow(w1)
 
-		buf := RenderExposeTransition(wm, theme, nil, "Term")
+		buf := RenderExposeTransition(wm, theme, nil, "Term", true)
 		if buf == nil {
 			t.Fatal("expected non-nil buffer")
 		}
@@ -857,7 +857,7 @@ func TestRenderExposeTransition(t *testing.T) {
 
 	t.Run("zero size returns small buffer", func(t *testing.T) {
 		wm := window.NewManager(0, 0)
-		buf := RenderExposeTransition(wm, theme, nil, "")
+		buf := RenderExposeTransition(wm, theme, nil, "", true)
 		if buf.Width != 1 || buf.Height != 1 {
 			t.Errorf("expected 1x1 buffer for zero size, got %dx%d", buf.Width, buf.Height)
 		}

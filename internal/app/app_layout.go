@@ -391,6 +391,35 @@ func (m *Model) restoreMinimizedWindow(w *window.Window) {
 	m.updateDockReserved()
 }
 
+// dockWindows returns the windows that the dock lists, from left to right. Number
+// keys count them, and so do the thumbnails in exposé.
+func dockWindows(wm *window.Manager, minimizeToDock bool) []*window.Window {
+	var windows []*window.Window
+	for _, w := range wm.InOrder() {
+		if w.Visible && (!w.Minimized || minimizeToDock) {
+			windows = append(windows, w)
+		}
+	}
+	return windows
+}
+
+// focusWindowNumber focuses the nth window in the dock. The input mode is the
+// same afterwards whether or not that window was minimized.
+func (m *Model) focusWindowNumber(n int) {
+	windows := dockWindows(m.wm, m.dock.MinimizeToDock)
+	if n > len(windows) {
+		return
+	}
+	w, mode := windows[n-1], m.inputMode
+	if w.Minimized {
+		m.restoreMinimizedWindow(w)
+		m.inputMode = mode
+	} else {
+		m.wm.FocusWindow(w.ID)
+	}
+	m.syncFocusInputMode()
+}
+
 // updateDockRunning syncs the dock's running indicators and minimized markers.
 // Windows are associated with their matching dock shortcut (by command) instead
 // of creating separate entries. Only unmatched windows get separate dock items.
@@ -426,54 +455,10 @@ func (m *Model) updateDockRunning() {
 		baseItems = append(baseItems, item)
 	}
 
-	// Collect windows for the right-side window list
-	var dockWindows []*window.Window
-	for _, w := range m.wm.Windows() {
-		if w.Minimized {
-			if m.dock.MinimizeToDock {
-				dockWindows = append(dockWindows, w)
-			}
-		} else if w.Visible {
-			dockWindows = append(dockWindows, w)
-		}
-	}
-
 	// Build window list entries (title-only, after Exposé)
+	windows := dockWindows(m.wm, m.dock.MinimizeToDock)
 	var dynItems []dock.DockItem
-	var windowItems []*window.Window
-	seenIDs := make(map[string]bool)
-
-	// First pass: preserve order of existing dynamic items
-	for _, item := range m.dock.Items {
-		if item.Special == "minimized" || item.Special == "running" {
-			wID := item.WindowID
-			w := findWindow(dockWindows, wID)
-			if w == nil {
-				continue
-			}
-			seenIDs[wID] = true
-			special := "running"
-			if w.Minimized {
-				special = "minimized"
-			}
-			dynItems = append(dynItems, dock.DockItem{
-				Label:       w.Title,
-				FullTitle:   w.Title,
-				Special:     special,
-				WindowID:    w.ID,
-				Stuck:       w.Stuck || w.Exited,
-				HasBell:     w.HasBell,
-				HasActivity: w.HasActivity,
-			})
-			windowItems = append(windowItems, w)
-		}
-	}
-
-	// Second pass: add new windows
-	for _, w := range dockWindows {
-		if seenIDs[w.ID] {
-			continue
-		}
+	for _, w := range windows {
 		special := "running"
 		if w.Minimized {
 			special = "minimized"
@@ -487,7 +472,6 @@ func (m *Model) updateDockRunning() {
 			HasBell:     w.HasBell,
 			HasActivity: w.HasActivity,
 		})
-		windowItems = append(windowItems, w)
 	}
 
 	// Progressively shorten dynamic labels to fit the dock width
@@ -530,7 +514,7 @@ func (m *Model) updateDockRunning() {
 			if labelW >= dockLabelMinWidth {
 				dynItems[i].Label = fitDockLabel(dynItems[i].Label, labelW)
 			} else {
-				_, dynItems[i].Label = minimizedDockLabel(windowItems[i])
+				_, dynItems[i].Label = minimizedDockLabel(windows[i])
 			}
 		}
 	}
@@ -557,16 +541,6 @@ func fitDockLabel(title string, w int) string {
 	title = textwidth.Truncate(title, w, "…")
 	pad := w - textwidth.String(title)
 	return strings.Repeat(" ", pad/2) + title + strings.Repeat(" ", pad-pad/2)
-}
-
-// findWindow returns the window with the given ID from the list, or nil.
-func findWindow(windows []*window.Window, id string) *window.Window {
-	for _, w := range windows {
-		if w.ID == id {
-			return w
-		}
-	}
-	return nil
 }
 
 // minimizedDockLabel returns a short icon and label for a minimized window in the dock.

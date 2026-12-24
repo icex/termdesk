@@ -2,8 +2,6 @@ package app
 
 import (
 	"fmt"
-	"sort"
-	"strings"
 
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/internal/textwidth"
@@ -96,7 +94,8 @@ func renderExposeMiniWindow(buf *Buffer, theme config.Theme, w *window.Window, x
 // RenderExpose renders the exposé overview with the focused window centered and larger.
 // Unfocused windows are shown as small thumbnails in the background.
 // filter is the current search string (empty = show all).
-func RenderExpose(wm *window.Manager, theme config.Theme, filter string) *Buffer {
+// minimizeToDock tells whether minimized windows have a number, too.
+func RenderExpose(wm *window.Manager, theme config.Theme, filter string, minimizeToDock bool) *Buffer {
 	wa := wm.WorkArea()
 	fullWidth := wa.Width
 	fullHeight := wa.Height + wa.Y + wm.ReservedBottom()
@@ -106,60 +105,21 @@ func RenderExpose(wm *window.Manager, theme config.Theme, filter string) *Buffer
 
 	buf := AcquireThemedBuffer(fullWidth, fullHeight, theme)
 
-	windows := wm.Windows()
-	var allVisible []*window.Window
-	var focusedWin *window.Window
-	for _, w := range windows {
-		if w.Visible && !w.Minimized {
-			allVisible = append(allVisible, w)
-			if w.Focused {
-				focusedWin = w
-			}
-		}
-	}
-	if len(allVisible) == 0 {
+	visible, winNumMap := exposeWindows(wm, filter, minimizeToDock)
+	if len(visible) == 0 {
 		msg := "No open windows"
 		x := (fullWidth - len(msg)) / 2
 		y := fullHeight / 2
 		buf.SetText(x, y, msg, hexToColor(theme.ActiveTitleFg), hexToColor(theme.DesktopBg), 0)
 		return buf
 	}
-	sort.Slice(allVisible, func(i, j int) bool { return allVisible[i].ID < allVisible[j].ID })
 
-	// Filter by title if search is active
-	visible := allVisible
-	if filter != "" {
-		q := strings.ToLower(filter)
-		var filtered []*window.Window
-		for _, w := range allVisible {
-			if strings.Contains(strings.ToLower(w.Title), q) {
-				filtered = append(filtered, w)
-			}
-		}
-		if len(filtered) > 0 {
-			visible = filtered
-		}
-	}
-
-	// Build window number map (1-based display number for each visible window)
-	winNumMap := make(map[string]int, len(visible))
-	for i, w := range visible {
-		winNumMap[w.ID] = i + 1 // 1-based
-	}
-
-	if focusedWin == nil {
-		focusedWin = visible[0]
-	}
 	// If focused is not in filtered set, use first
-	inSet := false
+	focusedWin := visible[0]
 	for _, w := range visible {
-		if w.ID == focusedWin.ID {
-			inSet = true
-			break
+		if w.Focused {
+			focusedWin = w
 		}
-	}
-	if !inSet {
-		focusedWin = visible[0]
 	}
 
 	// -- Draw unfocused windows as small thumbnails along the bottom strip --
@@ -183,7 +143,7 @@ func RenderExpose(wm *window.Manager, theme config.Theme, filter string) *Buffer
 }
 
 // RenderExposeTransition draws windows at their animated positions during expose enter/exit.
-func RenderExposeTransition(wm *window.Manager, theme config.Theme, animations []Animation, filter string) *Buffer {
+func RenderExposeTransition(wm *window.Manager, theme config.Theme, animations []Animation, filter string, minimizeToDock bool) *Buffer {
 	wa := wm.WorkArea()
 	fullWidth := wa.Width
 	fullHeight := wa.Height + wa.Y + wm.ReservedBottom()
@@ -202,18 +162,7 @@ func RenderExposeTransition(wm *window.Manager, theme config.Theme, animations [
 		}
 	}
 
-	// Build window number map (sorted by ID for consistent numbering)
-	var transVisible []*window.Window
-	for _, w := range wm.Windows() {
-		if w.Visible && !w.Minimized {
-			transVisible = append(transVisible, w)
-		}
-	}
-	sort.Slice(transVisible, func(i, j int) bool { return transVisible[i].ID < transVisible[j].ID })
-	winNumMap := make(map[string]int, len(transVisible))
-	for i, w := range transVisible {
-		winNumMap[w.ID] = i + 1
-	}
+	transVisible, winNumMap := exposeWindows(wm, filter, minimizeToDock)
 
 	// Compute expose target rects as fallback for windows without animations.
 	// Without this, non-animated windows render at w.Rect (desktop position).
@@ -238,13 +187,13 @@ func RenderExposeTransition(wm *window.Manager, theme config.Theme, animations [
 
 	// Draw unfocused windows first (behind), then focused on top
 	for _, w := range wm.Windows() {
-		if !w.Visible || w.Minimized || w.Focused {
+		if winNumMap[w.ID] == 0 || w.Focused {
 			continue
 		}
 		renderExposeTransitionWindow(buf, theme, w, animMap, exposeFallback, winNumMap[w.ID])
 	}
 	for _, w := range wm.Windows() {
-		if !w.Visible || w.Minimized || !w.Focused {
+		if winNumMap[w.ID] == 0 || !w.Focused {
 			continue
 		}
 		renderExposeTransitionWindow(buf, theme, w, animMap, exposeFallback, winNumMap[w.ID])

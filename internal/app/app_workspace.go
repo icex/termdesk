@@ -164,6 +164,7 @@ func (m *Model) captureWorkspaceState() workspace.WorkspaceState {
 			Width:         w.Rect.Width,
 			Height:        w.Rect.Height,
 			ZIndex:        w.ZIndex,
+			Order:         w.Order,
 			Minimized:     w.Minimized,
 			Resizable:     w.Resizable,
 			AutoMaximized: w.AutoMaximized,
@@ -271,7 +272,8 @@ func (m *Model) restoreWorkspace(state *workspace.WorkspaceState, projectDir str
 		}
 	}
 
-	// Restore windows
+	// Restore windows, after those that are open already
+	last := m.wm.LastOrder()
 	for _, ws := range state.Windows {
 		// Create window
 		rect := geometry.Rect{
@@ -288,6 +290,9 @@ func (m *Model) restoreWorkspace(state *workspace.WorkspaceState, projectDir str
 		win.Args = ws.Args
 		win.WorkDir = ws.WorkDir
 		win.ZIndex = ws.ZIndex
+		if ws.Order > 0 {
+			win.Order = last + ws.Order
+		}
 		win.Minimized = ws.Minimized
 		win.Resizable = ws.Resizable
 		win.Snap = window.ParseSnapEdge(ws.Snap)

@@ -1,7 +1,10 @@
 package window
 
 import (
+	"cmp"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/icex/termdesk/pkg/geometry"
 )
@@ -53,6 +56,9 @@ func (m *Manager) WorkArea() geometry.Rect {
 func (m *Manager) AddWindow(w *Window) {
 	w.ZIndex = m.nextZIndex
 	m.nextZIndex++
+	if w.Order == 0 {
+		w.Order = m.LastOrder() + 1
+	}
 	m.windows = append(m.windows, w)
 	m.FocusWindow(w.ID)
 }
@@ -63,6 +69,9 @@ func (m *Manager) SetWindows(windows []*Window) {
 	m.windows, m.focused = windows, ""
 	for _, w := range windows {
 		m.nextZIndex = max(m.nextZIndex, w.ZIndex+1)
+		if w.Order == 0 {
+			w.Order = m.LastOrder() + 1
+		}
 		if w.Focused {
 			m.focused = w.ID
 		}
@@ -258,6 +267,25 @@ func (m *Manager) WindowAt(p geometry.Point) *Window {
 // Windows returns all windows in z-order (back to front) for rendering.
 func (m *Manager) Windows() []*Window {
 	return m.windows
+}
+
+// InOrder returns all windows in the order in which they were opened.
+func (m *Manager) InOrder() []*Window {
+	windows := slices.Clone(m.windows)
+	slices.SortFunc(windows, func(a, b *Window) int {
+		// An edited workspace file can give the same number to two windows.
+		return cmp.Or(cmp.Compare(a.Order, b.Order), strings.Compare(a.ID, b.ID))
+	})
+	return windows
+}
+
+// LastOrder returns the highest Order of all windows, 0 if there are none.
+func (m *Manager) LastOrder() int {
+	last := 0
+	for _, w := range m.windows {
+		last = max(last, w.Order)
+	}
+	return last
 }
 
 // WindowByID returns a window by its ID, or nil.

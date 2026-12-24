@@ -346,7 +346,7 @@ class Desktop:
         self.server = int((root / 'termdesk' / 'desk.pid').read_text())
         self.app, = children(self.server)
         self.seen = 0
-        self.windows = []  # from the lowest to the highest
+        self.windows = []  # in the order of the dock
 
     def wait(self, check, description):
         def ready():
@@ -379,8 +379,6 @@ class Desktop:
 
     def focus(self, name):
         self.keys(b'\x01%d' % (self.windows.index(name) + 1))
-        self.windows.remove(name)
-        self.windows.append(name)
 
     def run(self, binary, *args):
         """Run a command of termdesk while the client goes on."""

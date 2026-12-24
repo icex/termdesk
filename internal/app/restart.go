@@ -4,10 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/icex/termdesk/internal/dock"
 	"github.com/icex/termdesk/internal/handover"
 	"github.com/icex/termdesk/internal/logging"
 	"github.com/icex/termdesk/internal/session"
@@ -185,6 +185,11 @@ func NewResumed(s handover.App, open func(s handover.Terminal, cellPixelW, cellP
 		bg.wm.SetWindows(windows)
 		return bg
 	}
+	for i := range s.Active.Windows {
+		if w := &s.Active.Windows[i]; w.Order == 0 { // from a build that only knows s.Dock
+			w.Order = slices.Index(s.Dock, w.ID) + 1
+		}
+	}
 	active := openWorkspace(s.Active)
 	m.wm, m.terminals = active.wm, active.terminals
 	m.activeWorkspacePath, m.workspaceSaveBlocked = s.Active.Path, s.Active.SaveBlocked
@@ -214,9 +219,6 @@ func NewResumed(s handover.App, open func(s handover.Terminal, cellPixelW, cellP
 			m.quakeTargetH = float64(m.quakeFullHeight())
 			m.quakeAnimH = m.quakeTargetH
 		}
-	}
-	for _, id := range s.Dock {
-		m.dock.Items = append(m.dock.Items, dock.DockItem{Special: "running", WindowID: id})
 	}
 	m.updateDockReserved()
 	m.updateDockRunning()

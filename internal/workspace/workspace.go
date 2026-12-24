@@ -68,6 +68,7 @@ type WindowState struct {
 	Width         int
 	Height        int
 	ZIndex        int
+	Order         int // see window.Window; 0 in old files
 	Minimized     bool
 	Resizable     bool           // false for fixed-size windows (default true)
 	PreMaxRect    *geometry.Rect // nil if not maximized
@@ -425,6 +426,7 @@ func serializeWorkspace(state WorkspaceState) string {
 		sb.WriteString(fmt.Sprintf("width = %d\n", w.Width))
 		sb.WriteString(fmt.Sprintf("height = %d\n", w.Height))
 		sb.WriteString(fmt.Sprintf("zindex = %d\n", w.ZIndex))
+		sb.WriteString(fmt.Sprintf("order = %d\n", w.Order))
 		if w.Minimized {
 			sb.WriteString("minimized = true\n")
 		}
@@ -582,6 +584,8 @@ func parseWorkspace(state *WorkspaceState, content string) {
 				fmt.Sscanf(val, "%d", &currentWindow.Height)
 			case "zindex":
 				fmt.Sscanf(val, "%d", &currentWindow.ZIndex)
+			case "order":
+				fmt.Sscanf(val, "%d", &currentWindow.Order)
 			case "minimized":
 				currentWindow.Minimized = (val == "true")
 			case "resizable":

@@ -295,49 +295,6 @@ func TestExposeSingleWindowNoCycle(t *testing.T) {
 	}
 }
 
-func TestExposeSelectByIndex(t *testing.T) {
-	m := setupReadyModel()
-	m.openDemoWindow()
-	m.openDemoWindow()
-	m.openDemoWindow()
-	m.exposeMode = true
-
-	visible := m.exposeFilteredWindows()
-	if len(visible) < 3 {
-		t.Fatalf("expected 3 visible, got %d", len(visible))
-	}
-
-	// Select window at index 1 (second)
-	m.selectExposeByIndex(1)
-	fw := m.wm.FocusedWindow()
-	if fw == nil {
-		t.Fatal("expected focused window after select by index")
-	}
-	if fw.ID != visible[1].ID {
-		t.Errorf("select by index 1: focused %s, want %s", fw.ID, visible[1].ID)
-	}
-
-	// Out-of-bounds should be no-op
-	m.selectExposeByIndex(99)
-	fw2 := m.wm.FocusedWindow()
-	if fw2.ID != visible[1].ID {
-		t.Error("out-of-bounds index should be no-op")
-	}
-}
-
-func TestSortVisibleByID(t *testing.T) {
-	w1 := window.NewWindow("c-win", "C", geometry.Rect{}, nil)
-	w2 := window.NewWindow("a-win", "A", geometry.Rect{}, nil)
-	w3 := window.NewWindow("b-win", "B", geometry.Rect{}, nil)
-	visible := []*window.Window{w1, w2, w3}
-
-	sortVisibleByID(visible)
-
-	if visible[0].ID != "a-win" || visible[1].ID != "b-win" || visible[2].ID != "c-win" {
-		t.Errorf("sort order: %s, %s, %s", visible[0].ID, visible[1].ID, visible[2].ID)
-	}
-}
-
 // --- enterExpose tests ---
 
 func TestEnterExposeWithMultipleWindows(t *testing.T) {
@@ -1183,28 +1140,6 @@ func TestExposeEnterExitRoundTrip(t *testing.T) {
 		if w.Rect != orig {
 			t.Errorf("window %s rect changed: was %v, now %v", w.ID, orig, w.Rect)
 		}
-	}
-}
-
-// --- selectExposeByIndex negative index ---
-
-func TestSelectExposeByIndexNegative(t *testing.T) {
-	m := setupReadyModel()
-	m.openDemoWindow()
-	m.openDemoWindow()
-	m.exposeMode = true
-
-	fw := m.wm.FocusedWindow()
-	if fw == nil {
-		t.Fatal("expected focused window")
-	}
-	origID := fw.ID
-
-	// Negative index should be a no-op
-	m.selectExposeByIndex(-1)
-	fw2 := m.wm.FocusedWindow()
-	if fw2.ID != origID {
-		t.Error("negative index should be no-op")
 	}
 }
 

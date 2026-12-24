@@ -1,43 +1,46 @@
 package app
 
 import (
-	"sort"
 	"strings"
 
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
 )
 
-// sortVisibleByID sorts a window slice by ID for consistent expose strip ordering.
-func sortVisibleByID(visible []*window.Window) {
-	sort.Slice(visible, func(i, j int) bool { return visible[i].ID < visible[j].ID })
+// exposeWindows returns the windows in exposé in the order of the dock, and their
+// numbers by ID. These are the keys that focus the windows, so minimized ones
+// count. With a filter, which is a part of the title in any case, only the matches
+// are shown and counted, or all windows if nothing matches.
+func exposeWindows(wm *window.Manager, filter string, minimizeToDock bool) ([]*window.Window, map[string]int) {
+	var visible, matches []*window.Window
+	numbers := make(map[string]int)
+	for i, w := range dockWindows(wm, minimizeToDock) {
+		if w.Minimized {
+			continue
+		}
+		visible = append(visible, w)
+		numbers[w.ID] = i + 1
+		if strings.Contains(strings.ToLower(w.Title), strings.ToLower(filter)) {
+			matches = append(matches, w)
+		}
+	}
+	if filter == "" {
+		return visible, numbers
+	}
+	if len(matches) == 0 {
+		matches = visible // don't empty the screen
+	}
+	clear(numbers)
+	for i, w := range matches {
+		numbers[w.ID] = i + 1
+	}
+	return matches, numbers
 }
 
-// exposeFilteredWindows returns visible, non-minimized windows filtered by
-// the current exposeFilter (case-insensitive title substring match).
-// Returns all visible windows if filter is empty or matches nothing.
+// exposeFilteredWindows returns the windows in exposé with the current filter.
 func (m *Model) exposeFilteredWindows() []*window.Window {
-	var visible []*window.Window
-	for _, w := range m.wm.Windows() {
-		if w.Visible && !w.Minimized {
-			visible = append(visible, w)
-		}
-	}
-	sortVisibleByID(visible)
-	if m.exposeFilter == "" {
-		return visible
-	}
-	q := strings.ToLower(m.exposeFilter)
-	var filtered []*window.Window
-	for _, w := range visible {
-		if strings.Contains(strings.ToLower(w.Title), q) {
-			filtered = append(filtered, w)
-		}
-	}
-	if len(filtered) == 0 {
-		return visible // don't empty the screen
-	}
-	return filtered
+	windows, _ := exposeWindows(m.wm, m.exposeFilter, m.dock.MinimizeToDock)
+	return windows
 }
 
 // relayoutExpose recomputes expose positions based on current filter.
@@ -80,22 +83,15 @@ func (m *Model) enterExpose() {
 	m.exposeMode = true
 	m.exposeFilter = ""
 	wa := m.wm.WorkArea()
-	var visible []*window.Window
-	var focusedWin *window.Window
-	for _, w := range m.wm.Windows() {
-		if w.Visible && !w.Minimized {
-			visible = append(visible, w)
-			if w.Focused {
-				focusedWin = w
-			}
-		}
-	}
+	visible := m.exposeFilteredWindows()
 	if len(visible) == 0 {
 		return
 	}
-	sortVisibleByID(visible)
-	if focusedWin == nil {
-		focusedWin = visible[0]
+	focusedWin := visible[0]
+	for _, w := range visible {
+		if w.Focused {
+			focusedWin = w
+		}
 	}
 
 	// Animate focused window to center
@@ -116,22 +112,15 @@ func (m *Model) exitExpose() {
 	m.exposeMode = false
 	m.exposeFilter = ""
 	wa := m.wm.WorkArea()
-	var visible []*window.Window
-	var focusedWin *window.Window
-	for _, w := range m.wm.Windows() {
-		if w.Visible && !w.Minimized {
-			visible = append(visible, w)
-			if w.Focused {
-				focusedWin = w
-			}
-		}
-	}
+	visible := m.exposeFilteredWindows()
 	if len(visible) == 0 {
 		return
 	}
-	sortVisibleByID(visible)
-	if focusedWin == nil {
-		focusedWin = visible[0]
+	focusedWin := visible[0]
+	for _, w := range visible {
+		if w.Focused {
+			focusedWin = w
+		}
 	}
 
 	// Animate focused window from center back to its real position
@@ -149,9 +138,9 @@ func (m *Model) exitExpose() {
 
 // cycleExposeWindow animates switching focus in expose mode.
 // direction: +1 = forward (right), -1 = backward (left).
-// Uses ID-sorted visible list for consistent strip ordering so that
-// forward cycling visually moves windows in one direction and backward
-// cycling moves them in the opposite direction.
+// Uses the order of the strip, not the z-order, so that forward cycling
+// visually moves windows in one direction and backward cycling moves them in
+// the opposite direction.
 func (m *Model) cycleExposeWindow(direction int) {
 	wa := m.wm.WorkArea()
 	visible := m.exposeFilteredWindows()
@@ -159,7 +148,7 @@ func (m *Model) cycleExposeWindow(direction int) {
 		return
 	}
 
-	// Find old focused window in sorted list
+	// Find old focused window in the strip order
 	oldFocusedIdx := -1
 	var oldFocused *window.Window
 	for i, w := range visible {
@@ -173,7 +162,7 @@ func (m *Model) cycleExposeWindow(direction int) {
 		return
 	}
 
-	// Cycle through sorted list (not z-order)
+	// Cycle through the strip (not z-order)
 	newIdx := (oldFocusedIdx + direction + len(visible)) % len(visible)
 	newFocused := visible[newIdx]
 	m.wm.FocusWindow(newFocused.ID)
@@ -344,13 +333,5 @@ func (m *Model) selectExposeWindow(mouseX, mouseY int) {
 			return
 		}
 		idx++
-	}
-}
-
-// selectExposeByIndex selects the Nth visible window (0-based) in expose mode.
-func (m *Model) selectExposeByIndex(idx int) {
-	visible := m.exposeFilteredWindows()
-	if idx >= 0 && idx < len(visible) {
-		m.wm.FocusWindow(visible[idx].ID)
 	}
 }

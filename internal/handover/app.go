@@ -25,7 +25,7 @@ type App struct {
 	TilePreset   string         // where the next window goes
 	TileSlots    map[string]int // of minimized windows
 
-	Dock      []string          // the windows in the order of the dock
+	Dock      []string          // the windows in its order, for builds that do not know Window.Order
 	Clipboard []clipboard.Entry // the newest first
 }
 

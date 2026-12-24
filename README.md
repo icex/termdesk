@@ -267,7 +267,7 @@ started again once.
 | `f` / `a` / `v` | File / Apps / View menu |
 | `y` | Clipboard history |
 | `b` | Notification center |
-| `1`–`9` | Focus window N |
+| `1`–`9` | Focus the Nth window in the dock |
 | `Ctrl+S` | Save workspace |
 | `Ctrl+O` | Load workspace |
 | `F1` | Help |

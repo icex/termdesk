@@ -12,6 +12,7 @@ type Window struct {
 	Title     string
 	Rect      geometry.Rect
 	ZIndex    int
+	Order     int // counts the windows as they are opened, from 1; 0 = none yet
 	Focused   bool
 	Visible   bool
 	Minimized bool

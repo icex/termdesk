@@ -471,8 +471,7 @@ func (m Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		default:
 			// Number keys select windows directly when no filter is active
 			if m.exposeFilter == "" && len(key) == 1 && key[0] >= '1' && key[0] <= '9' {
-				idx := int(key[0] - '1')
-				m.selectExposeByIndex(idx)
+				m.focusWindowNumber(int(key[0] - '0'))
 				m.exitExpose()
 				m.inputMode = ModeNormal
 				m.syncFocusInputMode()
@@ -801,12 +800,7 @@ func (m Model) handlePrefixAction(msg tea.KeyPressMsg, key string) (tea.Model, t
 
 	// Handle 1-9 for window-by-index
 	if action == "" && len(key) == 1 && key[0] >= '1' && key[0] <= '9' {
-		idx := int(key[0]-'0') - 1
-		windows := m.wm.Windows()
-		if idx < len(windows) {
-			m.wm.FocusWindow(windows[idx].ID)
-			m.syncFocusInputMode()
-		}
+		m.focusWindowNumber(int(key[0] - '0'))
 		return m, nil
 	}
 
@@ -885,12 +879,7 @@ func (m Model) handleNormalModeKey(msg tea.KeyPressMsg, key string) (tea.Model, 
 
 	// Focus window by number (1-9)
 	if len(key) == 1 && key[0] >= '1' && key[0] <= '9' {
-		idx := int(key[0]-'0') - 1
-		windows := m.wm.Windows()
-		if idx < len(windows) {
-			m.wm.FocusWindow(windows[idx].ID)
-			m.syncFocusInputMode()
-		}
+		m.focusWindowNumber(int(key[0] - '0'))
 		return m, nil
 	}
 

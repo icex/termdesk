@@ -704,12 +704,7 @@ func TestFocusChangeInputMode(t *testing.T) {
 		focus func(m Model, ids []string) Model
 	}{
 		{"number key", func(m Model, ids []string) Model {
-			for i, w := range m.wm.Windows() {
-				if w.ID == ids[0] {
-					return press(m, tea.Key{Code: rune('1' + i), Text: string(rune('1' + i))})
-				}
-			}
-			return m
+			return press(m, tea.Key{Code: '1', Text: "1"})
 		}},
 		{"quick next window", func(m Model, ids []string) Model {
 			return press(m, tea.Key{Code: ']', Mod: tea.ModAlt})

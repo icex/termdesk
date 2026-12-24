@@ -38,7 +38,7 @@ func (m Model) View() tea.View {
 
 	// Check for expose enter/exit animations
 	if m.hasExposeAnimations() {
-		buf := RenderExposeTransition(m.wm, m.theme, m.animations, m.exposeFilter)
+		buf := RenderExposeTransition(m.wm, m.theme, m.animations, m.exposeFilter, m.dock.MinimizeToDock)
 		RenderMenuBar(buf, m.menuBar, m.theme, m.inputMode, m.prefixPending, m.hoverWidgetName, m.hoverMenuLabel)
 		if !dockHidden {
 			RenderDock(buf, m.dock, m.theme, nil)
@@ -51,7 +51,7 @@ func (m Model) View() tea.View {
 	}
 
 	if m.exposeMode {
-		buf := RenderExpose(m.wm, m.theme, m.exposeFilter)
+		buf := RenderExpose(m.wm, m.theme, m.exposeFilter, m.dock.MinimizeToDock)
 		RenderMenuBar(buf, m.menuBar, m.theme, m.inputMode, m.prefixPending, m.hoverWidgetName, m.hoverMenuLabel)
 		if !dockHidden {
 			RenderDock(buf, m.dock, m.theme, nil)

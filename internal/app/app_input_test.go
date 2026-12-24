@@ -1215,8 +1215,6 @@ func TestNormalModeFocusByNumber(t *testing.T) {
 	}
 
 	// Press '2' to focus second window
-	windows = model.wm.Windows()
-	windowIDs = []string{windows[0].ID, windows[1].ID, windows[2].ID}
 	updated, _ = model.Update(tea.KeyPressMsg(tea.Key{Code: '2', Text: "2"}))
 	model = updated.(Model)
 	fw = model.wm.FocusedWindow()

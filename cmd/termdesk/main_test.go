@@ -37,10 +37,12 @@ func TestPrintUsage(t *testing.T) {
 	}
 }
 
+// testIsApp is set in processes in which the test binary runs the app.
+const testIsApp = "TERMDESK_TEST_IS_APP"
+
 // Widget commands have their own sessions, so nothing but the app can end them.
 func TestWidgetCommandsEndWithTheApp(t *testing.T) {
-	const isApp = "TERMDESK_TEST_IS_APP"
-	if os.Getenv(isApp) != "" {
+	if os.Getenv(testIsApp) != "" {
 		runApp()
 		return
 	}
@@ -70,7 +72,7 @@ command = "touch '`+started+`'; sleep 3; touch '`+survived+`'"
 			app := exec.Command(os.Args[0], "-test.run=^TestWidgetCommandsEndWithTheApp$")
 			app.Dir = dir
 			// Pass nothing else on: the tests may run inside a termdesk session.
-			app.Env = []string{isApp + "=1", "PATH=" + os.Getenv("PATH"), "TERM=xterm-256color",
+			app.Env = []string{testIsApp + "=1", "PATH=" + os.Getenv("PATH"), "TERM=xterm-256color",
 				"HOME=" + dir, "TERMDESK_HOME=" + dir, "TERMDESK_CONFIG_PATH=" + config}
 			terminal, err := pty.Start(app)
 			if err != nil {

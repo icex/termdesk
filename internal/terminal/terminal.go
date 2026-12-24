@@ -92,13 +92,13 @@ type Terminal struct {
 	scrolled    int           // number of lines ever added
 	scrollWidth int           // width at which scrollback was captured
 
-	mouseMode  int         // active mouse mode number (0 = none)
-	mouseOwner int         // foreground process group that enabled mouseMode (0 = unknown)
-	keyOwner   int         // process group that enabled an extended keyboard encoding, 0 if none
-	otherKeys  int         // level of modifyOtherKeys
-	sixel      atomic.Bool // the host can show sixel images
-	altScreen  bool        // tracks whether the child app switched to alt screen
-	title      string      // last OSC 0/2 window title from child app
+	mouseMode  int             // active mouse mode number (0 = none)
+	mouseOwner int             // foreground process group that enabled mouseMode (0 = unknown)
+	keys       vtfix.KeyOwners // who uses an extended keyboard encoding
+	otherKeys  int             // level of modifyOtherKeys
+	sixel      atomic.Bool     // the host can show sixel images
+	altScreen  bool            // tracks whether the child app switched to alt screen
+	title      string          // last OSC 0/2 window title from child app
 	// Sync output (mode 2026) — when active, the child app is mid-frame.
 	// Rendering is suppressed until the sync block ends so we don't render
 	// partially-cleared screens and flicker while the app redraws.
@@ -263,16 +263,9 @@ func newTerminal(pty Pty, emu Emulator, cols, rows int) *Terminal {
 				t.clearedMain = t.clearedMain || !alt
 				t.mu.Unlock()
 			},
-			Sixel: t.sixel.Load,
-			KeyEncoding: func(on bool) {
-				owner := 0
-				if on {
-					owner = t.foregroundPgid()
-				}
-				t.mu.Lock()
-				t.keyOwner = owner
-				t.mu.Unlock()
-			},
+			Sixel:      t.sixel.Load,
+			Keys:       &t.keys,
+			Foreground: t.foregroundPgid,
 			OtherKeys: func(level int) {
 				t.mu.Lock()
 				t.otherKeys = level
@@ -523,7 +516,7 @@ func incompleteTail(data []byte) int {
 // OSC 667 markers for app state protocol.
 var (
 	osc667Prefix  = []byte("\x1b]667;state-response;")
-	osc667TermBEL = byte('\x07')     // BEL terminator
+	osc667TermBEL = byte('\x07') // BEL terminator
 )
 
 var osc52Prefix = []byte("\x1b]52;")
@@ -1387,15 +1380,12 @@ func (t *Terminal) releaseOrphanedMouse() {
 // releaseOrphanedMouse: after a dropped ssh connection the shell would receive
 // Ctrl+C as "[99;5u".
 func (t *Terminal) releaseOrphanedKeys() {
-	t.mu.Lock()
-	owner := t.keyOwner
-	if t.closed || owner <= 0 || syscall.Kill(-owner, 0) != syscall.ESRCH {
-		t.mu.Unlock()
-		return
+	seq := t.keys.Orphaned(t.IsAltScreen(), func(pgid int) bool {
+		return pgid > 0 && syscall.Kill(-pgid, 0) == syscall.ESRCH
+	})
+	if seq != "" {
+		t.emu.Write([]byte(seq))
 	}
-	t.keyOwner = 0
-	t.mu.Unlock()
-	t.emu.Write([]byte(vtfix.ResetKeyEncoding))
 }
 
 // SetSixelSupported tells programs whether the host can show sixel images.

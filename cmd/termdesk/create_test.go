@@ -23,6 +23,10 @@ func TestMain(m *testing.M) {
 		return
 	}
 
+	if os.Getenv(testIsApp) != "" {
+		os.Exit(m.Run()) // started by a test that has set everything up
+	}
+
 	// Keep away from the user's sessions and settings.
 	dir, err := os.MkdirTemp("", "termdesk-test-*")
 	if err != nil {

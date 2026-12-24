@@ -68,29 +68,82 @@ func TestSixelReportFollowsHost(t *testing.T) {
 }
 
 func TestKeyEncoding(t *testing.T) {
-	var on bool
+	var owners KeyOwners
+	fg, dead := 1, 0
+	gone := func(pgid int) bool { return pgid == dead && pgid != 0 }
 	emu := cvt.NewSafeEmulator(20, 2)
-	Install(emu, Options{KeyEncoding: func(v bool) { on = v }})
+	Install(emu, Options{Keys: &owners, Foreground: func() int { return fg }})
+	release := func() string {
+		seq := owners.Orphaned(emu.IsAltScreen(), gone)
+		emu.Write([]byte(seq))
+		return seq
+	}
 	ctrlC := func() { emu.SendKey(uv.KeyPressEvent{Code: 'c', Mod: uv.ModCtrl}) }
 
 	for enable, want := range map[string]string{
-		"\x1b[>1u":   "\x1b[99;5u",
 		"\x1b[=1u":   "\x1b[99;5u",
 		"\x1b[>4;2m": "\x1b[27;5;99~",
 	} {
+		fg, dead = 1, 0
 		emu.Write([]byte(enable))
-		if !on {
-			t.Errorf("%q not reported", enable)
+		if seq := release(); seq != "" {
+			t.Errorf("%q: encoding of a live program released with %q", enable, seq)
 		}
 		if got := reply(t, emu, ctrlC); got != want {
 			t.Errorf("%q: Ctrl+C = %q, want %q", enable, got, want)
 		}
-		emu.Write([]byte(ResetKeyEncoding))
-		if on {
-			t.Errorf("%q: reset not reported", enable)
-		}
+		dead = 1
+		release()
 		if got := reply(t, emu, ctrlC); got != "\x03" {
 			t.Errorf("%q: Ctrl+C after reset = %q", enable, got)
+		}
+	}
+}
+
+func TestKeyEncodingOwnersPerLevelAndScreen(t *testing.T) {
+	const outer, inner = 10, 20
+	for name, tt := range map[string]struct {
+		events []any // int: the foreground process group from here on; string: output
+		dead   []int
+		want   string // Ctrl+C on the main screen
+	}{
+		"killed on the alternate screen":    {[]any{outer, "\x1b[>1u\x1b[?1049h"}, []int{outer}, "\x03"},
+		"nested program popped, outer dead": {[]any{outer, "\x1b[>1u", outer, "\x1b[?1049h\x1b[>3u\x1b[<u\x1b[?1049l"}, []int{outer}, "\x03"},
+		"next program pushed and popped":    {[]any{outer, "\x1b[>1u", inner, "\x1b[>1u\x1b[<u"}, []int{outer}, "\x03"},
+		"child dead, outer alive":           {[]any{outer, "\x1b[>1u", inner, "\x1b[>1u"}, []int{inner}, "\x1b[99;5u"},
+		"outer alive":                       {[]any{outer, "\x1b[>1u", inner, "\x1b[>1u\x1b[<u"}, []int{inner}, "\x1b[99;5u"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var owners KeyOwners
+			fg := 0
+			emu := cvt.NewSafeEmulator(20, 2)
+			Install(emu, Options{Keys: &owners, Foreground: func() int { return fg }})
+			gone := func(pgid int) bool { return slices.Contains(tt.dead, pgid) }
+			for _, e := range tt.events {
+				switch e := e.(type) {
+				case int:
+					fg = e
+				case string:
+					emu.Write([]byte(e))
+				}
+			}
+			emu.Write([]byte(owners.Orphaned(emu.IsAltScreen(), gone))) // a key on the screen the program left
+			emu.Write([]byte("\x1b[?1049l"))
+			emu.Write([]byte(owners.Orphaned(emu.IsAltScreen(), gone)))
+			if got := reply(t, emu, func() { emu.SendKey(uv.KeyPressEvent{Code: 'c', Mod: uv.ModCtrl}) }); got != tt.want {
+				t.Errorf("Ctrl+C = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestKeyReleasesAreNotPromised(t *testing.T) {
+	var owners KeyOwners
+	emu := cvt.NewSafeEmulator(20, 2)
+	Install(emu, Options{Keys: &owners, Foreground: func() int { return 1 }})
+	for enable, want := range map[string]string{"\x1b[>11u": "\x1b[?9u", "\x1b[=3u": "\x1b[?1u", "\x1b[>2u": "\x1b[?0u"} {
+		if got := reply(t, emu, func() { emu.Write([]byte(enable + "\x1b[?u")) }); got != want {
+			t.Errorf("%q: flags = %q, want %q", enable, got, want)
 		}
 	}
 }

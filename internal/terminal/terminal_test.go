@@ -8,7 +8,6 @@ import (
 	"image/color"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -3294,33 +3293,48 @@ func TestTerminalRepeatsBoxDrawing(t *testing.T) {
 }
 
 func TestOrphanedKeyEncodingIsReleased(t *testing.T) {
-	pr, pw := io.Pipe()
-	defer pr.Close()
-	term := NewWithDeps(&mockPty{reader: strings.NewReader(""), writer: pw}, cvt.NewSafeEmulator(20, 2), 20, 2)
-	defer term.Close()
-	read := func() string {
-		buf := make([]byte, 64)
-		n, _ := pr.Read(buf)
-		return string(buf[:n])
+	if runtime.GOOS != "linux" {
+		t.Skip("the foreground process group comes from /proc")
 	}
-
-	gone := exec.Command("true")
-	gone.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := gone.Run(); err != nil {
+	// Ctrl+C as the next program reads it on the main screen, after one that
+	// used the kitty protocol there was killed on the alternate screen and a
+	// key was typed before leaving it.
+	term, err := New("/bin/bash", []string{"--norc", "--noprofile", "-c", `set -m
+sh -c 'printf "\033[>1u\033[?1049h"; sleep 0.3; kill -9 $$'
+stty raw -echo; printf 'alt\r\n'; dd bs=16 count=1 >/dev/null 2>&1
+printf '\033[?1049lready\r\n'
+dd bs=16 count=1 2>/dev/null | od -An -c; printf 'end\r\n'`}, 80, 24, 0, 0, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tt := range []struct {
-		owner int
-		want  string
-	}{{syscall.Getpgrp(), "\x1b[99;5u"}, {gone.Process.Pid, "\x03"}} {
-		term.emu.Write([]byte("\x1b[>1u"))
-		term.mu.Lock()
-		term.keyOwner = tt.owner
-		term.mu.Unlock()
-		term.SendKey('c', uv.ModCtrl, "")
-		if got := read(); got != tt.want {
-			t.Errorf("owner %d: Ctrl+C = %q, want %q", tt.owner, got, tt.want)
+	defer term.Close()
+	go term.ReadPtyLoop()
+	shows := func(text string) bool {
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			var b strings.Builder
+			for y := range 24 {
+				for x := range 80 {
+					if c := term.CellAt(x, y); c != nil {
+						b.WriteString(c.Content)
+					}
+				}
+			}
+			if strings.Contains(b.String(), text) {
+				return true
+			}
 		}
+		return false
+	}
+	if !shows("alt") {
+		t.Fatal("the program did not start")
+	}
+	term.SendKey('x', 0, "x")
+	if !shows("ready") {
+		t.Fatal("the key on the alternate screen did not arrive")
+	}
+	term.SendKey('c', uv.ModCtrl, "")
+	if !shows("end") || !shows("003") {
+		t.Error("Ctrl+C did not arrive as 0x03")
 	}
 }
 

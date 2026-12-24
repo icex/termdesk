@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"charm.land/cvt"
@@ -28,9 +29,10 @@ type Options struct {
 	ScreenClear func(alt bool)
 	// Sixel reports whether the host can show sixel images.
 	Sixel func() bool
-	// KeyEncoding is called when the program turns an extended keyboard
-	// encoding on, or restores the previous one.
-	KeyEncoding func(on bool)
+	// Keys records who uses an extended keyboard encoding; Foreground returns
+	// the process group that owns the terminal now.
+	Keys       *KeyOwners
+	Foreground func() int
 	// OtherKeys is called when the program sets the level of modifyOtherKeys,
 	// which SendKey needs.
 	OtherKeys func(level int)
@@ -47,7 +49,9 @@ func Install(emu *cvt.SafeEmulator, opts Options) {
 	installClearReports(raw, opts.ScreenClear)
 	installGraphicsReports(raw, opts.Sixel)
 	installStatusReport(raw)
-	installKeyEncoding(raw, opts.KeyEncoding)
+	if opts.Keys != nil {
+		opts.Keys.install(raw, opts.Foreground)
+	}
 	installOtherKeys(raw, opts.OtherKeys)
 	installEraseSaved(raw, opts.EraseSaved)
 }
@@ -144,29 +148,101 @@ func installStatusReport(raw *cvt.Emulator) {
 	})
 }
 
-// installKeyEncoding reports use of the kitty keyboard protocol and xterm's
-// modifyOtherKeys. The emulator still handles the sequences.
-func installKeyEncoding(raw *cvt.Emulator, notify func(on bool)) {
-	if notify == nil {
-		return
+// KeyOwners remembers which process group turned an extended keyboard encoding
+// on, for each screen and each level of its kitty flag stack, so that only what
+// a dead program left behind is undone.
+type KeyOwners struct {
+	mu    sync.Mutex
+	kitty [2][]int // main and alternate screen; the last entry owns the flags in effect
+	other int      // modifyOtherKeys
+}
+
+const kittyLevels = 8 // like the emulator
+
+func (o *KeyOwners) install(raw *cvt.Emulator, foreground func() int) {
+	owner := func(on bool) int {
+		if !on {
+			return 0
+		}
+		return foreground()
 	}
-	watch := func(cmd int, on func(ansi.Params) bool) {
+	watch := func(cmd int, f func(levels []int, params ansi.Params) []int) {
 		raw.RegisterCsiHandler(cmd, func(params ansi.Params) bool {
-			notify(on(params))
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			levels := &o.kitty[0]
+			if raw.IsAltScreen() {
+				levels = &o.kitty[1]
+			}
+			if len(*levels) == 0 {
+				*levels = []int{0}
+			}
+			*levels = f(*levels, params)
 			return false
 		})
 	}
-	flags := func(params ansi.Params) bool {
-		n, _, _ := params.Param(0, 0)
-		return n != 0
+	// Termdesk only gets key presses from its host, so programs must not be
+	// told that releases will follow.
+	flags := func(params ansi.Params) int {
+		n, _, ok := params.Param(0, 0)
+		if ok && n&ansi.KittyReportEventTypes != 0 {
+			params[0] &^= ansi.KittyReportEventTypes
+			n &^= ansi.KittyReportEventTypes
+		}
+		return n
 	}
-	watch(ansi.Command('>', 0, 'u'), flags)
-	watch(ansi.Command('=', 0, 'u'), flags)
-	watch(ansi.Command('<', 0, 'u'), func(ansi.Params) bool { return false })
-	watch(ansi.Command('>', 0, 'm'), func(params ansi.Params) bool {
-		level, _, _ := params.Param(1, 0)
-		return level != 0
+	watch(ansi.Command('>', 0, 'u'), func(levels []int, params ansi.Params) []int {
+		if len(levels) == kittyLevels {
+			levels = levels[1:]
+		}
+		return append(levels, owner(flags(params) != 0))
 	})
+	watch(ansi.Command('=', 0, 'u'), func(levels []int, params ansi.Params) []int {
+		n := flags(params)
+		if mode, _, _ := params.Param(1, 1); mode == 1 || mode == 2 && n != 0 {
+			levels[len(levels)-1] = owner(n != 0)
+		}
+		return levels
+	})
+	watch(ansi.Command('<', 0, 'u'), func(levels []int, params ansi.Params) []int {
+		n, _, _ := params.Param(0, 1)
+		if n = max(n, 1); n >= len(levels) {
+			return []int{0}
+		}
+		return levels[:len(levels)-n]
+	})
+	raw.RegisterCsiHandler(ansi.Command('>', 0, 'm'), func(params ansi.Params) bool {
+		if res, _, _ := params.Param(0, 4); res == 4 {
+			level, _, _ := params.Param(1, 0)
+			o.mu.Lock()
+			o.other = owner(level != 0)
+			o.mu.Unlock()
+		}
+		return false
+	})
+}
+
+// Orphaned returns the sequence that undoes the encodings whose owner is gone
+// on the current screen, or nothing.
+func (o *KeyOwners) Orphaned(alt bool, gone func(pgid int) bool) string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	levels := o.kitty[0]
+	if alt {
+		levels = o.kitty[1]
+	}
+	n := 0
+	for n < len(levels) && gone(levels[len(levels)-1-n]) {
+		n++
+	}
+	var seq string
+	if n > 0 {
+		seq = "\x1b[<" + strconv.Itoa(n) + "u"
+	}
+	if gone(o.other) {
+		seq += "\x1b[>4;0m"
+	}
+	return seq
 }
 
 // installOtherKeys reports the level of modifyOtherKeys.
@@ -262,6 +338,3 @@ func installEraseSaved(raw *cvt.Emulator, notify func()) {
 		return false
 	})
 }
-
-// ResetKeyEncoding returns the keyboard to its legacy encoding.
-const ResetKeyEncoding = "\x1b[<99u\x1b[>4;0m"

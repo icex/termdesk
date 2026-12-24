@@ -181,6 +181,24 @@ func TestHoldSwap(t *testing.T) {
 	}
 }
 
+func TestHoldSwapBlocked(t *testing.T) {
+	// The I piece fits above the stack, the held O piece does not.
+	m := seedModel(42)
+	for c := 1; c < boardW; c++ {
+		m.board[1][c] = cell{filled: true, piece: pieceT}
+	}
+	m.cur, m.curRot, m.curRow = pieceI, 0, 0
+	m.hold, m.hasHold = pieceO, true
+	if !m.validPosition(m.cur, m.curRot, m.curRow, m.curCol) {
+		t.Fatal("the I piece should fit")
+	}
+
+	m.holdPiece()
+	if !m.gameOver {
+		t.Error("the swapped piece overlaps the stack and the game goes on")
+	}
+}
+
 func TestHoldTwice(t *testing.T) {
 	m := seedModel(42)
 	m.holdPiece()

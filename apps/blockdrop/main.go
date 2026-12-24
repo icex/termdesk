@@ -447,6 +447,11 @@ func (m *model) holdPiece() {
 		m.curRot = 0
 		m.curRow = 0
 		m.curCol = (boardW - 4) / 2
+
+		// Same rule as for a new piece.
+		if !m.validPosition(m.cur, m.curRot, m.curRow, m.curCol) {
+			m.gameOver = true
+		}
 	}
 	m.canHold = false
 }

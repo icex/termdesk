@@ -336,3 +336,25 @@ func TestTurningOnTilingMovesWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestResizesShareOneTick(t *testing.T) {
+	m := setupReadyModel()
+	var ticks []tea.Msg
+	for round := 0; round < 2; round++ {
+		started := 0
+		for i := 0; i < 20; i++ {
+			m, ticks = feed(m, tea.WindowSizeMsg{Width: 150 - i, Height: 45})
+			started += len(ticks)
+		}
+		if started != 1 {
+			t.Fatalf("20 resizes started %d ticks, want 1", started)
+		}
+		if m, ticks = feed(m, ResizeSettleTickMsg{}); len(ticks) != 1 {
+			t.Fatal("ticks stopped before programs had time to redraw")
+		}
+		m.lastWindowSizeAt = time.Now().Add(-resizeSettleDuration)
+		if m, ticks = feed(m, ticks...); len(ticks) != 0 {
+			t.Fatal("ticks go on although the screen keeps its size")
+		}
+	}
+}

@@ -240,7 +240,10 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// View() calls for ~1s after resize. This ensures terminal content
 		// updates as child apps respond to SIGWINCH. Same proven pattern as
 		// AnimationTickMsg (tea.Tick works reliably, goroutines did not).
-		cmds = append(cmds, tickResizeSettle())
+		if !m.resizeSettling {
+			m.resizeSettling = true
+			cmds = append(cmds, tickResizeSettle())
+		}
 		// Keep tiled workspaces in sync with the actual terminal size.
 		if m.tilingMode && m.wm.VisibleCount() > 0 {
 			m.applyTilingLayout()
@@ -751,6 +754,7 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tickResizeSettle()
 		}
 		// Resize settled — stop ticking. One final cache clear.
+		m.resizeSettling = false
 		for k := range m.windowCache {
 			delete(m.windowCache, k)
 		}

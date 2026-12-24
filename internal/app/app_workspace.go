@@ -773,6 +773,11 @@ func (m *Model) createNewWorkspace(name, path string) {
 		m.notifications.Push("Invalid Path", fmt.Sprintf("Could not resolve path: %s", err.Error()), notification.Error)
 		return
 	}
+	// The active workspace may not have been saved to its file yet
+	if workspace.GetWorkspacePath(absPath) == m.activeWorkspacePath {
+		m.notifications.Push("Already Active", fmt.Sprintf("%s is already the active workspace", filepath.Base(absPath)), notification.Info)
+		return
+	}
 
 	// Create directory if it doesn't exist
 	if err := os.MkdirAll(absPath, 0755); err != nil {

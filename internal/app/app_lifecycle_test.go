@@ -649,3 +649,20 @@ func TestWorkspaceSwitchWhileWindowCloses(t *testing.T) {
 		})
 	}
 }
+
+// The dialog starts in the current directory, which is that of the active workspace.
+func TestNewWorkspaceInActiveOneKeepsItsWindows(t *testing.T) {
+	d := newLiveDesk(t)
+	d.inWorkspace()
+	w := d.openWindow("/bin/sh")
+	d.m.newWorkspaceDialog = makeNewWorkspaceDialog("")
+	d.press(tea.Key{Code: 'n', Text: "n"}, tea.Key{Code: tea.KeyTab}, tea.Key{Code: tea.KeyTab}, tea.Key{Code: tea.KeyEnter})
+
+	if d.m.newWorkspaceDialog != nil {
+		t.Fatal("the dialog is still open")
+	}
+	if d.m.wm.WindowByID(w.ID) == nil {
+		t.Fatal("the open window is out of reach")
+	}
+	d.waitAnswer(w.ID)
+}

@@ -2609,3 +2609,54 @@ func TestExecuteMenuActionClearSelection(t *testing.T) {
 		t.Error("clear_selection should deactivate selection")
 	}
 }
+
+func TestAdvertisedKeysWork(t *testing.T) {
+	press := func(m Model, keys ...tea.Key) Model {
+		for _, k := range keys {
+			updated, _ := m.handleKeyPress(tea.KeyPressMsg(k))
+			m = updated.(Model)
+		}
+		return m
+	}
+	prefix := tea.Key{Code: 'a', Mod: tea.ModCtrl}
+	shiftS := tea.Key{Code: 's', ShiftedCode: 'S', Mod: tea.ModShift, Text: "S"}
+
+	m := press(clipboardModel(t), prefix, tea.Key{Code: tea.KeyF2})
+	if !m.showKeys || m.inputMode != ModeTerminal {
+		t.Errorf("prefix F2: show keys %v, mode %v", m.showKeys, m.inputMode)
+	}
+	if m = press(m, prefix, tea.Key{Code: tea.KeyF2}); m.showKeys {
+		t.Error("a second F2 did not hide the keys")
+	}
+
+	m = press(clipboardModel(t), prefix, shiftS)
+	if fw := m.wm.FocusedWindow(); !m.syncPanes || fw == nil || fw.Minimized {
+		t.Errorf("prefix S did not synchronize panes (sync %v)", m.syncPanes)
+	}
+
+	m = press(clipboardModel(t), prefix, tea.Key{Code: 'x', Text: "x"})
+	if m.confirmClose == nil || m.exposeMode {
+		t.Error("prefix x did not ask to close the window")
+	}
+}
+
+func TestPrefixTabCyclesSplitPanes(t *testing.T) {
+	m := clipboardModel(t)
+	m.splitPane(window.SplitHorizontal)
+	t.Cleanup(m.closeAllTerminals)
+	fw := m.wm.FocusedWindow()
+	first := fw.FocusedPane
+	for _, tab := range []tea.Key{{Code: tea.KeyTab}, {Code: tea.KeyTab, Mod: tea.ModShift}} {
+		before := fw.FocusedPane
+		for _, k := range []tea.Key{{Code: 'a', Mod: tea.ModCtrl}, tab} {
+			updated, _ := m.handleKeyPress(tea.KeyPressMsg(k))
+			m = updated.(Model)
+		}
+		if fw.FocusedPane == before || m.inputMode != ModeTerminal {
+			t.Errorf("prefix %s: pane %q to %q, mode %v", tab.String(), before, fw.FocusedPane, m.inputMode)
+		}
+	}
+	if fw.FocusedPane != first {
+		t.Errorf("shift+tab did not go back: %q, want %q", fw.FocusedPane, first)
+	}
+}

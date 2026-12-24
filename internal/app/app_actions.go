@@ -149,6 +149,9 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 	}
 
 	switch action {
+	case "show_keys", "sync_panes":
+		return m.executeMenuAction(action)
+
 	case "quit":
 		m.confirmClose = &ConfirmDialog{Title: "Quit termdesk?", IsQuit: true}
 		if wasTerminal {

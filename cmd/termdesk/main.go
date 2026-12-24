@@ -436,7 +436,7 @@ Environment variables:
                         Writes periodic stats to ~/.local/share/termdesk/perf.log
 
 Session control:
-  Ctrl+G, d             Detach from session (session keeps running)
+  Ctrl+A, d             Detach from session (session keeps running)
   Ctrl+Q                Quit termdesk (ends session)`)
 }
 

@@ -226,7 +226,7 @@ termdesk kill work        # kill
 termdesk trust ~/project  # approve inspected project/workspace commands
 ```
 
-Press `F12` (or **File → Detach**) to detach. The session keeps running.
+Press `Ctrl+A` `d` (or **File → Detach**) to detach. The session keeps running.
 
 ## Keybindings
 
@@ -258,6 +258,7 @@ Press `F12` (or **File → Detach**) to detach. The session keeps running.
 | `Ctrl+S` | Save workspace |
 | `Ctrl+O` | Load workspace |
 | `F1` | Help |
+| `F2` | Show pressed keys on screen |
 
 ### Terminal mode (prefix system)
 
@@ -276,10 +277,9 @@ In Terminal mode, every key goes to the running program. The **prefix key**
 | `Ctrl+A` `y` | Clipboard history |
 | `Ctrl+A` `d` | Detach session |
 | `Ctrl+A` `%` / `"` | Split pane horizontal / vertical |
-| `Ctrl+A` `x` | Close focused pane |
+| `Ctrl+A` `x` | Close focused pane (or the window if not split) |
 | `Ctrl+A` arrows / `Tab` | Navigate panes |
 | `` Ctrl+` `` | Toggle quake terminal |
-| `F2` | Escape hatch back to Normal mode |
 
 Text copied by a child app through OSC 52 (for example, Claude Code or
 Neovim's OSC 52 provider) is saved in Termdesk's clipboard history and forwarded
@@ -351,7 +351,7 @@ internal/
   terminal/         PTY, VT emulation, image passthrough
   menubar/ dock/ launcher/ clipboard/ notification/
   session/          dtach-style client/server
-  settings/ widget/ appmanifest/ contextmenu/ tour/ help/
+  settings/ widget/ appmanifest/ contextmenu/ tour/
 pkg/
   geometry/ ringbuf/
 apps/

@@ -52,7 +52,6 @@ internal/
   appmanifest/      TOML app manifests + registry
   contextmenu/      right-click menus
   tour/             first-launch tour
-  help/             help overlay content
   apps/registry/    app registry used by dock/launcher/menubar
 pkg/
   geometry/         Rect / Point

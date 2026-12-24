@@ -18,8 +18,9 @@ func (m Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	// Normalize single uppercase letters to lowercase so hotkeys work with caps lock.
 	// Skip normalization in modes that distinguish uppercase letters (e.g. copy mode:
-	// N=prev search, Y=copy line; clipboard: N=remove name; notification center: D=clear).
-	skipNormalize := m.inputMode == ModeCopy || m.clipboard.Visible || m.notifications.CenterVisible()
+	// N=prev search, Y=copy line; clipboard: N=remove name; notification center: D=clear)
+	// and for uppercase letters that have a binding themselves (S=sync panes).
+	skipNormalize := m.inputMode == ModeCopy || m.clipboard.Visible || m.notifications.CenterVisible() || m.actionMap[key] != ""
 	if !skipNormalize && len(key) == 1 && key[0] >= 'A' && key[0] <= 'Z' {
 		key = strings.ToLower(key)
 	}
@@ -743,6 +744,18 @@ func (m Model) handlePrefixAction(msg tea.KeyPressMsg, key string) (tea.Model, t
 		return m, nil
 	}
 
+	// Tab / Shift+Tab after prefix → cycle the panes of a split window
+	if fw := m.wm.FocusedWindow(); fw != nil && fw.IsSplit() {
+		switch key {
+		case "tab":
+			m.focusNextPane()
+			return m, nil
+		case "shift+tab":
+			m.focusPrevPane()
+			return m, nil
+		}
+	}
+
 	// Esc, Tab, or Shift+Tab after prefix → exit terminal mode
 	if key == "esc" || key == "escape" || key == "tab" || key == "shift+tab" {
 		m.inputMode = ModeNormal
@@ -792,7 +805,7 @@ func (m Model) handlePrefixAction(msg tea.KeyPressMsg, key string) (tea.Model, t
 			m.closeFocusedPane()
 			return m, nil
 		}
-		// Fall through to actionMap for close_window
+		return m.executeAction("close_window", msg, key)
 	case "o":
 		m.focusNextPane()
 		return m, nil

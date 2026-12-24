@@ -159,32 +159,62 @@ func TestReadBatteryFromDirDischargingStatus(t *testing.T) {
 	}
 }
 
-func TestParseCPUPercent(t *testing.T) {
-	data := "cpu  100 50 50 300 0 0 0 0 0 0\n"
-	got := parseCPUPercent(data)
-	if math.Abs(got-40.0) > 0.001 {
-		t.Fatalf("cpu pct=%v", got)
+func TestCPUMeterReportsCurrentUsage(t *testing.T) {
+	stat := filepath.Join(t.TempDir(), "stat")
+	var cpu cpuMeter
+	// The counters of a machine that has been up for days at 5% load.
+	for _, step := range []struct {
+		name, line string
+		want       float64
+	}{
+		{"first read", "cpu  5000000 0 0 95000000 0 0 0 0 0 0", 0},
+		{"all cores busy", "cpu  5000800 0 0 95000000 0 0 0 0 0 0", 100},
+		{"idle", "cpu  5000800 0 0 95000800 0 0 0 0 0 0", 0},
+		{"waiting for the disk", "cpu  5000800 0 0 95000800 800 0 0 0 0 0", 0},
+		{"half busy with a virtual machine", "cpu  5001200 0 0 95001200 800 0 0 0 400 0", 50},
+		{"busy while iowait steps back", "cpu  5002000 0 0 95001200 700 0 0 0 400 0", 100},
+	} {
+		if err := os.WriteFile(stat, []byte(step.line+"\ncpu0 0 0 0 0 0 0 0 0 0 0\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := cpu.read(stat); math.Abs(got-step.want) > 0.001 {
+			t.Errorf("%s: usage=%.3f%%, want %.0f%%", step.name, got, step.want)
+		}
 	}
 }
 
-func TestParseCPUPercentEmpty(t *testing.T) {
-	got := parseCPUPercent("")
-	if got != 0 {
-		t.Fatalf("expected 0 for empty input, got %v", got)
+func TestCPUMeterUnreadableStat(t *testing.T) {
+	var cpu cpuMeter
+	if got := cpu.read(filepath.Join(t.TempDir(), "missing")); got != 0 {
+		t.Fatalf("usage=%v, want 0", got)
 	}
 }
 
-func TestParseCPUPercentBadFormat(t *testing.T) {
-	got := parseCPUPercent("notcpu 100 200 300 400\n")
-	if got != 0 {
-		t.Fatalf("expected 0 for bad format, got %v", got)
+func TestParseCPUTicks(t *testing.T) {
+	got := parseCPUTicks("cpu  100 50 50 300 20 5 5 10 60 40\ncpu0 1 1 1 1 1 1 1 1 1 1\n")
+	if want := (cpuTicks{total: 540, idle: 320}); got != want {
+		t.Fatalf("ticks=%+v, want %+v", got, want)
 	}
 }
 
-func TestParseCPUPercentTooFewFields(t *testing.T) {
-	got := parseCPUPercent("cpu 100\n")
-	if got != 0 {
-		t.Fatalf("expected 0 for too few fields, got %v", got)
+func TestParseCPUTicksEmpty(t *testing.T) {
+	got := parseCPUTicks("")
+	if got != (cpuTicks{}) {
+		t.Fatalf("expected no ticks for empty input, got %+v", got)
+	}
+}
+
+func TestParseCPUTicksBadFormat(t *testing.T) {
+	got := parseCPUTicks("notcpu 100 200 300 400\n")
+	if got != (cpuTicks{}) {
+		t.Fatalf("expected no ticks for bad format, got %+v", got)
+	}
+}
+
+func TestParseCPUTicksTooFewFields(t *testing.T) {
+	got := parseCPUTicks("cpu 100\n")
+	if got != (cpuTicks{}) {
+		t.Fatalf("expected no ticks for too few fields, got %+v", got)
 	}
 }
 

@@ -279,7 +279,11 @@ func TestManyPastesAtOnce(t *testing.T) {
 		input += ansi.BracketedPasteStart + text + ansi.BracketedPasteEnd
 		want = append(want, uv.PasteEvent{Content: text})
 	}
-	if got := appEvents(t, input); !reflect.DeepEqual(got, want) {
+	var pieces []string // a pipe is small if the user has many of them
+	for piece := range slices.Chunk([]byte(input), 2000) {
+		pieces = append(pieces, string(piece))
+	}
+	if got := appEvents(t, pieces...); !reflect.DeepEqual(got, want) {
 		for i := range want {
 			if i >= len(got) || got[i] != want[i] {
 				t.Fatalf("%d of %d events, and number %d is wrong: %.200s", len(got), len(want), i, describe(got[min(i, len(got)):]))

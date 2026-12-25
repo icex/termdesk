@@ -658,11 +658,12 @@ func TestPasteGoesOnInNextClient(t *testing.T) {
 	close(stop)
 	<-stopped
 
-	c.detach(t, conn)
+	sent := c.detach(t, conn)
 	for range 50 {
 		c.ptmx.WriteString("\xa2two\r\xe6\xbc")
 		time.Sleep(time.Millisecond)
 	}
+	<-sent // the client has left the session
 	c.ptmx.WriteString("\xa2\x1b[201~ls")
 	if got := c.unread(t); got != "ls" {
 		t.Errorf("the shell gets %q", got)

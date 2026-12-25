@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
 	"golang.org/x/sys/unix"
 
@@ -138,11 +139,9 @@ func attach(name string, old *handover.Client) error {
 
 	// What has been read here must arrive. The next client reads the rest, or the shell.
 	stop.Close()
-	stuck := false
 	select {
 	case <-typed:
 	case <-time.After(time.Second): // the server does not wait longer
-		stuck = true
 	}
 	var next goOnAs
 	if errors.As(err, &next) {
@@ -151,20 +150,17 @@ func attach(name string, old *handover.Client) error {
 	signal.Stop(sigWinch)
 	close(sigWinch) // unblocks the for-range goroutine
 	conn.Close()
+	<-typed // if it was stuck, it cannot send any more
 
 	if next != "" {
-		state.Pasting = !stuck && sent.inPaste()
+		state.Pasting = sent.inPaste()
 		err = goOn(name, string(next), state)
-	} else {
-		if err != nil {
-			logging.Info("connection to session %q: %v", name, err)
-			err = nil
-		}
-		<-shown // nothing of the session may come after the reset
-		if !stuck {
-			dropPaste(os.Stdin, &sent)
-		}
+	} else if err != nil {
+		logging.Info("connection to session %q: %v", name, err)
+		err = nil
 	}
+	<-shown // nothing of the session may come after the reset
+	dropPaste(os.Stdin, &sent)
 
 	// Reset terminal state: undo everything the BT app has enabled.
 	resetTerminal(os.Stdout)
@@ -186,19 +182,19 @@ func attach(name string, old *handover.Client) error {
 // dropPaste reads the rest of a paste whose beginning the session has got. The shell
 // would take its lines for commands.
 func dropPaste(in *os.File, sent *inputStream) {
-	char := make([]byte, 1) // not more, what follows is for the shell
-	for sent.inPaste() {
-		n, err := unix.Poll([]unix.PollFd{{Fd: int32(in.Fd()), Events: unix.POLLIN}}, 500)
+	for sent.pastes.pasting {
+		n, err := unix.Poll([]unix.PollFd{{Fd: int32(in.Fd()), Events: unix.POLLIN}}, 2000)
 		if err == unix.EINTR {
 			continue
 		}
+		rest := make([]byte, len(ansi.BracketedPasteEnd)-sent.pastes.matched) // what follows is for the shell
 		if n > 0 {
-			n, _ = in.Read(char)
+			n, _ = in.Read(rest)
 		}
 		if n <= 0 {
 			return // it does not end
 		}
-		sent.track(char)
+		sent.track(rest[:n])
 	}
 }
 
@@ -426,10 +422,10 @@ func clientWriteLoop(in *os.File, conn net.Conn, stop *os.File, sent *inputStrea
 	buf := make([]byte, 4096)
 	send := func(input []byte) error {
 		for part := range slices.Chunk(ttyprobe.Typed(input), len(buf)) {
+			sent.track(part) // even if it gets lost, the shell must not get the rest of a paste
 			if err := WriteMsg(conn, MsgInput, part); err != nil {
 				return err
 			}
-			sent.track(part)
 		}
 		return nil
 	}
@@ -440,20 +436,29 @@ func clientWriteLoop(in *os.File, conn net.Conn, stop *os.File, sent *inputStrea
 	if err := send(nil); err != nil { // typed while the terminal was asked
 		return err
 	}
-	fds := []unix.PollFd{{Fd: int32(in.Fd()), Events: unix.POLLIN}, {Fd: int32(stop.Fd()), Events: unix.POLLIN}}
-	for {
-		if _, err := unix.Poll(fds, -1); err == unix.EINTR {
-			continue
-		}
-		if fds[1].Revents != 0 {
-			break
-		}
-		if err := forward(); err != nil {
-			return err
+	fds := []unix.PollFd{{Fd: int32(in.Fd()), Events: unix.POLLIN}, {Fd: int32(stop.Fd()), Events: unix.POLLIN}, {Fd: -1}}
+	if socket, ok := conn.(syscall.Conn); ok {
+		if raw, err := socket.SyscallConn(); err == nil {
+			raw.Control(func(fd uintptr) { fds[2].Fd = int32(fd) })
 		}
 	}
-	for sent.torn() {
-		if n, _ := unix.Poll(fds[:1], 10); n > 0 {
+	stopping, gone := false, false
+	for !stopping || !gone && sent.torn() {
+		wait := -1
+		if stopping {
+			wait = 10
+		}
+		if _, err := unix.Poll(fds, wait); err == unix.EINTR {
+			continue
+		}
+		switch {
+		case fds[2].Revents != 0:
+			// The server has closed the connection, so the input is for the shell. The read
+			// loop may still be busy with the last output, and comes to its end by itself.
+			gone, fds[0].Fd, fds[2].Fd = true, -1, -1
+		case fds[1].Revents != 0:
+			stopping, fds[1].Fd = true, -1
+		case fds[0].Revents != 0:
 			if err := forward(); err != nil {
 				return err
 			}

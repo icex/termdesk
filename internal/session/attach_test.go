@@ -348,12 +348,73 @@ func TestShellDoesNotGetTheRestOfPaste(t *testing.T) {
 	conn := acceptTyping(t, ln, c)
 	c.ptmx.WriteString("\x1b[200~one\r")
 	readInput(t, conn, "one\r")
-	c.detach(t, conn)
+	sent := c.detach(t, conn)
 	for range 50 {
 		c.ptmx.WriteString("two\r")
 		time.Sleep(time.Millisecond)
 	}
+	<-sent                  // the client has left the session
+	time.Sleep(time.Second) // the connection of the terminal is slow
 	c.ptmx.WriteString("three\x1b[201~ls")
+	if got := c.unread(t); got != "ls" {
+		t.Errorf("the shell gets %q", got)
+	}
+}
+
+// stopReading makes the terminal take no more output until c.mu is unlocked, and waits
+// until the client is stuck with some.
+func (c *attachClient) stopReading(conn net.Conn) {
+	c.mu.Lock()
+	conn.SetWriteDeadline(time.Now().Add(300 * time.Millisecond))
+	for WriteMsg(conn, MsgOutput, make([]byte, 1<<15)) == nil {
+	}
+}
+
+// The client can still be busy with the last output when it is detached.
+func TestShellGetsWhatIsTypedDuringLastOutput(t *testing.T) {
+	ln := listenAs(t, "work")
+	c := startAttach(t, "work")
+	conn := acceptTyping(t, ln, c)
+	c.stopReading(conn)
+	c.ptmx.WriteString("\x1b") // it could be the start of a key
+	readInput(t, conn, "\x1b")
+	conn.Close()
+	c.ptmx.WriteString("ls\r")
+	time.Sleep(50 * time.Millisecond)
+	c.mu.Unlock()
+	if got := c.unread(t); got != "ls\r" {
+		t.Errorf("the shell gets %q", got)
+	}
+}
+
+// A paste into a session that takes no input is cut anywhere if the client has to end. The
+// shell must not get the rest, but what is typed after it.
+func TestShellDoesNotGetPasteForStuckSession(t *testing.T) {
+	ln := listenAs(t, "work")
+	c := startAttach(t, "work")
+	acceptTyping(t, ln, c)
+	go c.ptmx.WriteString("\x1b[200~" + strings.Repeat("a line of a big paste\r", 1<<20/22) + "\x1b[201~ls")
+	time.Sleep(300 * time.Millisecond) // the session reads nothing of that
+	c.cmd.Process.Signal(syscall.SIGTERM)
+	if got := c.unread(t); got != "ls" {
+		t.Errorf("the shell gets %d bytes: %.60q", len(got), got)
+	}
+}
+
+func TestShellDoesNotGetPasteAfterFailedRestart(t *testing.T) {
+	ln := listenAs(t, "work")
+	c := startAttach(t, "work")
+	conn := acceptTyping(t, ln, c)
+	c.ptmx.WriteString("\x1b[200~one\r")
+	readInput(t, conn, "one\r")
+	WriteMsg(conn, MsgRestart, []byte("/nonexistent/termdesk"))
+	for typ := byte(0); typ != MsgRestart; {
+		var err error
+		if typ, _, err = ReadMsg(conn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.ptmx.WriteString("two\r\x1b[201~ls")
 	if got := c.unread(t); got != "ls" {
 		t.Errorf("the shell gets %q", got)
 	}

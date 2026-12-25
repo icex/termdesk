@@ -177,15 +177,23 @@ func TestBrokenCharacters(t *testing.T) {
 		{"surrogate pair, last byte 90", "\xed\xa0\xbd\xed\xb8\x90x", "��x"},
 		{"surrogate pair, last byte 9B", "\xed\xa0\xbd\xed\xb8\x9b31mx", "��31mx"},
 		{"surrogate pair, last byte 9D", "\xed\xa0\xbd\xed\xb8\x9dx", "��x"},
-		{"longer than necessary", "\xc0\x80\xe0\x80\x80x", "��x"},
+		{"longer than necessary", "\xe0\x80\x80x", "�x"},
 		{"last byte 90, the 8-bit DCS", "\xf0\x9f\x90x", "�x"},
 		{"last byte 9B, the 8-bit CSI", "\xe2\x9b31mx", "�31mx"},
-		{"8-bit CSI", "\x9b2Cx", "  x"},
-		{"8-bit CSI and a broken one", "\x9b2C\xe9x", "  �x"},
+		{"last byte 90 before digits", "\xe2\x9012;x", "�12;x"},
+		{"8-bit CSI", "\x9b2Cx", "�2Cx"},
+		{"ťuhýk, which begins like an OSC", "\x9duh\xfdk\r\nnext", "�uh�k\nnext"},
+		{"新 in Shift-JIS, like a DCS", "\x90V\r\nnext", "�V\nnext"},
+		{"a DCS that is no image", "\x901;2x", "�1;2x"},
+		{"a sixel image", "a\x900;1q#0~\x9cb", "ab"},
+		{"a sixel image after an arrow", "←\x90q#0~\x9cb", "←b"},
 		{"in a title", "\x1b]2;caf\xe9\x07x", "x"},
 		{"correct", "é─日x", "é─日 x"}, // the second column is read as a blank
 	}
-	for b := 0xa0; b <= 0xff; b++ {
+	for b := 0x80; b <= 0xff; b++ {
+		if b == 0x9c {
+			continue // it ends strings
+		}
 		tests = append(tests, testCase{fmt.Sprintf("byte %X", b), "a" + string([]byte{byte(b)}) + "bcd\r\nnext", "a�bcd\nnext"})
 	}
 	for _, tc := range tests {

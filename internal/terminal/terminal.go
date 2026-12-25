@@ -540,15 +540,15 @@ var scannedPrefixes = append([][]byte{
 // judge yet: part of a UTF-8 character, whose last byte may look like an 8-bit
 // control, or the beginning of a scanned sequence, if only its ESC.
 func incompleteTail(data []byte) int {
-	for n := 1; n < utf8.UTFMax && n <= len(data); n++ {
-		if tail := data[len(data)-n:]; utf8.RuneStart(tail[0]) {
-			// The first byte tells how many there are. Half of a surrogate pair is broken
-			// from its second byte on, but the last one still belongs to it.
-			if !utf8.FullRune(tail) || n > 1 && n < bits.LeadingZeros8(^tail[0]) {
-				return n
-			}
-			break
-		}
+	// The first byte tells how many there are. Half of a surrogate pair is broken
+	// from its second byte on, but the last one still belongs to it.
+	if tail := lastCharacter(data); !utf8.FullRune(tail) || len(tail) > 1 && len(tail) < bits.LeadingZeros8(^tail[0]) {
+		return len(tail)
+	}
+	// An 8-bit DCS is one only in front of an image.
+	dcs := bytes.TrimRight(data, vtfix.SixelParams)
+	if n := len(data) - len(dcs); n < 32 && bytes.Equal(lastCharacter(dcs), []byte{0x90}) {
+		return n + 1
 	}
 	if i := bytes.LastIndexByte(data, '\x1b'); i >= 0 {
 		for _, prefix := range scannedPrefixes {
@@ -558,6 +558,20 @@ func incompleteTail(data []byte) int {
 		}
 	}
 	return 0
+}
+
+// lastCharacter returns the bytes at the end of data that belong to one character,
+// even if that is broken.
+func lastCharacter(data []byte) []byte {
+	for n := 1; n <= utf8.UTFMax && n <= len(data); n++ {
+		if tail := data[len(data)-n:]; utf8.RuneStart(tail[0]) {
+			if n <= bits.LeadingZeros8(^tail[0]) {
+				return tail
+			}
+			break
+		}
+	}
+	return data[max(0, len(data)-1):]
 }
 
 // OSC 667 markers for app state protocol.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image/color"
 	"io"
+	"math/bits"
 	"os"
 	"strconv"
 	"strings"
@@ -541,7 +542,9 @@ var scannedPrefixes = append([][]byte{
 func incompleteTail(data []byte) int {
 	for n := 1; n < utf8.UTFMax && n <= len(data); n++ {
 		if tail := data[len(data)-n:]; utf8.RuneStart(tail[0]) {
-			if !utf8.FullRune(tail) {
+			// The first byte tells how many there are. Half of a surrogate pair is broken
+			// from its second byte on, but the last one still belongs to it.
+			if !utf8.FullRune(tail) || n > 1 && n < bits.LeadingZeros8(^tail[0]) {
 				return n
 			}
 			break

@@ -416,15 +416,14 @@ func TestFocusNextVisible(t *testing.T) {
 	m.AddWindow(w2)
 	m.AddWindow(w3)
 
-	// Focus next visible excluding w3 (which is currently focused)
-	m.FocusNextVisible("w3")
+	w3.Minimized = true // it has the focus
+	m.FocusNextVisible()
 	focused := m.FocusedWindow()
 	if focused == nil {
 		t.Fatal("expected a focused window")
 	}
-	// Should focus w2 (the topmost visible excluding w3)
 	if focused.ID != "w2" {
-		t.Errorf("FocusNextVisible excluding w3: focused = %q, want w2", focused.ID)
+		t.Errorf("focused = %q, want w2, the topmost visible window", focused.ID)
 	}
 }
 
@@ -437,8 +436,8 @@ func TestFocusNextVisibleSkipsMinimized(t *testing.T) {
 	m.AddWindow(w2)
 	m.AddWindow(w3)
 
-	w2.Minimized = true
-	m.FocusNextVisible("w3")
+	w2.Minimized, w3.Minimized = true, true
+	m.FocusNextVisible()
 	focused := m.FocusedWindow()
 	if focused == nil {
 		t.Fatal("expected a focused window")
@@ -454,8 +453,8 @@ func TestFocusNextVisibleNoneAvailable(t *testing.T) {
 	w1 := newTestWindow("w1", "Win1", 0, 0, 40, 20)
 	m.AddWindow(w1)
 
-	// Exclude the only window
-	m.FocusNextVisible("w1")
+	w1.Minimized = true
+	m.FocusNextVisible()
 	focused := m.FocusedWindow()
 	if focused != nil {
 		t.Errorf("expected nil focused window, got %q", focused.ID)
@@ -472,8 +471,8 @@ func TestFocusNextVisibleAllMinimized(t *testing.T) {
 	m.AddWindow(w1)
 	m.AddWindow(w2)
 
-	w1.Minimized = true
-	m.FocusNextVisible("w2")
+	w1.Minimized, w2.Minimized = true, true
+	m.FocusNextVisible()
 	focused := m.FocusedWindow()
 	if focused != nil {
 		t.Errorf("expected nil focused when all others minimized, got %q", focused.ID)

@@ -301,7 +301,7 @@ func (m *Model) minimizeWindow(w *window.Window) {
 	m.startWindowAnimation(w.ID, AnimMinimize, w.Rect,
 		geometry.Rect{X: dockX, Y: dockY, Width: 1, Height: 1})
 
-	m.wm.FocusNextVisible("")
+	m.wm.FocusNextVisible()
 	if m.tilingMode {
 		m.applyTilingLayout()
 	}

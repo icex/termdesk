@@ -33,6 +33,9 @@ func TestHelpOfPrefixKeys(t *testing.T) {
 				found[key] = line[2]
 			}
 		}
+		if text := found["none"]; text != "" && !strings.Contains(text, "/") {
+			t.Errorf("the help has a line without a key: %s", text)
+		}
 		for key, text := range want {
 			if found[key] != text {
 				t.Errorf("%s + %s is said to be %q, want %q", m.keybindings.Prefix, key, found[key], text)

@@ -133,8 +133,9 @@ func TestScrollingBackDownRestoresTheMode(t *testing.T) {
 // Something may lie on the keyboard.
 func TestCopyModeEndlessCount(t *testing.T) {
 	for _, key := range []tea.Key{letter('h'), letter('j'), letter('k'), letter('l'), {Code: tea.KeyPgUp}, {Code: tea.KeyPgDown}, {Code: 'u', Mod: tea.ModCtrl}, {Code: 'd', Mod: tea.ModCtrl}} {
+		m := scrollableModel(t)
 		move := func(count string) (at geometry.Point) {
-			m := scrollableModel(t)
+			m.exitCopyMode()
 			m.enterCopyModeForFocusedWindow()
 			m = typeKeys(m, "5k5l")
 			m = pressKeys(typeKeys(m, count), key)

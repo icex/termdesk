@@ -292,7 +292,7 @@ In Terminal mode, every key goes to the running program. The **prefix key**
 | `Ctrl+A` `d` | Detach session |
 | `Ctrl+A` `%` / `"` | Split pane horizontal / vertical |
 | `Ctrl+A` `x` | Close focused pane (or the window if not split) |
-| `Ctrl+A` arrows / `Tab` / `o` / `;` | Navigate panes |
+| `Ctrl+A` arrows / `Tab` / `Shift+Tab` / `o` / `;` | Navigate panes |
 | `` Ctrl+` `` | Toggle quake terminal |
 
 Text copied by a child app through OSC 52 (for example, Claude Code or

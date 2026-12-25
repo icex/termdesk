@@ -48,7 +48,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		ret.dropIdleTerminalMode()
 	} else if fw.Minimized && (ret.contextMenu == nil || !ret.contextMenu.Visible) {
 		// Only its menu in the dock needs a window that cannot be seen.
-		ret.wm.FocusNextVisible("")
+		ret.wm.FocusNextVisible()
 		ret.dropIdleTerminalMode()
 	}
 	if ret.tilingMode && ret.wm.FocusedWindow() != focused {

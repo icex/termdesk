@@ -207,8 +207,8 @@ func TestBrokenCharacters(t *testing.T) {
 				if got != tc.want {
 					t.Fatalf("%q cut at %d: the screen shows %q, want %q", tc.output, cut, got, tc.want)
 				}
-				if title != "" && title != "caf�" {
-					t.Fatalf("title %q", title)
+				if hasTitle := strings.HasPrefix(tc.output, "\x1b]2;"); title != "" && !hasTitle || title != "caf�" && hasTitle {
+					t.Fatalf("%q cut at %d: the title is %q", tc.output, cut, title)
 				}
 			}
 		})

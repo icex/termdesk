@@ -83,7 +83,7 @@ func (m *Manager) RemoveWindow(id string) {
 		if w.ID == id {
 			m.windows = append(m.windows[:i], m.windows[i+1:]...)
 			if m.focused == id {
-				m.FocusNextVisible("")
+				m.FocusNextVisible()
 			}
 			return
 		}
@@ -116,18 +116,15 @@ func (m *Manager) FocusWindow(id string) {
 	m.focused = id
 }
 
-// FocusNextVisible focuses the window that was used last and is not minimized,
-// excluding the given ID. If none exist, all windows are unfocused.
-func (m *Manager) FocusNextVisible(excludeID string) {
+// FocusNextVisible focuses the window that was used last and is not minimized. If
+// none exist, all windows are unfocused.
+func (m *Manager) FocusNextVisible() {
 	for _, w := range m.windows {
 		w.Focused = false
 	}
 	m.focused = ""
-	for _, w := range slices.Backward(m.byUse()) {
-		if w.ID != excludeID {
-			m.FocusWindow(w.ID)
-			return
-		}
+	if windows := m.byUse(); len(windows) > 0 {
+		m.FocusWindow(windows[len(windows)-1].ID)
 	}
 }
 
@@ -299,7 +296,7 @@ func (m *Manager) CycleBackward() {
 	for _, other := range m.windows {
 		w.ZIndex = min(w.ZIndex, other.ZIndex-1)
 	}
-	m.FocusNextVisible("")
+	m.FocusNextVisible()
 }
 
 // Compact reports whether the screen is too small to lay windows out side by

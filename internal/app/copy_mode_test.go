@@ -153,6 +153,17 @@ func TestCopyModeEndlessCount(t *testing.T) {
 	}
 }
 
+func TestCopyModeCountReachesTheStartOfTheHistory(t *testing.T) {
+	m := scrollableModel(t)
+	term := m.terminals["right"]
+	term.RestoreBuffer(strings.Repeat("a line of text\n", 12000)) // more than it keeps
+	m.enterCopyModeForFocusedWindow()
+	m = pressKeys(typeKeys(m, "99999"), letter('k'))
+	if want := term.ScrollbackLen(); m.scrollOffset != want || want < 5000 {
+		t.Errorf("moved up %d lines, the history has %d", m.scrollOffset, want)
+	}
+}
+
 func TestQuakeKeepsTheModeOfTheWindows(t *testing.T) {
 	for _, mode := range []InputMode{ModeTerminal, ModeNormal, ModeCopy} {
 		m := quakeModel(t)

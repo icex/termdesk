@@ -220,6 +220,7 @@ func TestTypingDuringAttachArrives(t *testing.T) {
 		"no answer":             {[]string{"l", "s\r"}, "ls\r", false},
 		"mode not known":        {[]string{"l", "\x1b[?2026;0$y", "s\r"}, "ls\r", false},
 		"looks like the answer": {[]string{"2026 ;0$y ", syncAnswer, "$y"}, "2026 ;0$y $y", true},
+		"report of other mode":  {[]string{"\x1b[?2004;0$y", syncAnswer}, "\x1b[?2004;0$y", true},
 		"escape and answer":     {[]string{"\x1b", syncAnswer, "\x1b[A"}, "\x1b\x1b[A", true},
 		"late answer":           {[]string{"l", "", "s" + syncAnswer + "\r"}, "ls\r", false},
 		"answer in a paste":     {[]string{"\x1b[200~one\r", syncAnswer, "two\x1b[201~"}, "\x1b[200~one\rtwo\x1b[201~", true},
@@ -433,6 +434,22 @@ func TestShellGetsWhatIsTypedDuringLastOutput(t *testing.T) {
 	c.mu.Unlock()
 	if got := c.unread(t); got != "ls\r" {
 		t.Errorf("the shell gets %q", got)
+	}
+}
+
+// The last output of the session would change the terminal again after the reset.
+func TestResetComesLast(t *testing.T) {
+	for range 5 {
+		ln := listenAs(t, "work")
+		c := startAttach(t, "work")
+		c.stopReading(acceptTyping(t, ln, c))
+		c.cmd.Process.Signal(syscall.SIGTERM)
+		time.Sleep(20 * time.Millisecond)
+		c.mu.Unlock()
+		c.waitExit(t, `[detached from session "work", which is still running]`)
+		if out := c.output(); strings.LastIndex(out, "\x00") > strings.LastIndex(out, "\x1b[?1049l") {
+			t.Fatal("the last output comes after the reset")
+		}
 	}
 }
 

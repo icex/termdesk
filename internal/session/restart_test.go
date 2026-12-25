@@ -589,6 +589,15 @@ func TestPasteEndsWithItsClient(t *testing.T) {
 
 // The app is replaced before the server, and gets the input that comes meanwhile.
 func TestPasteGoesOnInNextServer(t *testing.T) {
+	for name, tt := range map[string]struct{ rest, want string }{
+		"client is gone": {"two", "two\x1b[201~"},
+		"paste ends":     {"two\x1b]0;x\x1b[201~k", "two\x1b]0;x\x1b[201~k"},
+	} {
+		t.Run(name, func(t *testing.T) { testPasteInNextServer(t, tt.rest, tt.want) })
+	}
+}
+
+func testPasteInNextServer(t *testing.T, rest, want string) {
 	s := startSession(t)
 	conn, _ := s.connect()
 	restarted := make(chan error, 1)
@@ -605,10 +614,11 @@ func TestPasteGoesOnInNextServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn, _ = s.connect()
-	WriteMsg(conn, MsgInput, []byte("two"))
+	WriteMsg(conn, MsgInput, []byte(rest))
 	conn.Close()
-	s.waitInput("\x1b]0;t\x1b[200~onetwo\x1b[201~")
+	s.waitInput("\x1b]0;t\x1b[200~one" + want)
 	s.quit()
+	s.waitInput("\x1b]0;t\x1b[200~one" + want + "q") // nothing in between
 }
 
 // The next client gets the rest of a paste, which can begin within a character.

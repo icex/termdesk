@@ -100,6 +100,36 @@ func TestHelpSeparatesKeys(t *testing.T) {
 	}
 }
 
+// The window with the focus flies to the center and back, whatever its number is.
+func TestExposeCentersFocusedWindow(t *testing.T) {
+	for _, title := range []string{"ant", "bee", "cat"} {
+		m := setupDesktop(t)
+		openWindows(&m, "ant", "bee", "cat")
+		m = pressKeys(completeAnimations(m), tea.Key{Code: 'a', Mod: tea.ModCtrl}, tea.Key{Code: tea.KeyEscape})
+		for focusedTitle(m) != title {
+			m = pressKeys(m, tea.Key{Code: tea.KeyTab})
+		}
+		w := m.wm.FocusedWindow()
+		center := exposeTargetRect(w, m.wm.WorkArea(), true)
+		m.animationsOn = true
+		m = pressKeys(m, tea.Key{Code: tea.KeyF9})
+		for _, a := range m.animations {
+			if a.WindowID == w.ID && a.EndRect != center {
+				t.Errorf("%s flies to %v, want %v", title, a.EndRect, center)
+			}
+		}
+		m = pressKeys(completeAnimations(m), tea.Key{Code: tea.KeyEscape})
+		for _, a := range m.animations {
+			if a.WindowID == w.ID && (int(a.X) != center.X || int(a.Y) != center.Y) {
+				t.Errorf("%s comes from %v, %v, want %v", title, a.X, a.Y, center)
+			}
+		}
+		if len(m.animations) != 3 {
+			t.Errorf("%d windows fly back", len(m.animations))
+		}
+	}
+}
+
 // The strip of thumbnails is horizontal.
 func TestArrowsInExpose(t *testing.T) {
 	for _, tt := range []struct {

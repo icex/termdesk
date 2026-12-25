@@ -292,8 +292,7 @@ func openPipe(t *testing.T) *os.File {
 }
 
 func TestClientWriteLoop(t *testing.T) {
-	tmp := t.TempDir()
-	sockPath := filepath.Join(tmp, "test.sock")
+	sockPath := filepath.Join(shortTempDir(t), "test.sock")
 	ln, err := net.Listen("unix", sockPath)
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
@@ -485,8 +484,7 @@ func TestClientWriteLoopMultipleWrites(t *testing.T) {
 func TestSendCurrentSize(t *testing.T) {
 	// sendCurrentSize reads from os.Stdout.Fd() which may fail in test env,
 	// but it should not panic. We test it with a unix socket pair.
-	tmp := t.TempDir()
-	sockPath := filepath.Join(tmp, "test.sock")
+	sockPath := filepath.Join(shortTempDir(t), "test.sock")
 	ln, err := net.Listen("unix", sockPath)
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
@@ -518,8 +516,7 @@ func TestSendCurrentSize(t *testing.T) {
 
 func TestSendCurrentSizeNoTerminal(t *testing.T) {
 	// sendCurrentSize should not panic even without a real terminal.
-	tmp := t.TempDir()
-	sockPath := filepath.Join(tmp, "test.sock")
+	sockPath := filepath.Join(shortTempDir(t), "test.sock")
 	ln, err := net.Listen("unix", sockPath)
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
@@ -549,8 +546,7 @@ func TestSendCurrentSizeNoTerminal(t *testing.T) {
 }
 
 func TestClientReadLoopLargeData(t *testing.T) {
-	tmp := t.TempDir()
-	sockPath := filepath.Join(tmp, "test.sock")
+	sockPath := filepath.Join(shortTempDir(t), "test.sock")
 	ln, err := net.Listen("unix", sockPath)
 	if err != nil {
 		t.Fatalf("Listen: %v", err)

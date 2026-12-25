@@ -908,11 +908,16 @@ func TestMouseClickDismissesLauncher(t *testing.T) {
 		t.Fatal("launcher should be visible")
 	}
 
-	click := tea.MouseClickMsg(tea.Mouse{X: 50, Y: 20, Button: tea.MouseLeft})
+	// Beside it: a click on an entry starts the program.
+	x, y, _, _ := m.launcherBounds()
+	click := tea.MouseClickMsg(tea.Mouse{X: x - 1, Y: y, Button: tea.MouseLeft})
 	updated, _ := m.Update(click)
 	model := updated.(Model)
 	if model.launcher.Visible {
 		t.Error("launcher should be dismissed after click")
+	}
+	if n := model.wm.Count(); n != 0 {
+		t.Errorf("the click has opened %d windows", n)
 	}
 }
 

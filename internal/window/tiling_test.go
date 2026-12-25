@@ -778,6 +778,25 @@ func TestOverlappingTilesCanBeSeen(t *testing.T) {
 	}
 }
 
+// In two columns no tile can disappear between others, so only the focused one covers
+// the start of a title.
+func TestTitlesOfTwoColumnsCanBeRead(t *testing.T) {
+	for focused := range 4 {
+		m := NewManager(34, 24)
+		m.SetReserved(1, 1)
+		for id := range 4 {
+			m.AddWindow(NewWindow(fmt.Sprint(id), "", geometry.Rect{}, nil))
+		}
+		m.FocusWindow(fmt.Sprint(focused))
+		TileAll(m.Windows(), m.WorkArea())
+		for _, w := range m.Windows() {
+			if on := m.WindowAt(geometry.Point{X: w.Rect.X + 1, Y: w.Rect.Y}); on != w && !on.Focused {
+				t.Errorf("focus on %d: %s covers the title of %s", focused, on.ID, w.ID)
+			}
+		}
+	}
+}
+
 // Whatever tile gets the focus, Uncover leaves something of each other one free.
 func TestUncoverTiles(t *testing.T) {
 	for _, l := range tileLayouts()[:3] {

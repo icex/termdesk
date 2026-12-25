@@ -38,7 +38,7 @@ func TestMain(m *testing.M) {
 	}
 
 	// Keep away from the user's sessions and settings.
-	dir, err := os.MkdirTemp("", "termdesk-test-*")
+	dir, err := os.MkdirTemp("/tmp", "td-") // short: the path of a socket has a limit
 	if err != nil {
 		panic(err)
 	}
@@ -49,6 +49,17 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
+}
+
+// shortTempDir is like t.TempDir, whose path can be too long for a socket on macOS.
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "td-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
 }
 
 // fakeSession is a session that createAndAttach waits for and attaches to.
@@ -74,7 +85,7 @@ func (s fakeSession) Attach(_ string, start func() error) error {
 // server runs and ready returns true, attach is called with its pid.
 func createTestSession(t *testing.T, ready func() bool, attach func(pid int)) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := shortTempDir(t)
 	pidFile := filepath.Join(dir, "server")
 	t.Setenv("TEST_SERVER_PID", pidFile)
 	t.Setenv("XDG_RUNTIME_DIR", dir)
@@ -137,7 +148,7 @@ func TestNewSessionKnowsItsTerminal(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			dir := t.TempDir()
+			dir := shortTempDir(t)
 			client := exec.Command(os.Args[0], "-test.run=^TestNewSessionKnowsItsTerminal$")
 			client.Dir = dir
 			client.Env = []string{testIsApp + "=1", "TEST_SERVER_PID=" + filepath.Join(dir, "server"), "PATH=" + os.Getenv("PATH"),

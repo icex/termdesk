@@ -100,6 +100,11 @@ func attach(name string, old *handover.Client, start func() error) error {
 		logging.Error("record client display for session %q: %v", name, err)
 	}
 
+	// Handle SIGWINCH for resize forwarding. The size can also change while the terminal
+	// is asked below.
+	sigWinch := make(chan os.Signal, 1)
+	signal.Notify(sigWinch, syscall.SIGWINCH)
+
 	// Send initial terminal size
 	sendCurrentSize(conn)
 
@@ -114,10 +119,6 @@ func attach(name string, old *handover.Client, start func() error) error {
 	} else {
 		state.Sync = probeSync2026(os.Stdin, os.Stdout)
 	}
-
-	// Handle SIGWINCH for resize forwarding
-	sigWinch := make(chan os.Signal, 1)
-	signal.Notify(sigWinch, syscall.SIGWINCH)
 
 	// Read from server, write to stdout
 	shown := make(chan error, 1)

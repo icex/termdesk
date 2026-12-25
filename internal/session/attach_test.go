@@ -162,6 +162,32 @@ func acceptTyping(t *testing.T, ln *net.UnixListener, c *attachClient) net.Conn 
 	}
 }
 
+// The terminal can get another size while the client still waits for its answers.
+func TestResizeDuringAttachArrives(t *testing.T) {
+	ln := listenAs(t, "work")
+	c := startAttach(t, "work")
+	ln.SetDeadline(time.Now().Add(20 * time.Second))
+	conn, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	c.waitFor(t, syncQuestion)
+	pty.Setsize(c.ptmx, &pty.Winsize{Rows: 33, Cols: 99})
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for {
+		typ, payload, err := ReadMsg(conn)
+		if err != nil {
+			t.Fatalf("the server does not get the new size: %v", err)
+		}
+		if typ == MsgResize {
+			if rows, cols := DecodeResize(payload); rows == 33 && cols == 99 {
+				return
+			}
+		}
+	}
+}
+
 // readInput returns what a client sends as input until it ends with last.
 func readInput(t *testing.T, conn net.Conn, last string) string {
 	t.Helper()

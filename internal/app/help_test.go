@@ -27,7 +27,7 @@ func TestHelpOfPrefixKeys(t *testing.T) {
 		found := make(map[string]string)
 		for _, line := range regexp.MustCompile(`(?m)^  \+ (\S+(?: / \S+)?) +(.*)$`).FindAllStringSubmatch(helpText(m), -1) {
 			for _, key := range regexp.MustCompile(` / |/`).Split(line[1], -1) {
-				if found[key] != "" && key != "-" {
+				if found[key] != "" && key != "none" {
 					t.Errorf("%s + %s is said to be %q and %q", m.keybindings.Prefix, key, found[key], line[2])
 				}
 				found[key] = line[2]
@@ -51,6 +51,29 @@ func TestHelpOfPrefixKeys(t *testing.T) {
 		"X": "Exposé", "O": "Center", "H": "Clipboard",
 		"c": "Copy mode", "l": "Snap Left / Right", "%": "Split Horizontal", "t": "",
 	})
+	kb.Cascade = "-"
+	m.keybindings, m.actionMap = kb, BuildActionMap(kb)
+	check(map[string]string{"-": "Cascade", "l": "Snap Left / Right"})
+}
+
+func TestHelpOfQuit(t *testing.T) {
+	for key, want := range map[string][]string{
+		"q":      {"q             Quit (from Normal mode)", "Prefix + q    Quit (from Terminal)"},
+		"ctrl+q": {"ctrl+q        Quit (from Normal mode)", "Prefix + ctrl+q Quit (from Terminal)"},
+		"x":      {"x             Quit (from Normal mode)"}, // Prefix + x closes the window
+	} {
+		m := setupDesktop(t)
+		m.keybindings.Quit = key
+		var lines []string
+		for _, line := range strings.Split(helpText(m), "\n") {
+			if strings.Contains(line, "Quit (from") {
+				lines = append(lines, strings.TrimSpace(line))
+			}
+		}
+		if !slices.Equal(lines, want) {
+			t.Errorf("quit = %q: the help says %q, want %q", key, lines, want)
+		}
+	}
 }
 
 func TestPrefixKeysComeBeforeActions(t *testing.T) {

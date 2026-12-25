@@ -121,7 +121,7 @@ func (m *Model) helpOverlay() *ModalOverlay {
 	}
 
 	// action describes keys after the prefix, unless that uses them for something else.
-	const taken = "-"
+	const taken = "none"
 	action := func(does string, keys ...string) string {
 		for i, key := range keys {
 			if slices.Contains(prefixKeys, key) {
@@ -264,9 +264,11 @@ func (m *Model) helpOverlay() *ModalOverlay {
 			"QUIT",
 			sep,
 			"",
-			fmt.Sprintf("  %-14sQuit (from Normal mode)", kb.Quit),
-			fmt.Sprintf("  %-14sQuit (from Terminal)", "Prefix + "+kb.Quit),
+			fmt.Sprintf("  %-13s Quit (from Normal mode)", kb.Quit),
 		},
+	}
+	if !slices.Contains(prefixKeys, kb.Quit) {
+		session.Lines = append(session.Lines, fmt.Sprintf("  %-13s Quit (from Terminal)", "Prefix + "+kb.Quit))
 	}
 
 	return &ModalOverlay{

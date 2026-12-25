@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/icex/termdesk/internal/config"
@@ -224,8 +225,11 @@ func (m *Model) captureWorkspaceState() workspace.WorkspaceState {
 		rawHistory := m.clipboard.GetHistory()
 		for _, item := range rawHistory {
 			// Limit each clipboard item to 1000 bytes, without half a character
-			if len(item) > 1000 {
-				item = strings.ToValidUTF8(item[:1000], "") + "... [truncated]"
+			if cut := 1000; len(item) > cut {
+				for cut > 1000-utf8.UTFMax && !utf8.RuneStart(item[cut]) {
+					cut--
+				}
+				item = item[:cut] + "... [truncated]"
 			}
 			state.Clipboard = append(state.Clipboard, item)
 		}

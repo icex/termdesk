@@ -1156,6 +1156,11 @@ func TestCaptureWorkspaceStateClipboardTruncation(t *testing.T) {
 	if got, want := m.captureWorkspaceState().Clipboard[0], "ab"+strings.Repeat("漢", 332)+"... [truncated]"; got != want {
 		t.Errorf("a character is cut: %q", got[990:])
 	}
+	latin1 := strings.Repeat("r\xe9sum\xe9 ", 200)
+	m.clipboard.Copy(latin1)
+	if got, want := m.captureWorkspaceState().Clipboard[0], latin1[:1000]+"... [truncated]"; got != want {
+		t.Errorf("the text is another one: %.20q", got)
+	}
 }
 
 func TestCaptureWorkspaceStateFallbackCommand(t *testing.T) {

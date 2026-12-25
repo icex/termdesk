@@ -39,7 +39,9 @@ func TestWrapEnds(t *testing.T) {
 	tests := []wrapTest{
 		{"insert line", full + "\x1b[L", "x\n" + full},
 		{"insert lines", full + "\x1b[2L", "x\n\n" + full},
+		{"insert 0 lines", full + "\x1b[0L", "x\n" + full},
 		{"delete line", "\r\nnext\x1b[H" + full + "\x1b[M", "xext"},
+		{"delete 0 lines", "\r\nnext\x1b[H" + full + "\x1b[0M", "xext"},
 		{"insert character", full + "\x1b[@", "abcdefghix"},
 		{"delete character", full + "\x1b[P", "abcdefghix"},
 		{"erase character", full + "\x1b[X", "abcdefghix"},
@@ -60,6 +62,8 @@ func TestWrapEnds(t *testing.T) {
 		{"line feed", full + "\n", full + "\n         x"},
 		{"cursor up", "first\r\n" + full + "\x1b[A", "first    x\n" + full},
 		{"cursor to the column", full + "\x1b[10G", "abcdefghix"},
+		{"tab back, erase to the right", full + "\x1b[Z\x1b[K", "abcdefghx"},
+		{"tab back, erase the row", full + "\x1b[Z\x1b[2K", "        x"},
 
 		{"wide, insert line", wide + "\x1b[L", "x\n" + wide},
 		{"wide, delete line", wide + "\x1b[M", "x"},
@@ -124,6 +128,8 @@ func TestWrapStays(t *testing.T) {
 
 		{"below the margins, insert line", "\x1b[1;2r\x1b[3H" + full + "\x1b[L", "\n\n" + full + "\nx"},
 		{"below the margins, delete line", "\x1b[1;2r\x1b[3H" + full + "\x1b[M", "\n\n" + full + "\nx"},
+		{"left of the margins, insert character", "\x1b[?69h\x1b[5;10s\x1b[1;6Hfghij\x1b[2Z\x1b[@", "     fghij\nx"},
+		{"left of the margins, delete character", "\x1b[?69h\x1b[5;10s\x1b[1;6Hfghij\x1b[2Z\x1b[P", "     fghij\nx"},
 		{"right of the margins, insert line", sideMargins + "\x1b[L", "\n     fghij\nx"},
 		{"right of the margins, delete line", sideMargins + "\x1b[M", "\n     fghij\nx"},
 		{"right of the margins, insert character", sideMargins + "\x1b[@", "\n     fghij\nx"},

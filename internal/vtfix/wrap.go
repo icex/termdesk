@@ -33,7 +33,7 @@ func installWrap(raw *cvt.Emulator, pendingWrap *bool) {
 				*pendingWrap = false
 				toLastColumn(*screen)
 			}
-			return false // the emulator does the rest
+			return false // the emulator does the rest, except for CSI ? J and CSI ? K, which it ignores
 		}
 	}
 	always := endIf(func(*cvt.Screen, int) bool { return true })

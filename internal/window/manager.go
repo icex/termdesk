@@ -3,7 +3,6 @@ package window
 import (
 	"cmp"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/icex/termdesk/pkg/geometry"
@@ -276,14 +275,37 @@ func (m *Manager) Windows() []*Window {
 	return m.windows
 }
 
-// InOrder returns all windows in the order in which they were opened.
+// InOrder returns all windows in the order of the dock, in which they were opened.
 func (m *Manager) InOrder() []*Window {
 	windows := slices.Clone(m.windows)
-	slices.SortFunc(windows, func(a, b *Window) int {
-		// An edited workspace file can give the same number to two windows.
-		return cmp.Or(cmp.Compare(a.Order, b.Order), strings.Compare(a.ID, b.ID))
-	})
+	slices.SortFunc(windows, byOrder)
 	return windows
+}
+
+func byOrder(a, b *Window) int {
+	// An edited workspace file can give the same number to two windows.
+	return cmp.Or(cmp.Compare(a.Order, b.Order), strings.Compare(a.ID, b.ID))
+}
+
+// PlaceNextTo moves a window in the order of the dock: directly before another one, or
+// directly behind it.
+func (m *Manager) PlaceNextTo(id, other string, behind bool) {
+	windows := m.InOrder()
+	from := slices.IndexFunc(windows, func(w *Window) bool { return w.ID == id })
+	to := slices.IndexFunc(windows, func(w *Window) bool { return w.ID == other })
+	if from < 0 || to < 0 || from == to {
+		return
+	}
+	w := windows[from]
+	if from < to {
+		to--
+	}
+	if behind {
+		to++
+	}
+	for i, w := range slices.Insert(slices.Delete(windows, from, from+1), to, w) {
+		w.Order = i + 1
+	}
 }
 
 // LastOrder returns the highest Order of all windows, 0 if there are none.
@@ -432,13 +454,11 @@ func (m *Manager) VisibleWindows() []*Window {
 	return m.visibleWindows()
 }
 
-// VisibleWindowsByID returns visible, non-minimized windows sorted by ID
-// for a stable iteration order that doesn't change when z-order changes.
-func (m *Manager) VisibleWindowsByID() []*Window {
+// VisibleInOrder returns visible, non-minimized windows in the order of the dock,
+// which doesn't change when z-order changes.
+func (m *Manager) VisibleInOrder() []*Window {
 	visible := m.visibleWindows()
-	sort.Slice(visible, func(i, j int) bool {
-		return visible[i].ID < visible[j].ID
-	})
+	slices.SortFunc(visible, byOrder)
 	return visible
 }
 

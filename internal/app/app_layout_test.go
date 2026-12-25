@@ -3,7 +3,6 @@ package app
 import (
 	"fmt"
 	"os"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -417,8 +416,6 @@ func TestTileColumns(t *testing.T) {
 	if len(windows) != 2 {
 		t.Fatalf("expected 2 windows, got %d", len(windows))
 	}
-	// Sort by ID to match tiling's deterministic ordering.
-	sort.Slice(windows, func(i, j int) bool { return windows[i].ID < windows[j].ID })
 
 	expectedColW := wa.Width / 2
 	for i, w := range windows {
@@ -459,8 +456,6 @@ func TestTileRows(t *testing.T) {
 	if len(windows) != 2 {
 		t.Fatalf("expected 2 windows, got %d", len(windows))
 	}
-	// Sort by ID to match tiling's deterministic ordering.
-	sort.Slice(windows, func(i, j int) bool { return windows[i].ID < windows[j].ID })
 
 	expectedRowH := wa.Height / 2
 	for i, w := range windows {
@@ -501,8 +496,6 @@ func TestCascade(t *testing.T) {
 	if len(windows) != 3 {
 		t.Fatalf("expected 3 windows, got %d", len(windows))
 	}
-	// Sort by ID to match tiling's deterministic ordering.
-	sort.Slice(windows, func(i, j int) bool { return windows[i].ID < windows[j].ID })
 
 	w0 := windows[0].Rect
 	for i := 1; i < len(windows); i++ {
@@ -3170,35 +3163,6 @@ func TestSwapFocusedWindowUpDown(t *testing.T) {
 	fw := m2.wm.WindowByID(bottomWin.ID)
 	if fw.Rect.Y >= origRect.Y {
 		t.Errorf("expected window to move up, was at Y=%d, now at Y=%d", origRect.Y, fw.Rect.Y)
-	}
-}
-
-// --- currentTilingSlotByRect tests (rows layout) ---
-
-func TestCurrentTilingSlotByRectRows(t *testing.T) {
-	m := setupReadyModel()
-	m.openDemoWindow()
-	m.openDemoWindow()
-	m.openDemoWindow()
-	m.tilingLayout = "rows"
-	window.TileRows(m.wm.Windows(), m.wm.WorkArea())
-
-	wins := m.wm.Windows()
-	if len(wins) < 3 {
-		t.Fatal("expected 3 windows")
-	}
-
-	// Each window should have a valid slot
-	for _, w := range wins {
-		slot := m.currentTilingSlotByRect(w.ID)
-		if slot < 0 {
-			t.Errorf("window %s should have a valid tile slot in rows mode", w.ID)
-		}
-	}
-
-	// Non-existent window should return -1
-	if slot := m.currentTilingSlotByRect("nonexistent"); slot != -1 {
-		t.Errorf("expected -1 for non-existent window, got %d", slot)
 	}
 }
 

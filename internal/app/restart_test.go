@@ -148,7 +148,6 @@ func TestRestartKeepsDesktop(t *testing.T) {
 	m = update(m, PtyClosedMsg{WindowID: exited.ID, term: m.terminals[exited.ID]})
 	minimized := openEcho(t, &m, "minimized")
 	m.minimizeWindow(minimized)
-	m.minimizedTileSlots[minimized.ID] = 1
 	maximized := openEcho(t, &m, "maximized")
 	window.Maximize(maximized, m.wm.WorkArea())
 	snapped := openEcho(t, &m, "snapped")
@@ -206,7 +205,6 @@ func TestRestartKeepsDesktop(t *testing.T) {
 	same("workspace widget", next.workspaceWidget.DisplayName, "project")
 	same("save blocked", next.workspaceSaveBlocked, true)
 	same("clipboard", next.clipboard.HistoryEntries(), []clipboard.Entry{{Text: "newer"}, {Text: "older", Name: "name"}})
-	same("tile slots", next.minimizedTileSlots, map[string]int{minimized.ID: 1})
 	same("modes", []any{next.inputMode, next.quakeReturnMode, next.syncPanes, next.tilingMode, next.tilingLayout, next.tileSpawnPreset},
 		[]any{ModeTerminal, ModeTerminal, true, false, "rows", "left"})
 	same("quake", []any{next.quakeVisible, next.quakeAnimating(), next.quakeHeightPct}, []any{true, false, m.quakeHeightPct})

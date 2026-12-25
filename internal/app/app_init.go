@@ -142,7 +142,6 @@ func New() Model {
 		windowBuffers:         make(map[string]string),
 		windowCache:           make(map[string]*windowRenderCache),
 		backgroundWorkspaces:  make(map[string]*backgroundWorkspace),
-		minimizedTileSlots:    make(map[string]int),
 		termCreatedAt:         make(map[string]time.Time),
 		termHasOutput:         make(map[string]bool),
 		paneRedirect:          make(map[string]string),

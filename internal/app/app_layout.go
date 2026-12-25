@@ -2,7 +2,6 @@ package app
 
 import (
 	"os"
-	"sort"
 	"strings"
 	"unicode"
 
@@ -110,47 +109,6 @@ func (m *Model) applyTilingLayout() {
 	}
 }
 
-// currentTilingSlotByRect returns a stable tile slot based on on-screen geometry
-// for the currently selected tiling layout, independent of z-order/focus raises.
-func (m *Model) currentTilingSlotByRect(windowID string) int {
-	layout := normalizeTilingLayout(m.tilingLayout)
-	wins := m.wm.Windows()
-	visible := make([]*window.Window, 0, len(wins))
-	for _, w := range wins {
-		if w.Visible && !w.Minimized && w.Resizable {
-			visible = append(visible, w)
-		}
-	}
-	switch layout {
-	case "columns":
-		sort.SliceStable(visible, func(i, j int) bool {
-			if visible[i].Rect.X != visible[j].Rect.X {
-				return visible[i].Rect.X < visible[j].Rect.X
-			}
-			if visible[i].Rect.Y != visible[j].Rect.Y {
-				return visible[i].Rect.Y < visible[j].Rect.Y
-			}
-			return visible[i].ID < visible[j].ID
-		})
-	default: // rows and tile-all use row-major order
-		sort.SliceStable(visible, func(i, j int) bool {
-			if visible[i].Rect.Y != visible[j].Rect.Y {
-				return visible[i].Rect.Y < visible[j].Rect.Y
-			}
-			if visible[i].Rect.X != visible[j].Rect.X {
-				return visible[i].Rect.X < visible[j].Rect.X
-			}
-			return visible[i].ID < visible[j].ID
-		})
-	}
-	for i, w := range visible {
-		if w.ID == windowID {
-			return i
-		}
-	}
-	return -1
-}
-
 func normalizeTilingLayout(layout string) string {
 	switch strings.ToLower(strings.TrimSpace(layout)) {
 	case "rows":
@@ -214,7 +172,7 @@ const (
 
 func (m Model) swapFocusedWindow(dir swapDirection) Model {
 	fw := m.wm.FocusedWindow()
-	if fw == nil {
+	if fw == nil || !fw.Resizable {
 		return m
 	}
 	candidates := m.wm.Windows()
@@ -229,7 +187,7 @@ func (m Model) swapFocusedWindow(dir swapDirection) Model {
 	bestSecondary := 0
 
 	for i, w := range candidates {
-		if w.ID == fw.ID || !w.Visible || w.Minimized {
+		if w.ID == fw.ID || !w.Visible || w.Minimized || !w.Resizable {
 			continue
 		}
 		wx := w.Rect.X + w.Rect.Width/2
@@ -282,6 +240,11 @@ func (m Model) swapFocusedWindow(dir swapDirection) Model {
 	fromB := other.Rect
 	fw.Rect, other.Rect = fromB, fromA
 	fw.Snap, other.Snap = other.Snap, fw.Snap
+	fw.PreMaxRect, other.PreMaxRect = other.PreMaxRect, fw.PreMaxRect
+	fw.AutoMaximized, other.AutoMaximized = other.AutoMaximized, fw.AutoMaximized
+	if m.tilingMode { // the next layout goes by the order of the dock
+		fw.Order, other.Order = other.Order, fw.Order
+	}
 	if m.wm.Covered(other) {
 		// Overlapping tiles on both sides hide it: put it right below the focused one.
 		m.wm.PlaceWindowAtTilingSlot(other.ID, m.wm.TilingSlotOf(fw.ID)-1)
@@ -335,11 +298,6 @@ func (m *Model) minimizeWindow(w *window.Window) {
 	}
 	// Mark minimized immediately so the dock shows the window item without delay.
 	// The animation still plays visually; RenderWindow skips Minimized windows.
-	if m.tilingMode {
-		if slot := m.currentTilingSlotByRect(w.ID); slot >= 0 {
-			m.minimizedTileSlots[w.ID] = slot
-		}
-	}
 	w.Minimized = true
 
 	// Animate shrink to dock bar center
@@ -358,7 +316,7 @@ func (m *Model) minimizeWindow(w *window.Window) {
 }
 
 // focusNextVisible moves the focus to the topmost window that is not minimized.
-// In tiling mode, it keeps z-order stable so tile slot ordering is preserved.
+// In tiling mode, the next layout decides which tile lies on top.
 func (m *Model) focusNextVisible() {
 	if m.tilingMode {
 		m.wm.FocusNextVisibleNoRaise("")
@@ -375,12 +333,8 @@ func (m *Model) restoreMinimizedWindow(w *window.Window) {
 	w.Minimized = false
 	m.inputMode = ModeNormal
 	if m.tilingMode {
-		if slot, ok := m.minimizedTileSlots[w.ID]; ok {
-			m.wm.PlaceWindowAtTilingSlot(w.ID, slot)
-			delete(m.minimizedTileSlots, w.ID)
-		}
-		// Match manual tiling behavior: keep slot ordering and just reapply layout.
-		// Without room for tiles, only the topmost window can be seen.
+		// The layout gives it the place in the order of the dock again. Without room
+		// for tiles, only the topmost window can be seen.
 		if m.wm.Compact() {
 			m.wm.FocusWindow(w.ID)
 		} else {

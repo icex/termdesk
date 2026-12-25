@@ -2,7 +2,6 @@ package window
 
 import (
 	"slices"
-	"sort"
 
 	"github.com/icex/termdesk/pkg/geometry"
 )
@@ -152,8 +151,9 @@ func Fit(w *Window, workArea geometry.Rect) {
 	}
 }
 
-// TileAll arranges all visible windows in a grid layout. Tiles that overlap change
-// their order in windows, too, which are sorted from back to front.
+// TileAll arranges all visible windows in a grid layout, in the order of the dock.
+// Tiles that overlap change their order in windows, too, which are sorted from back
+// to front.
 func TileAll(windows []*Window, workArea geometry.Rect) {
 	var visible []*Window
 	for _, w := range windows {
@@ -165,8 +165,7 @@ func TileAll(windows []*Window, workArea geometry.Rect) {
 	if n == 0 {
 		return
 	}
-	// Sort by ID for deterministic positioning across detach/attach cycles.
-	sort.Slice(visible, func(i, j int) bool { return visible[i].ID < visible[j].ID })
+	slices.SortFunc(visible, byOrder)
 
 	// Calculate grid dimensions
 	cols := 1
@@ -299,8 +298,7 @@ func TileColumns(windows []*Window, workArea geometry.Rect) {
 	if n == 0 {
 		return
 	}
-	// Sort by ID for deterministic positioning across detach/attach cycles.
-	sort.Slice(visible, func(i, j int) bool { return visible[i].ID < visible[j].ID })
+	slices.SortFunc(visible, byOrder)
 	for i, w := range visible {
 		unpin(w)
 		x, width := placeTile(i, n, workArea.Width, minTileWidth)
@@ -327,8 +325,7 @@ func TileRows(windows []*Window, workArea geometry.Rect) {
 	if n == 0 {
 		return
 	}
-	// Sort by ID for deterministic positioning across detach/attach cycles.
-	sort.Slice(visible, func(i, j int) bool { return visible[i].ID < visible[j].ID })
+	slices.SortFunc(visible, byOrder)
 	minH := minTileHeight(visible)
 	for i, w := range visible {
 		unpin(w)
@@ -358,7 +355,8 @@ func MaximizeAll(windows []*Window, workArea geometry.Rect) {
 	}
 }
 
-// Cascade arranges windows in an overlapping diagonal layout.
+// Cascade arranges windows in an overlapping diagonal layout. windows are sorted from
+// back to front, so that none covers the title of another one.
 func Cascade(windows []*Window, workArea geometry.Rect) {
 	var visible []*Window
 	for _, w := range windows {
@@ -370,8 +368,6 @@ func Cascade(windows []*Window, workArea geometry.Rect) {
 	if n == 0 {
 		return
 	}
-	// Sort by ID for deterministic positioning across detach/attach cycles.
-	sort.Slice(visible, func(i, j int) bool { return visible[i].ID < visible[j].ID })
 
 	cw := workArea.Width * 60 / 100
 	ch := workArea.Height * 70 / 100

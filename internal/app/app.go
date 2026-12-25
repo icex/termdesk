@@ -159,7 +159,6 @@ type Model struct {
 	backgroundWorkspaces    map[string]*backgroundWorkspace // workspace path → stashed WM + terminals
 	activeWorkspacePath     string                          // currently active workspace path (for stashing)
 	showKeysEvents          []showKeyEvent                  // recent key events for show-keys overlay
-	minimizedTileSlots      map[string]int                  // window ID -> prior tile slot before minimize
 	termCreatedAt           map[string]time.Time            // window ID → terminal creation time (for stuck detection)
 	termHasOutput           map[string]bool                 // window ID → true once first PtyOutputMsg arrives
 	paneRedirect            map[string]string               // old pane ID → window ID (after split-to-single revert)

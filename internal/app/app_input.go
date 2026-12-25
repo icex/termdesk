@@ -897,7 +897,7 @@ func (m Model) handleNormalModeKey(msg tea.KeyPressMsg, key string) (tea.Model, 
 }
 
 // tabCycleForward cycles Tab focus: windows → dock → menu bar → windows.
-// Uses a stable window order (sorted by ID) so the cycle is deterministic.
+// Goes through the windows in the order of the dock.
 // Direction changes reset the counter so Tab/Shift+Tab back-and-forth
 // never accidentally transitions to dock or menu bar.
 func (m Model) tabCycleForward() (tea.Model, tea.Cmd) {
@@ -912,7 +912,7 @@ func (m Model) tabCycleForward() (tea.Model, tea.Cmd) {
 		m.menuBarFocused = false
 		m.menuBar.FocusIndex = -1
 		m.tabCycleCount = 0
-		visible := m.wm.VisibleWindowsByID()
+		visible := m.wm.VisibleInOrder()
 		if len(visible) > 0 {
 			m.wm.FocusWindow(visible[0].ID)
 			m.tabCycleCount = 1
@@ -931,7 +931,7 @@ func (m Model) tabCycleForward() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	visible := m.wm.VisibleWindowsByID()
+	visible := m.wm.VisibleInOrder()
 	if len(visible) == 0 {
 		m.enterDockFocus(0)
 		return m, nil
@@ -953,7 +953,7 @@ func (m Model) tabCycleForward() (tea.Model, tea.Cmd) {
 }
 
 // tabCycleBackward cycles Shift+Tab focus: windows → menu bar → dock → windows.
-// Uses a stable window order (sorted by ID) for deterministic cycling.
+// Goes through the windows in the order of the dock.
 func (m Model) tabCycleBackward() (tea.Model, tea.Cmd) {
 	// Reset counter on direction change
 	if m.tabCycleDir != -1 {
@@ -975,7 +975,7 @@ func (m Model) tabCycleBackward() (tea.Model, tea.Cmd) {
 		m.dock.SetHover(-1)
 		m.tooltipText = ""
 		m.tabCycleCount = 0
-		visible := m.wm.VisibleWindowsByID()
+		visible := m.wm.VisibleInOrder()
 		if len(visible) > 0 {
 			m.wm.FocusWindow(visible[len(visible)-1].ID)
 			m.tabCycleCount = 1
@@ -985,7 +985,7 @@ func (m Model) tabCycleBackward() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	visible := m.wm.VisibleWindowsByID()
+	visible := m.wm.VisibleInOrder()
 	if len(visible) == 0 {
 		m.enterMenuBarFocus(0)
 		return m, nil

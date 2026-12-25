@@ -328,60 +328,6 @@ func TestCreateTerminalWindowAppliesSelectedRowsTiling(t *testing.T) {
 	}
 }
 
-func TestApplyTileSpawnPresetLeftUsesAnchorSlot(t *testing.T) {
-	m := setupReadyModel()
-	m.openDemoWindow()
-	m.openDemoWindow()
-	m.openDemoWindow()
-	m.applyTilingLayout()
-
-	wins := m.wm.Windows()
-	if len(wins) < 3 {
-		t.Fatal("expected 3 windows")
-	}
-	anchorID := wins[1].ID
-	anchorSlot := m.wm.TilingSlotOf(anchorID)
-	if anchorSlot < 0 {
-		t.Fatal("anchor slot should exist")
-	}
-
-	newWin := window.NewWindow("new-left", "New", geometry.Rect{X: 0, Y: 1, Width: 20, Height: 10}, nil)
-	m.wm.AddWindow(newWin)
-	m.tileSpawnPreset = "left"
-	m.applyTileSpawnPreset("new-left", anchorID)
-
-	if got := m.wm.TilingSlotOf("new-left"); got != anchorSlot {
-		t.Fatalf("new slot = %d, want %d (anchor slot)", got, anchorSlot)
-	}
-}
-
-func TestApplyTileSpawnPresetRightUsesAnchorPlusOne(t *testing.T) {
-	m := setupReadyModel()
-	m.openDemoWindow()
-	m.openDemoWindow()
-	m.openDemoWindow()
-	m.applyTilingLayout()
-
-	wins := m.wm.Windows()
-	if len(wins) < 3 {
-		t.Fatal("expected 3 windows")
-	}
-	anchorID := wins[1].ID
-	anchorSlot := m.wm.TilingSlotOf(anchorID)
-	if anchorSlot < 0 {
-		t.Fatal("anchor slot should exist")
-	}
-
-	newWin := window.NewWindow("new-right", "New", geometry.Rect{X: 0, Y: 1, Width: 20, Height: 10}, nil)
-	m.wm.AddWindow(newWin)
-	m.tileSpawnPreset = "right"
-	m.applyTileSpawnPreset("new-right", anchorID)
-
-	if got := m.wm.TilingSlotOf("new-right"); got != anchorSlot+1 {
-		t.Fatalf("new slot = %d, want %d (anchor+1)", got, anchorSlot+1)
-	}
-}
-
 // --- windowIcon tests ---
 
 func TestWindowIconShell(t *testing.T) {

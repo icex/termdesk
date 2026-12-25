@@ -3,7 +3,6 @@ package app
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"time"
 
@@ -104,7 +103,6 @@ func (m *Model) pauseForRestart() (s handover.App, resume func(), err error) {
 		TerminalMode: m.inputMode == ModeTerminal, TerminalModeAfter: m.quakeReturnMode == ModeTerminal,
 		SyncPanes: m.syncPanes,
 		Tiling:    m.tilingMode, TilingLayout: m.tilingLayout, TilePreset: m.tileSpawnPreset,
-		TileSlots: m.minimizedTileSlots,
 		Clipboard: m.clipboard.HistoryEntries(),
 	}
 	for _, item := range m.dock.Items {
@@ -151,7 +149,6 @@ func NewResumed(s handover.App, open func(s handover.Terminal, cellPixelW, cellP
 	m.menuBar.SetSyncPanesLabel(m.syncPanes)
 	m.tilingMode, m.tilingLayout, m.tileSpawnPreset = s.Tiling, s.TilingLayout, s.TilePreset
 	m.syncTilingMenuLabel()
-	maps.Copy(m.minimizedTileSlots, s.TileSlots)
 	m.clipboard.RestoreEntries(s.Clipboard)
 
 	openWorkspace := func(ws handover.Workspace) *backgroundWorkspace {

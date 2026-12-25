@@ -763,7 +763,9 @@ func TestOverlappingTilesCanBeSeen(t *testing.T) {
 						m := NewManager(size[0], size[1])
 						m.SetReserved(1, 1)
 						for _, id := range random.Perm(n) {
-							m.AddWindow(NewWindow(fmt.Sprintf("%02d", id), "", geometry.Rect{}, nil))
+							w := NewWindow(fmt.Sprintf("%02d", id), "", geometry.Rect{}, nil)
+							w.Order = id + 1
+							m.AddWindow(w)
 						}
 						m.FocusWindowNoRaise(fmt.Sprintf("%02d", focused))
 						if err := check(l, m); err != nil {
@@ -782,7 +784,9 @@ func TestOverlappingRowsShowTheirTitleBars(t *testing.T) {
 	m := NewManager(80, 24)
 	m.SetReserved(1, 1)
 	for i := range 10 {
-		m.AddWindow(NewWindow(fmt.Sprint(9-i), "", geometry.Rect{}, nil))
+		w := NewWindow(fmt.Sprint(9-i), "", geometry.Rect{}, nil)
+		w.Order = 10 - i // not the z-order
+		m.AddWindow(w)
 	}
 	m.FocusWindow("4")
 	TileRows(m.Windows(), m.WorkArea())

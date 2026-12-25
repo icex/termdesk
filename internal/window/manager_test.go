@@ -996,42 +996,61 @@ func TestVisibleWindows(t *testing.T) {
 	}
 }
 
-func TestVisibleWindowsByID(t *testing.T) {
+func TestVisibleInOrder(t *testing.T) {
 	m := newTestManager()
 	w1 := newTestWindow("c", "Win C", 0, 0, 40, 20)
 	w2 := newTestWindow("a", "Win A", 5, 5, 40, 20)
 	w3 := newTestWindow("b", "Win B", 10, 10, 40, 20)
-
-	m.AddWindow(w1) // ID "c"
-	m.AddWindow(w2) // ID "a"
-	m.AddWindow(w3) // ID "b"
-
-	// Z-order is c, a, b. VisibleWindowsByID should sort by ID: a, b, c.
-	byID := m.VisibleWindowsByID()
-	if len(byID) != 3 {
-		t.Fatalf("VisibleWindowsByID() = %d, want 3", len(byID))
-	}
-	if byID[0].ID != "a" || byID[1].ID != "b" || byID[2].ID != "c" {
-		t.Errorf("VisibleWindowsByID order: %s, %s, %s, want a, b, c",
-			byID[0].ID, byID[1].ID, byID[2].ID)
-	}
-}
-
-func TestVisibleWindowsByIDSkipsMinimized(t *testing.T) {
-	m := newTestManager()
-	w1 := newTestWindow("a", "Win A", 0, 0, 40, 20)
-	w2 := newTestWindow("b", "Win B", 5, 5, 40, 20)
+	w4 := newTestWindow("d", "Win D", 10, 10, 40, 20)
 
 	m.AddWindow(w1)
 	m.AddWindow(w2)
+	m.AddWindow(w3)
+	m.AddWindow(w4)
+	w3.Minimized = true
+	m.FocusWindow("a") // changes the z-order
 
-	w1.Minimized = true
-	byID := m.VisibleWindowsByID()
-	if len(byID) != 1 {
-		t.Fatalf("VisibleWindowsByID() = %d, want 1", len(byID))
+	visible := m.VisibleInOrder()
+	if len(visible) != 3 {
+		t.Fatalf("VisibleInOrder() = %d, want 3", len(visible))
 	}
-	if byID[0].ID != "b" {
-		t.Errorf("expected b, got %q", byID[0].ID)
+	if visible[0].ID != "c" || visible[1].ID != "a" || visible[2].ID != "d" {
+		t.Errorf("VisibleInOrder order: %s, %s, %s, want c, a, d",
+			visible[0].ID, visible[1].ID, visible[2].ID)
+	}
+}
+
+func TestPlaceNextTo(t *testing.T) {
+	for _, tt := range []struct {
+		id, other string
+		behind    bool
+		want      string
+	}{
+		{"d", "b", false, "adbc"},
+		{"d", "b", true, "abdc"},
+		{"a", "c", false, "bacd"},
+		{"a", "c", true, "bcad"},
+		{"a", "b", false, "abcd"},
+		{"b", "a", true, "abcd"},
+		{"d", "a", false, "dabc"},
+		{"a", "d", true, "bcda"},
+		{"a", "a", true, "abcd"},
+		{"a", "", true, "abcd"},
+		{"x", "a", true, "abcd"},
+	} {
+		m := newTestManager()
+		for _, id := range []string{"a", "b", "c", "d"} {
+			m.AddWindow(newTestWindow(id, id, 0, 0, 40, 20))
+		}
+		m.PlaceNextTo(tt.id, tt.other, tt.behind)
+		got, zOrder := "", ""
+		for i, w := range m.InOrder() {
+			got += w.ID
+			zOrder += m.Windows()[i].ID
+		}
+		if got != tt.want || zOrder != "abcd" {
+			t.Errorf("%s next to %q, behind: %v: %s, want %s; z-order %s", tt.id, tt.other, tt.behind, got, tt.want, zOrder)
+		}
 	}
 }
 

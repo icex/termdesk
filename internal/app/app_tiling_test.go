@@ -12,7 +12,7 @@ import (
 )
 
 // smallDesk returns a desktop of this size with n windows. Their tiles are in
-// another order than the windows were opened in.
+// another order than the windows lie on each other.
 func smallDesk(t *testing.T, width, height, n int) Model {
 	t.Helper()
 	withTestConfig(t) // choosing a layout saves it
@@ -25,7 +25,9 @@ func smallDesk(t *testing.T, width, height, n int) Model {
 			tile = 2 * (i - n/2)
 		}
 		id := fmt.Sprintf("w%d", tile)
-		m.wm.AddWindow(window.NewWindow(id, id, geometry.Rect{X: i, Y: 1 + i, Width: 60, Height: 12}, nil))
+		w := window.NewWindow(id, id, geometry.Rect{X: i, Y: 1 + i, Width: 60, Height: 12}, nil)
+		w.Order = tile + 1
+		m.wm.AddWindow(w)
 	}
 	return m
 }

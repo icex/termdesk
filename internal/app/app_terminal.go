@@ -327,18 +327,7 @@ func (m *Model) applyTileSpawnPreset(newWindowID, anchorID string) {
 	if preset == "auto" {
 		return
 	}
-	if anchorID == "" || anchorID == newWindowID {
-		return
-	}
-	baseSlot := m.wm.TilingSlotOf(anchorID)
-	if baseSlot < 0 {
-		return
-	}
-	target := baseSlot
-	if preset == "right" || preset == "down" {
-		target = baseSlot + 1
-	}
-	m.wm.PlaceWindowAtTilingSlot(newWindowID, target)
+	m.wm.PlaceNextTo(newWindowID, anchorID, preset == "right" || preset == "down")
 }
 
 // openTerminalWindow creates a new window running the default shell.
@@ -1180,7 +1169,6 @@ func (m *Model) closeTerminal(windowID string) {
 	}
 	// Always clean up buffer (may exist from workspace restore even without terminal)
 	delete(m.windowBuffers, windowID)
-	delete(m.minimizedTileSlots, windowID)
 }
 
 // isPlacementStale inspects the cells under a Kitty placement and returns

@@ -2268,30 +2268,6 @@ func TestViewSetsNativeCursorInTerminalMode(t *testing.T) {
 	}
 }
 
-// ──────────────────────────────────────────────
-// currentTilingSlotByRect tests
-// ──────────────────────────────────────────────
-
-func TestCurrentTilingSlotByRect(t *testing.T) {
-	m := setupReadyModel()
-	m.openDemoWindow()
-	m.openDemoWindow()
-	m.tilingMode = true
-	m.tilingLayout = "columns"
-	m.applyTilingLayout()
-
-	fw := m.wm.FocusedWindow()
-	if fw == nil {
-		t.Fatal("expected focused window")
-	}
-
-	slot := m.currentTilingSlotByRect(fw.ID)
-	// Should return a valid slot index
-	if slot < -1 {
-		t.Errorf("expected valid slot, got %d", slot)
-	}
-}
-
 // ══════════════════════════════════════════════
 // handleUpdate message type coverage
 // ══════════════════════════════════════════════

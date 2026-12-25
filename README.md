@@ -60,7 +60,8 @@ go build -o bin/termdesk ./cmd/termdesk
 - Tmux-style split panes inside a window, draggable dividers
 - Expose mode with animated thumbnails
 - Spring-physics animations on open/close/snap/tile/minimize
-- Persistent tiling mode (`columns`, `rows`, `tile all`) with live menu indicator
+- Persistent tiling mode (`columns`, `rows`, `tile all`) with live menu indicator;
+  the tiles are in the order of the dock
 
 **Terminals**
 
@@ -262,7 +263,7 @@ started again once.
 | `Alt+↑/↓` | Shrink / grow height |
 | `t` | Tile all |
 | `F6` | Toggle auto-tiling (columns / rows / all) |
-| `Alt+H/J/K/L` | Swap focused window left/down/up/right |
+| `Alt+H/J/K/L` | Swap focused window left/down/up/right (with auto-tiling also in the dock) |
 | `x` | Expose |
 | `f` / `a` / `v` | File / Apps / View menu |
 | `y` | Clipboard history |

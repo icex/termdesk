@@ -29,6 +29,7 @@ const keyTimeout = 2 * uv.DefaultEscTimeout
 // sets the mode of the terminal, and waits for it before each read.
 type Input struct {
 	*os.File
+	mu     sync.Mutex // guards pastes
 	pastes pasteFilter
 	texts  sync.Map
 }
@@ -44,7 +45,16 @@ func NewInput(tty *os.File) *Input {
 func (in *Input) Read(p []byte) (int, error) {
 	input := make([]byte, len(p)/2-8) // an empty paste gets nearly twice as long
 	n, err := in.File.Read(input)
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	return copy(p, in.pastes.filter(input[:n])), err
+}
+
+// ClipboardArrives tells whether a part of the clipboard has come, but not all of it.
+func (in *Input) ClipboardArrives() bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return in.pastes.answering()
 }
 
 // Text returns a text from what the decoder has made of it. That is more than a
@@ -81,6 +91,14 @@ const (
 	answerCancel = "\x18"
 )
 
+// answerTimeout is how long an answer can pause without being given up.
+var answerTimeout = 5 * time.Second
+
+// answering tells whether the rest of an answer is expected.
+func (f *pasteFilter) answering() bool {
+	return f.answer && time.Since(f.last) < answerTimeout
+}
+
 // filter returns the next piece of input as the decoder gets it.
 func (f *pasteFilter) filter(input []byte) []byte {
 	// The decoder has taken the start of a mark for keys if the rest comes late. The user
@@ -88,6 +106,9 @@ func (f *pasteFilter) filter(input []byte) []byte {
 	// app was busy, or if the connection is slow.
 	if !f.pasting && time.Since(f.last) > keyTimeout && !bytes.HasPrefix(input, []byte(ansi.BracketedPasteStart[f.matched:])) {
 		f.matched = 0
+	}
+	if f.answer && !f.answering() && !bytes.HasPrefix(input, []byte(answerCancel)) {
+		f.answer = false
 	}
 	f.last = time.Now()
 	if f.texts == nil { // only what may be a report or the end of the text matters
@@ -103,23 +124,25 @@ func (f *pasteFilter) filter(input []byte) []byte {
 			continue
 		}
 		if f.answer {
-			end := b == ansi.BEL || b == ansi.ST || b == '\\' && f.before == ansi.ESC
-			if !end && f.before != ansi.ESC && b != ansi.CAN && b != ansi.SUB {
+			if f.before != ansi.ESC && (b == ansi.ESC || inAnswer(b)) {
 				f.text = append(f.text, b)
 				f.before = b
 				continue
 			}
 			f.answer = false
-			if end {
+			if b == ansi.BEL || b == ansi.ST || b == '\\' && f.before == ansi.ESC {
 				out = append(out, f.answered()...)
-			}
-			if end || f.before != ansi.ESC {
-				f.text, f.before = nil, 0
 				continue
 			}
-			// Something else has begun instead of its end.
-			f.text, f.matched = nil, 1
-			out = append(out, ansi.ESC)
+			// It has been broken off, and this is something else.
+			f.text = nil
+			if f.before == ansi.ESC {
+				out = append(out, ansi.ESC)
+				f.matched = 1
+			}
+			if b == ansi.CAN || b == ansi.SUB {
+				continue
+			}
 		}
 		mark := ansi.BracketedPasteStart
 		if !f.pasting {
@@ -195,14 +218,20 @@ func (f *pasteFilter) replaced() string {
 	return ansi.BracketedPasteStart + f.keep(strings.ToValidUTF8(text, "")) + ansi.BracketedPasteEnd
 }
 
+// inAnswer tells whether a character can be a part of an answer, which is in base64.
+func inAnswer(b byte) bool {
+	return 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z' || '0' <= b && b <= '9' || strings.IndexByte("+/=;", b) >= 0
+}
+
 // answered does the same with an answer.
 func (f *pasteFilter) answered() string {
 	selection, text, _ := strings.Cut(strings.TrimSuffix(string(f.text), "\x1b"), ";")
+	f.text, f.before = nil, 0
 	if decoded, err := base64.StdEncoding.DecodeString(text); err == nil {
 		text = string(decoded)
 	}
 	char := base64.StdEncoding.EncodeToString([]byte(f.keep(text)))
-	return answerStart + selection[:min(len(selection), 1)] + ";" + char + "\a"
+	return answerStart + (selection + "c")[:1] + ";" + char + "\a"
 }
 
 // keep keeps a text for the app and returns the character that stands for it.
@@ -244,7 +273,7 @@ func (in *inputStream) torn() bool {
 	if late {
 		in.scan(true)
 	}
-	return len(in.rest) > 0 || in.pastes.answer || in.pastes.pasting && in.pastes.matched > 0 && !late
+	return len(in.rest) > 0 || in.pastes.answering() || in.pastes.pasting && in.pastes.matched > 0 && !late
 }
 
 // scan takes in what is complete, or everything if the rest of it has not come in

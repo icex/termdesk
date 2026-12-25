@@ -397,8 +397,12 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case clipboardPasteTimeoutMsg:
-		if req := m.pasteRequest; req != nil && req.generation == uint64(msg) {
+	case ClipboardTimeoutMsg:
+		if req := m.pasteRequest; req != nil && req.generation == msg.generation {
+			if msg.Arriving {
+				req.fallback = "" // the terminal has another text
+				return m, clipboardTimeout(msg.generation)
+			}
 			m.pasteRequest = nil
 			return m, m.finishClipboardPaste(req, req.fallback)
 		}

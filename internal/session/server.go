@@ -409,7 +409,7 @@ func (s *Server) endInput() {
 	end := ""
 	if s.input.inPaste() {
 		end = ansi.BracketedPasteEnd
-	} else if s.input.pastes.answer {
+	} else if s.input.pastes.answering() {
 		end = answerCancel
 	}
 	s.ptmx.WriteString(end)

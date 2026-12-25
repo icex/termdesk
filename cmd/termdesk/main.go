@@ -188,6 +188,9 @@ func inputOptions(tty *os.File, r *restarts) []tea.ProgramOption {
 			case tea.ClipboardMsg:
 				msg.Content = in.Text(msg.Content)
 				return msg
+			case app.ClipboardTimeoutMsg:
+				msg.Arriving = in.ClipboardArrives()
+				return msg
 			}
 			return r.filter(m, msg)
 		}),

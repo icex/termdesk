@@ -467,10 +467,13 @@ func TestClipboardArrivesWhole(t *testing.T) {
 		{begins + "c;" + coded + "\x1b\\k", `c"one\r\ntwo é" k`},
 		{begins + "p;" + coded + "\ak\x1b[A", `p"one\r\ntwo é" k up`},
 		{begins + "c;\x1b\\k", `c"" k`},
+		{begins + ";QQ==\ak", `c"A" k`},
 		{begins + "c;QQ==\a" + begins + "c;Qg==\a", `c"A" c"B"`},
-		{begins + "c;" + coded[:8] + "\r\n" + coded[8:] + "\ak", `c"one\r\ntwo é" k`},
-		// It has been broken off.
+		// It has been broken off, and the user goes on.
 		{begins + "c;" + coded[:6] + "\x18k", `k`},
+		{begins + "c;" + coded[:6] + "\rk", `enter k`},
+		{begins + "c;" + coded[:6] + "\x03k", `ctrl+c k`},
+		{begins + "c;" + coded[:6] + "漢k", `漢 k`},
 		{begins + "c;" + coded[:6] + "\x1b[Ak", `up k`},
 		{begins + "c;" + coded[:6] + "\x1b[200~x\x1b[201~k", `paste"x" k`},
 		{begins + "c;" + coded[:6] + begins + "c;QQ==\ak", `c"A" k`},
@@ -502,6 +505,29 @@ func TestClipboardArrivesWhole(t *testing.T) {
 	}
 	if len(got) != 2 || got[0] != (uv.ClipboardEvent{Content: long, Selection: 'c'}) {
 		t.Errorf("%d events: %.200s", len(got), describe(got))
+	}
+}
+
+// Nothing but the next input ends an answer that is broken off.
+func TestBrokenAnswerIsGivenUp(t *testing.T) {
+	defer func(d time.Duration) { answerTimeout = d }(answerTimeout)
+	answerTimeout = keyTimeout / 2 // less than a pause
+	const broken = answerStart + "c;b25l"
+	if got := describe(appEvents(t, "a"+broken, pause, "ls\r", "ls\r")); got != "a l s enter l s enter" {
+		t.Errorf("the app gets %s", got)
+	}
+	// The server cancels it if the client goes away at that moment.
+	if got := describe(appEvents(t, "a"+broken, pause, answerCancel, "k")); got != "a k" {
+		t.Errorf("the app gets %s", got)
+	}
+	var in inputStream
+	in.track([]byte(broken))
+	if !in.torn() {
+		t.Error("the rest is not waited for")
+	}
+	time.Sleep(answerTimeout + 10*time.Millisecond)
+	if in.torn() {
+		t.Error("still waiting")
 	}
 }
 

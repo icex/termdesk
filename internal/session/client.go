@@ -174,7 +174,7 @@ func attach(name string, old *handover.Client, start func() error) error {
 		err = nil
 	}
 	<-shown // nothing of the session may come after the reset
-	dropPaste(os.Stdin, os.Stdout, &sent)
+	dropRest(os.Stdin, os.Stdout, &sent)
 
 	// Reset terminal state: undo everything the BT app has enabled.
 	resetTerminal(os.Stdout)
@@ -193,18 +193,21 @@ func attach(name string, old *handover.Client, start func() error) error {
 	return err
 }
 
-// dropPaste reads the rest of a paste whose beginning the session has got. The shell
-// would take its lines for commands.
-func dropPaste(in, out *os.File, sent *inputStream) {
+// dropRest reads the rest of a paste whose beginning the session has got. The shell
+// would take its lines for commands. The same goes for the clipboard.
+func dropRest(in, out *os.File, sent *inputStream) {
 	if sent.pastes.pasting {
 		out.WriteString("\x1b[?1002l\x1b[?1003l") // or it goes on as long as the mouse moves
 	}
-	for sent.pastes.pasting {
+	for sent.pastes.pasting || sent.pastes.answering() {
 		n, err := unix.Poll([]unix.PollFd{{Fd: int32(in.Fd()), Events: unix.POLLIN}}, 2000)
 		if err == unix.EINTR {
 			continue
 		}
-		rest := make([]byte, len(ansi.BracketedPasteEnd)-sent.pastes.matched) // what follows is for the shell
+		rest := make([]byte, 1) // what follows is for the shell
+		if sent.pastes.pasting {
+			rest = make([]byte, len(ansi.BracketedPasteEnd)-sent.pastes.matched)
+		}
 		if n > 0 {
 			n, _ = in.Read(rest)
 		}

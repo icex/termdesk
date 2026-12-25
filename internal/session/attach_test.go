@@ -358,21 +358,29 @@ func TestShellGetsWhatIsTypedAfterDetach(t *testing.T) {
 
 // The shell would take the lines of a paste for commands.
 func TestShellDoesNotGetTheRestOfPaste(t *testing.T) {
-	ln := listenAs(t, "work")
-	c := startAttach(t, "work")
-	conn := acceptTyping(t, ln, c)
-	c.ptmx.WriteString("\x1b[200~one\r")
-	readInput(t, conn, "one\r")
-	sent := c.detach(t, conn)
-	for range 50 {
-		c.ptmx.WriteString("two\r")
-		time.Sleep(time.Millisecond)
-	}
-	<-sent                  // the client has left the session
-	time.Sleep(time.Second) // the connection of the terminal is slow
-	c.ptmx.WriteString("three\x1b[201~ls")
-	if got := c.unread(t); got != "ls" {
-		t.Errorf("the shell gets %q", got)
+	for _, tt := range []struct{ name, begins, one, two, three string }{
+		{"paste", "\x1b[200~", "one\r", "two\r", "three\x1b[201~"},
+		{"clipboard", "\x1b]52;c;", "b25l", "dHdv", "dGhyZWU=\x1b\\"},
+		{"clipboard with BEL", "\x1b]52;c;", "b25l", "dHdv", "dGhyZWU=\a"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ln := listenAs(t, "work")
+			c := startAttach(t, "work")
+			conn := acceptTyping(t, ln, c)
+			c.ptmx.WriteString(tt.begins + tt.one)
+			readInput(t, conn, tt.one)
+			sent := c.detach(t, conn)
+			for range 50 {
+				c.ptmx.WriteString(tt.two)
+				time.Sleep(time.Millisecond)
+			}
+			<-sent                  // the client has left the session
+			time.Sleep(time.Second) // the connection of the terminal is slow
+			c.ptmx.WriteString(tt.three + "ls")
+			if got := c.unread(t); got != "ls" {
+				t.Errorf("the shell gets %q", got)
+			}
+		})
 	}
 }
 

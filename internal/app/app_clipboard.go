@@ -75,7 +75,12 @@ type pasteRequest struct {
 	fallback   string
 }
 
-type clipboardPasteTimeoutMsg uint64
+// ClipboardTimeoutMsg ends the wait for the clipboard of the terminal, if nothing of it
+// is Arriving. The program has to find that out before the model gets the message.
+type ClipboardTimeoutMsg struct {
+	generation uint64
+	Arriving   bool
+}
 
 func (m *Model) pasteTarget() *terminal.Terminal {
 	if m.quakeVisible && m.quakeTerminal != nil {
@@ -108,9 +113,13 @@ func (m *Model) requestClipboardPaste() tea.Cmd {
 }
 
 func clipboardReadCmd(generation uint64) tea.Cmd {
-	return tea.Batch(tea.ReadClipboard, tea.Tick(time.Second, func(time.Time) tea.Msg {
-		return clipboardPasteTimeoutMsg(generation)
-	}))
+	return tea.Batch(tea.ReadClipboard, clipboardTimeout(generation))
+}
+
+func clipboardTimeout(generation uint64) tea.Cmd {
+	return tea.Tick(time.Second, func(time.Time) tea.Msg {
+		return ClipboardTimeoutMsg{generation: generation}
+	})
 }
 
 func (m *Model) requestChildClipboardRead(reader terminalClipboardReadMsg) tea.Cmd {

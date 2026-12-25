@@ -51,12 +51,12 @@ func TestClipboardPasteTimeoutAndLateReply(t *testing.T) {
 	m.clipboard.Copy("fallback")
 	m.requestClipboardPaste()
 	generation := m.pasteRequest.generation
-	updated, _ := m.Update(clipboardPasteTimeoutMsg(generation + 1))
+	updated, _ := m.Update(ClipboardTimeoutMsg{generation: generation + 1})
 	m = updated.(Model)
 	if m.pasteRequest == nil {
 		t.Fatal("stale timer cancelled a current paste")
 	}
-	updated, _ = m.Update(clipboardPasteTimeoutMsg(generation))
+	updated, _ = m.Update(ClipboardTimeoutMsg{generation: generation})
 	m = updated.(Model)
 	if m.pasteRequest != nil {
 		t.Fatal("timed out paste remained pending")
@@ -65,6 +65,39 @@ func TestClipboardPasteTimeoutAndLateReply(t *testing.T) {
 	m = updated.(Model)
 	if m.clipboard.Paste() != "fallback" {
 		t.Fatal("late response replaced clipboard after timeout")
+	}
+}
+
+// On a slow connection a long text takes its time.
+func TestClipboardPasteWaitsForSlowAnswer(t *testing.T) {
+	m := clipboardModel(t)
+	m.clipboard.Copy("fallback")
+	m.requestClipboardPaste()
+	timeout := ClipboardTimeoutMsg{generation: m.pasteRequest.generation}
+	timeout.Arriving = true
+	updated, again := m.Update(timeout)
+	m = updated.(Model)
+	if m.pasteRequest == nil || again == nil {
+		t.Fatal("the answer is not waited for")
+	}
+	if msg, _ := again().(ClipboardTimeoutMsg); msg.generation != timeout.generation || msg.Arriving {
+		t.Fatalf("after a while comes %+v", msg)
+	}
+	updated, _ = m.Update(tea.ClipboardMsg{Content: "a long text", Selection: 'c'})
+	m = updated.(Model)
+	if m.pasteRequest != nil || m.clipboard.Paste() != "a long text" {
+		t.Error("the answer is not pasted")
+	}
+
+	// It is broken off. The text that was copied before is not what the user wants.
+	m.requestClipboardPaste()
+	timeout.generation = m.pasteRequest.generation
+	updated, _ = m.Update(timeout)
+	timeout.Arriving = false
+	updated, _ = updated.(Model).Update(timeout)
+	m = updated.(Model)
+	if m.pasteRequest != nil || len(m.notifications.History()) != 1 {
+		t.Error("the user is not told that there is no text")
 	}
 }
 
@@ -111,7 +144,7 @@ func TestEmptyClipboardReplyDoesNotPasteStaleFallback(t *testing.T) {
 	if m.pasteRequest != nil {
 		t.Fatal("empty but valid reply left a stale fallback armed")
 	}
-	updated, _ = m.Update(clipboardPasteTimeoutMsg(generation))
+	updated, _ = m.Update(ClipboardTimeoutMsg{generation: generation})
 	m = updated.(Model)
 	if len(m.notifications.History()) != 1 {
 		t.Fatal("empty clipboard was not reported exactly once")

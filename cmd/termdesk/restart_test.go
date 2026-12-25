@@ -334,6 +334,54 @@ func TestPastesInProgram(t *testing.T) {
 	}
 }
 
+// timeouts is a model that gets a timeout after each key.
+type timeouts struct{ arriving chan bool }
+
+func (m timeouts) Init() tea.Cmd  { return nil }
+func (m timeouts) View() tea.View { return tea.NewView("") }
+
+func (m timeouts) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		if msg.String() == "q" {
+			return m, tea.Quit
+		}
+		return m, func() tea.Msg { return app.ClipboardTimeoutMsg{} }
+	case app.ClipboardTimeoutMsg:
+		m.arriving <- msg.Arriving
+	}
+	return m, nil
+}
+
+// The app waits longer for the clipboard if a part of it has come.
+func TestTimeoutTellsThatClipboardArrives(t *testing.T) {
+	in, keyboard, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	defer keyboard.Close()
+	m := timeouts{make(chan bool, 1)}
+	p := tea.NewProgram(m, append(inputOptions(in, new(restarts)), tea.WithOutput(io.Discard))...)
+	timeout := time.AfterFunc(20*time.Second, p.Kill)
+	defer timeout.Stop()
+	go func() {
+		for _, tt := range []struct {
+			input string
+			want  bool
+		}{{"a", false}, {"a\x1b]52;c;QQ", true}, {"==\aa", false}} {
+			io.WriteString(keyboard, tt.input)
+			if got := <-m.arriving; got != tt.want {
+				t.Errorf("after %q: arriving %v", tt.input, got)
+			}
+		}
+		io.WriteString(keyboard, "q")
+	}()
+	if _, err := p.Run(); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestRestartDoesNotWaitForever(t *testing.T) {
 	defer func(d time.Duration) { inputTimeout = d }(inputTimeout)
 	inputTimeout = 20 * time.Millisecond

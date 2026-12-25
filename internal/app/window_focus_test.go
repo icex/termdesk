@@ -92,10 +92,14 @@ func TestDockMenuOfMinimizedWindow(t *testing.T) {
 		}
 	}
 
-	tiling := false
+	tiling, maximized := false, false
 	choose := func(action string) Model {
 		t.Helper()
-		m := openDockMenu(t, minimized(t, tiling), "cat")
+		m := minimized(t, tiling)
+		if cat := m.wm.InOrder()[2]; maximized {
+			window.Maximize(cat, m.wm.WorkArea())
+		}
+		m = openDockMenu(t, m, "cat")
 		for range m.contextMenu.Items {
 			if m.contextMenu.SelectedAction() == action {
 				return completeAnimations(pressKeys(m, tea.Key{Code: tea.KeyEnter}))
@@ -107,11 +111,18 @@ func TestDockMenuOfMinimizedWindow(t *testing.T) {
 	}
 	checkTyping(t, choose("dock_focus_window"), "Focus", "cat")
 	checkTyping(t, choose("minimize"), "Minimize", "bee")
-	m := choose("maximize")
-	checkTyping(t, m, "Maximize", "cat")
-	if !m.wm.FocusedWindow().IsMaximized() {
-		t.Error("Maximize: the window is not maximized")
+	var m Model
+	for _, tiling = range []bool{false, true} {
+		for _, maximized = range []bool{false, true} {
+			m = choose("maximize")
+			when := fmt.Sprintf("Maximize, maximized before: %v, tiling: %v", maximized, tiling)
+			checkTyping(t, m, when, "cat")
+			if !m.wm.FocusedWindow().IsMaximized() {
+				t.Errorf("%s: the window is not maximized", when)
+			}
+		}
 	}
+	tiling, maximized = false, false
 	checkTyping(t, pressKeys(choose("close_window"), letter('n')), "Close, but not really", "bee")
 	m = completeAnimations(pressKeys(choose("close_window"), letter('y')))
 	checkTyping(t, m, "Close", "bee")

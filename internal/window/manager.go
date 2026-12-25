@@ -92,20 +92,14 @@ func (m *Manager) RemoveWindow(id string) {
 
 // FocusWindow brings a window to the front and sets it as focused.
 func (m *Manager) FocusWindow(id string) {
-	var target *Window
-	targetIdx := -1
-
-	for i, w := range m.windows {
-		if w.ID == id {
-			target = w
-			targetIdx = i
-		}
-		w.Focused = false
-	}
-
-	if target == nil {
+	targetIdx := slices.IndexFunc(m.windows, func(w *Window) bool { return w.ID == id })
+	if targetIdx < 0 {
 		return
 	}
+	for _, w := range m.windows {
+		w.Focused = false
+	}
+	target := m.windows[targetIdx]
 
 	// Move to end of slice (top of z-stack)
 	if targetIdx < len(m.windows)-1 {

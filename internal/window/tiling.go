@@ -102,6 +102,7 @@ func Restore(w *Window, workArea geometry.Rect) {
 	if w.PreMaxRect != nil {
 		w.Rect = *w.PreMaxRect
 		w.PreMaxRect = nil
+		w.Enlarge()
 	}
 	w.AutoMaximized = false
 	if w.Snap != SnapNone {
@@ -134,7 +135,8 @@ func (w *Window) Enlarge() {
 
 // Fit places the window for workArea according to its layout state:
 // maximized windows fill it, snapped windows take their half, and free
-// windows are shrunk/moved to stay inside it.
+// windows are shrunk/moved to stay inside it. Those of a fixed size get it
+// back as soon as there is room.
 func Fit(w *Window, workArea geometry.Rect) {
 	switch {
 	case w.IsMaximized():
@@ -144,6 +146,10 @@ func Fit(w *Window, workArea geometry.Rect) {
 	default:
 		w.Enlarge()
 		r := &w.Rect
+		if !w.Resizable {
+			w.FullWidth, w.FullHeight = max(w.FullWidth, r.Width), max(w.FullHeight, r.Height)
+			r.Width, r.Height = w.FullWidth, w.FullHeight
+		}
 		r.Width = min(r.Width, workArea.Width)
 		r.Height = min(r.Height, workArea.Height)
 		r.X = max(min(r.X, workArea.X+workArea.Width-r.Width), workArea.X)

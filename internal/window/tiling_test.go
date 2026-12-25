@@ -900,3 +900,30 @@ func TestTilesLeaveRoomBelowTheTallestTitleBar(t *testing.T) {
 		}
 	}
 }
+
+// Older versions left windows without any height, also as the size before Maximize.
+func TestRestoreGivesSpace(t *testing.T) {
+	area := geometry.Rect{Y: 1, Width: 80, Height: 22}
+	w := NewWindow("w", "", geometry.Rect{X: 5, Y: 3, Width: 60}, nil)
+	Maximize(w, area)
+	Restore(w, area)
+	if w.ContentRect().IsEmpty() {
+		t.Errorf("no space for the program at %v", w.Rect)
+	}
+}
+
+// A window of a fixed size cannot be made bigger again by the user.
+func TestFixedSizeAfterSmallScreen(t *testing.T) {
+	m := NewManager(120, 40)
+	m.SetReserved(1, 1)
+	w := NewWindow("calc", "", geometry.Rect{X: 50, Y: 10, Width: 60, Height: 24}, nil)
+	w.Resizable = false
+	m.AddWindow(w)
+	for _, screen := range []struct{ width, height, w, h int }{{50, 30, 50, 24}, {100, 15, 60, 13}, {40, 10, 40, 8}, {120, 40, 60, 24}} {
+		m.SetBounds(screen.width, screen.height)
+		m.ClampAllWindows()
+		if r := w.Rect; r.Width != screen.w || r.Height != screen.h || r.Intersect(m.WorkArea()) != r {
+			t.Errorf("on a screen of %dx%d the window is at %v, want a size of %dx%d", screen.width, screen.height, r, screen.w, screen.h)
+		}
+	}
+}

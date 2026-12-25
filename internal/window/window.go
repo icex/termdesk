@@ -26,6 +26,9 @@ type Window struct {
 	// AutoMaximized is true when the window is maximized only because the
 	// screen is too small for a windowed layout; it is restored once space returns.
 	AutoMaximized bool
+	// FullWidth and FullHeight are the size of a window that cannot be resized,
+	// also while the screen is too small for it. Fit sets them.
+	FullWidth, FullHeight int
 	// Snap is the work-area half the window is pinned to, re-applied whenever
 	// the work area changes. SnapNone for a freely placed window.
 	Snap            SnapEdge

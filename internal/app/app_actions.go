@@ -643,13 +643,11 @@ func (m Model) executeMenuAction(action string) (tea.Model, tea.Cmd) {
 			m.confirmClose = &ConfirmDialog{Title: "Close " + fw.Title + "?", WindowID: fw.ID}
 		}
 	case "maximize":
-		if fw := m.wm.FocusedWindow(); fw != nil && fw.Resizable {
-			if fw.Minimized { // chosen in the dock
-				m.restoreMinimizedWindow(fw)
-				m.maximizeFocusedWindow()
-				m.updateDockReserved()
-				return m, nil
-			}
+		if fw := m.wm.FocusedWindow(); fw != nil && fw.Minimized { // chosen in the dock
+			m.restoreMinimizedWindow(fw)
+			m.maximizeFocusedWindow()
+			m.updateDockReserved()
+		} else if fw != nil && fw.Resizable {
 			from := fw.Rect
 			if fw.IsMaximized() && !fw.AutoMaximized {
 				window.Restore(fw, m.wm.WorkArea())

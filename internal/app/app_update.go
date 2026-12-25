@@ -49,7 +49,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	} else if fw.Minimized && (ret.contextMenu == nil || !ret.contextMenu.Visible) {
 		// Only its menu in the dock needs a window that cannot be seen.
 		ret.wm.FocusNextVisible("")
-		ret.syncFocusInputMode()
+		ret.dropIdleTerminalMode()
 	}
 	if ret.tilingMode && ret.wm.FocusedWindow() != focused {
 		ret.wm.Uncover() // that window can hide other tiles

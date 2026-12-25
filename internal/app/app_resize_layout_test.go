@@ -105,6 +105,29 @@ func TestSnappedWindowFollowsResize(t *testing.T) {
 	}
 }
 
+// A game is as big on the desktop as before, after a phone was attached.
+func TestFixedSizeOutlastsSmallScreen(t *testing.T) {
+	m := setupDesktop(t)
+	w := openEcho(t, &m, "game")
+	w.Resizable = false
+	m = completeAnimations(m)
+	before := w.Rect
+	m = resizeTo(m, 50, 15)
+	if w.Rect.Width > 50 || w.Rect.Height > 13 {
+		t.Errorf("%v does not fit on the phone", w.Rect)
+	}
+	if saved := m.captureWorkspaceState().Windows[0]; saved.Width != before.Width || saved.Height != before.Height {
+		t.Errorf("the size %dx%d is saved, want %dx%d", saved.Width, saved.Height, before.Width, before.Height)
+	}
+	m = resizeTo(m, 120, 40)
+	if w.Rect.Width != before.Width || w.Rect.Height != before.Height {
+		t.Errorf("%v becomes %v", before, w.Rect)
+	}
+	if term, cr := m.terminals[w.ID], w.ContentRect(); term.Width() != cr.Width || term.Height() != cr.Height {
+		t.Errorf("the program has %dx%d cells, its window %dx%d", term.Width(), term.Height(), cr.Width, cr.Height)
+	}
+}
+
 // The host can shrink to any size at any moment, whatever is open.
 func TestTinyScreens(t *testing.T) {
 	press := func(button tea.MouseButton, x, y int) func(*Model) {

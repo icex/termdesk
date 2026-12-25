@@ -89,15 +89,24 @@ func TestDockMenuOfMinimizedWindow(t *testing.T) {
 			m.defaultTerminalMode, m.inputMode = always, ModeTerminal
 			m = send(openDockMenu(t, m, "cat"), leave)
 			checkTyping(t, m, fmt.Sprintf("menu left with %s, default mode %v", name, always), "bee")
+
+			m = minimized(t, false)
+			m.defaultTerminalMode, m.inputMode = always, ModeNormal
+			m = send(openDockMenu(t, m, "cat"), leave)
+			if m.inputMode != ModeNormal || focusedTitle(m) != "bee" {
+				t.Errorf("menu left with %s in Normal mode: the focus is at %s in mode %v", name, focusedTitle(m), m.inputMode)
+			}
 		}
 	}
 
-	tiling, maximized := false, false
+	tiling, maximized, fixed := false, false, false
 	choose := func(action string) Model {
 		t.Helper()
 		m := minimized(t, tiling)
 		if cat := m.wm.InOrder()[2]; maximized {
 			window.Maximize(cat, m.wm.WorkArea())
+		} else if fixed {
+			cat.Resizable = false
 		}
 		m = openDockMenu(t, m, "cat")
 		for range m.contextMenu.Items {
@@ -122,7 +131,12 @@ func TestDockMenuOfMinimizedWindow(t *testing.T) {
 			}
 		}
 	}
-	tiling, maximized = false, false
+	tiling, maximized, fixed = false, false, true
+	if m = choose("maximize"); m.wm.FocusedWindow().IsMaximized() {
+		t.Error("a window of a fixed size is maximized")
+	}
+	checkTyping(t, m, "Maximize, fixed size", "cat")
+	fixed = false
 	checkTyping(t, pressKeys(choose("close_window"), letter('n')), "Close, but not really", "bee")
 	m = completeAnimations(pressKeys(choose("close_window"), letter('y')))
 	checkTyping(t, m, "Close", "bee")

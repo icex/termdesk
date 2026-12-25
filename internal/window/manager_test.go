@@ -397,6 +397,16 @@ func TestReservedBottom(t *testing.T) {
 	}
 }
 
+func TestFocusUnknownWindow(t *testing.T) {
+	m := newTestManager()
+	w := newTestWindow("w1", "Win1", 0, 0, 40, 20)
+	m.AddWindow(w)
+	m.FocusWindow("gone")
+	if m.FocusedWindow() != w || !w.Focused {
+		t.Errorf("the focus is at %q, w1 is shown with it: %v", m.focused, w.Focused)
+	}
+}
+
 func TestFocusNextVisible(t *testing.T) {
 	m := newTestManager()
 	w1 := newTestWindow("w1", "Win1", 0, 0, 40, 20)

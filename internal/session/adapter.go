@@ -2,7 +2,7 @@ package session
 
 // Adapter abstracts session operations for UI/CLI wiring.
 type Adapter interface {
-	Attach(name string) error
+	Attach(name string, start func() error) error
 	ListSessions() ([]SessionInfo, error)
 	SessionExists(name string) bool
 	KillSession(name string) (int, error)
@@ -19,8 +19,8 @@ func NewAdapter() Adapter {
 	return defaultAdapter{}
 }
 
-func (defaultAdapter) Attach(name string) error {
-	return Attach(name)
+func (defaultAdapter) Attach(name string, start func() error) error {
+	return Attach(name, start)
 }
 
 func (defaultAdapter) ListSessions() ([]SessionInfo, error) {

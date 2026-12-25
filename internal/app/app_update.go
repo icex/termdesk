@@ -258,6 +258,11 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.typedEarly = append(m.typedEarly, msg)
 			return m, nil
 		}
+	case tea.MouseMsg:
+		if len(m.typedEarly) > 0 {
+			m.typedEarly = append(m.typedEarly, msg)
+			return m, nil
+		}
 	}
 
 	switch msg := msg.(type) {
@@ -367,8 +372,16 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Content != "" {
 			m.clipboard.Copy(msg.Content)
 		}
-		m.pasteText(msg.Content)
-		return m, nil
+		return m, m.pasteText(msg.Content)
+
+	case heldPaste:
+		if m.pasteTarget() != msg.target {
+			return m, nil // that shell has ended meanwhile
+		}
+		return m, m.pasteText(msg.text)
+
+	case retryPasteMsg:
+		return m.handleTypedEarly(nil)
 
 	case terminalClipboardReadMsg:
 		return m, m.requestChildClipboardRead(msg)
@@ -380,14 +393,14 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.Content != "" {
 				m.clipboard.Copy(msg.Content)
 			}
-			m.finishClipboardPaste(req, msg.Content)
+			return m, m.finishClipboardPaste(req, msg.Content)
 		}
 		return m, nil
 
 	case clipboardPasteTimeoutMsg:
 		if req := m.pasteRequest; req != nil && req.generation == uint64(msg) {
 			m.pasteRequest = nil
-			m.finishClipboardPaste(req, req.fallback)
+			return m, m.finishClipboardPaste(req, req.fallback)
 		}
 		return m, nil
 
@@ -1014,12 +1027,13 @@ func (m *Model) setScreenSize(width, height int) {
 	m.ready = true
 }
 
-// starting tells whether windows of the workspace or the project are still to come.
+// starting tells whether windows of the workspace or the project are still to come, or
+// a paste waits for the prompt of a shell.
 func (m *Model) starting() bool {
-	return m.workspaceRestorePending || m.autoStartPending
+	return m.workspaceRestorePending || m.autoStartPending || len(m.typedEarly) > 0
 }
 
-// handleTypedEarly handles the input that has waited for these windows.
+// handleTypedEarly handles the input that has waited for them.
 func (m Model) handleTypedEarly(cmd tea.Cmd) (tea.Model, tea.Cmd) {
 	cmds := []tea.Cmd{cmd}
 	early := m.typedEarly

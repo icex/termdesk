@@ -75,7 +75,7 @@ func standIn(args []string) error {
 		if len(args) > 3 {
 			return ResumeClient(args[2], args[4])
 		}
-		return Attach(args[2])
+		return Attach(args[2], nil)
 	}
 	return nil
 }

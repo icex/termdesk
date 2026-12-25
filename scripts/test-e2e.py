@@ -324,8 +324,8 @@ def check_clients(session):
 
 
 def check_typing_at_start(home, binary, answered):
-    """What the user types while a client starts gets to the program in the session, once and
-    in order, although the client asks its terminal several questions meanwhile."""
+    """What the user types or pastes while a client starts gets to the program in the session,
+    once and in order, although the client asks its terminal several questions meanwhile."""
     home.mkdir()
     session = SimpleNamespace(binary=binary, root=home, env=isolated_env(home))
     for name in list(session.env):  # with these it knows some answers already
@@ -354,11 +354,34 @@ def check_typing_at_start(home, binary, answered):
         finally:
             client.close()
 
+    def paste(leave, message):
+        """The lines of a paste are not commands before the user presses Enter."""
+        path.unlink(missing_ok=True)
+        client = Client(session, answers=ANSWERS if answered else {})
+        try:
+            wait_for(lambda: (client.drain(0.001), b'\x1b[?2004h' in client.output)[1], 'pastes are not marked')
+            os.write(client.fd, b'\x1b[200~echo one >> typed\recho two >> typed\r\x1b[201~')
+            client.wait_drawn()
+            client.drain(1)
+            assert not path.exists(), 'the lines of an early paste are executed'
+            os.write(client.fd, b'\r')
+            wait_for(lambda: (client.drain(), path.exists() and path.read_text() == 'one\ntwo\n')[1],
+                     'an early paste did not arrive', timeout=20)
+            for keys in leave:
+                os.write(client.fd, keys)
+                client.drain(0.3)
+            client.wait_clean_exit('a paste', message)
+        finally:
+            client.close()
+
     detach, quit = ([b'\x01d'], b'still running'), ([b'\x01\x11', b'\r'], b'ended')
     try:
         start('new session', b'\x0e', list(ANSWERS), *detach)  # opens a window
         start('existing session', b'', [b'\x1b[6n', b'\x1b[?2026$p'], *quit)
         start('restored window', b'', list(ANSWERS), *quit)
+        (home / '.bashrc').write_text('sleep 0.3\n')  # as slow as with plugins
+        paste(*detach)  # into a restored window
+        paste(*quit)
     finally:
         subprocess.run([binary, 'kill', 'default'], env=session.env, cwd=home, capture_output=True, timeout=20)
 

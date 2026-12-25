@@ -25,14 +25,13 @@ import (
 )
 
 // Attach connects to the named session and proxies I/O until detach or disconnect.
-func Attach(name string) error {
+// If start is not nil, it creates the session. The terminal is raw and marks pastes by
+// then: what the user types meanwhile is for the session and must arrive unchanged.
+func Attach(name string, start func() error) error {
 	if err := CheckName(name); err != nil {
 		return err
 	}
-	if err := validateSocketDir(); err != nil {
-		return err
-	}
-	return attach(name, nil)
+	return attach(name, nil, start)
 }
 
 // ResumeClient goes on in the process of a client that has saved its state in a
@@ -45,11 +44,11 @@ func ResumeClient(name, stateFile string) error {
 	if state.Client == nil {
 		return errors.New("the state is not that of a client")
 	}
-	return attach(name, state.Client)
+	return attach(name, state.Client, nil)
 }
 
 // attach does the work of Attach, or goes on with that of an old client.
-func attach(name string, old *handover.Client) error {
+func attach(name string, old *handover.Client, start func() error) error {
 	// At a logout, or when the terminal is closed, detach as usual instead of
 	// leaving the terminal in the modes of the app.
 	sigStop := make(chan os.Signal, 1)
@@ -65,19 +64,34 @@ func attach(name string, old *handover.Client) error {
 	}
 	if old != nil {
 		oldState.Termios = old.Terminal
+	} else {
+		os.Stdout.WriteString("\x1b[?2004h")
 	}
 
-	var conn net.Conn
-	stopped, stop, err := os.Pipe()
+	if start != nil {
+		err = start()
+	}
 	if err == nil {
-		conn, err = net.Dial("unix", SocketPath(name))
+		err = validateSocketDir()
+	}
+	var conn net.Conn
+	var stopped, stop *os.File
+	if err == nil {
+		if stopped, stop, err = os.Pipe(); err == nil {
+			conn, err = net.Dial("unix", SocketPath(name))
+		}
+		if err != nil {
+			err = fmt.Errorf("cannot connect to session %q: %w", name, err)
+		}
 	}
 	if err != nil {
 		if old != nil {
 			resetTerminal(os.Stdout)
+		} else {
+			os.Stdout.WriteString("\x1b[?2004l")
 		}
 		term.Restore(fd, oldState)
-		return fmt.Errorf("cannot connect to session %q: %w", name, err)
+		return err
 	}
 
 	// New panes should use this client's display, not the one (if any) the

@@ -124,7 +124,7 @@ func main() {
 			if resume := resumeFile(os.Args[2:]); resume != "" {
 				sess = resumedClient{sess, resume}
 			}
-			attachSession(sess, name)
+			attachSession(sess, name, nil)
 			return
 		case "kill":
 			if len(os.Args) < 3 {
@@ -276,17 +276,17 @@ func runServer(sess session.Adapter, name, resume string) {
 
 // createOrAttach attaches to an existing session, or creates a new one.
 func createOrAttach(sess session.Adapter, name string) {
-	// Probe host terminal to detect actual emoji character width.
-	// Some terminals render emoji-capable chars (☀ U+2600 etc.) as 2 cells
-	// even without VS16, while others use 1 cell. The VT emulator and Go
-	// width libraries can't predict this, so we ask the terminal directly.
-	probeEmojiWidth()
-
-	if sess.SessionExists(name) {
-		attachSession(sess, name)
-	} else {
-		createAndAttach(sess, name)
-	}
+	attachSession(sess, name, func() error {
+		// Probe host terminal to detect actual emoji character width.
+		// Some terminals render emoji-capable chars (☀ U+2600 etc.) as 2 cells
+		// even without VS16, while others use 1 cell. The VT emulator and Go
+		// width libraries can't predict this, so we ask the terminal directly.
+		probeEmojiWidth()
+		if sess.SessionExists(name) {
+			return nil
+		}
+		return startServer(sess, name)
+	})
 }
 
 // probeEmojiWidth queries the host terminal to determine whether ☀ (U+2600)
@@ -327,7 +327,7 @@ func probeEmojiWidth() {
 	}
 }
 
-// createAndAttach starts a server in the background, then attaches.
+// createAndAttach creates a session, then attaches.
 func createAndAttach(sess session.Adapter, name string) {
 	if err := session.CheckName(name); err != nil {
 		fmt.Fprintf(os.Stderr, "termdesk: %v\n", err)
@@ -335,10 +335,14 @@ func createAndAttach(sess session.Adapter, name string) {
 	}
 	if sess.SessionExists(name) {
 		fmt.Fprintf(os.Stderr, "session %q already exists, attaching...\n", name)
-		attachSession(sess, name)
+		attachSession(sess, name, nil)
 		return
 	}
+	attachSession(sess, name, func() error { return startServer(sess, name) })
+}
 
+// startServer starts the server of a new session in the background.
+func startServer(sess session.Adapter, name string) error {
 	// Query cell pixel size from the real terminal before detaching.
 	// The server process inherits this env var; BuildAppEnv() passes it
 	// through to the --app child for Kitty graphics pixel size reporting.
@@ -381,8 +385,7 @@ func createAndAttach(sess session.Adapter, name string) {
 	// Start server as a detached background process
 	selfExe, err := os.Executable()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "cannot find executable: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("cannot find executable: %w", err)
 	}
 
 	cmd := exec.Command(selfExe, "--server", name)
@@ -395,8 +398,7 @@ func createAndAttach(sess session.Adapter, name string) {
 	// Log server errors for debugging
 	logPath := strings.TrimSuffix(sess.PidPath(name), ".pid") + ".log"
 	if err := sess.EnsureSocketDir(); err != nil {
-		fmt.Fprintf(os.Stderr, "termdesk: %v\n", err)
-		os.Exit(1)
+		return err
 	}
 	logFile, logErr := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
 	if logErr != nil {
@@ -405,8 +407,7 @@ func createAndAttach(sess session.Adapter, name string) {
 		cmd.Stderr = logFile
 	}
 	if err := cmd.Start(); err != nil {
-		fmt.Fprintf(os.Stderr, "cannot start server: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("cannot start server: %w", err)
 	}
 	// Notice if the server fails to start, and reap it when it ends: a zombie
 	// would still look alive.
@@ -430,16 +431,14 @@ wait:
 	}
 
 	if !sess.SessionExists(name) {
-		fmt.Fprintf(os.Stderr, "server failed to start (check %s)\n", logPath)
-		os.Exit(1)
+		return fmt.Errorf("server failed to start (check %s)", logPath)
 	}
-
-	attachSession(sess, name)
+	return nil
 }
 
-// attachSession connects to a running session.
-func attachSession(sess session.Adapter, name string) {
-	if err := sess.Attach(name); err != nil {
+// attachSession connects to a session, which start creates if it is not nil.
+func attachSession(sess session.Adapter, name string, start func() error) {
+	if err := sess.Attach(name, start); err != nil {
 		fmt.Fprintf(os.Stderr, "termdesk: %v\n", err)
 		os.Exit(1)
 	}

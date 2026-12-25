@@ -45,7 +45,7 @@ func TestMain(m *testing.M) {
 			io.Copy(io.Discard, os.Stdin)
 			return
 		case "--attach":
-			if err := Attach(os.Args[2]); err != nil {
+			if err := Attach(os.Args[2], startForTest()); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(1)
 			}
@@ -891,7 +891,7 @@ func TestSessionNameTooLongForSocket(t *testing.T) {
 	}
 	ln.Close()
 
-	for what, err := range map[string]error{"CheckName": CheckName(fits + "n"), "Attach": Attach(fits + "n")} {
+	for what, err := range map[string]error{"CheckName": CheckName(fits + "n"), "Attach": Attach(fits+"n", nil)} {
 		if err == nil || !strings.Contains(err.Error(), "too long") {
 			t.Errorf("%s = %v, want an error that says the name is too long", what, err)
 		}

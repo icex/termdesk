@@ -16,6 +16,7 @@ import (
 	"github.com/icex/termdesk/internal/terminal"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/internal/workspace"
+	"github.com/icex/termdesk/pkg/geometry"
 )
 
 // msgCollector takes the place of the running program: what the PTY goroutines
@@ -800,5 +801,88 @@ func TestTypingWaitsForWorkspace(t *testing.T) {
 			id := d.m.wm.FocusedWindow().ID
 			d.waitFor("the command to run", func() bool { return strings.Contains(d.screen(id), "new-42-quick") })
 		})
+	}
+}
+
+// Right after its start a shell takes the lines of a paste for commands: only with its
+// prompt it asks for marks around them. What the user does next stays behind the paste.
+func TestPasteWaitsForPrompt(t *testing.T) {
+	const slow, never = `sleep 0.3; printf '\033[?2004h'; exec cat -v`, `exec cat -v`
+	for name, tt := range map[string]struct{ script, paste, want string }{
+		"shell":                 {slow, "one\rtwo\r", "^[[200~one\ntwo\n^[[201~typed"},
+		"one line":              {slow, "one", "onetyped"},
+		"program without marks": {never, "one\rtwo\r", "one\ntwo\ntyped"},
+	} {
+		for _, how := range []string{"host", "clipboard", "clipboard of the host"} {
+			if tt.script == never && how != "host" {
+				continue // it takes two seconds
+			}
+			t.Run(name+", "+how, func(t *testing.T) {
+				d := newLiveDesk(t)
+				run := func(msg tea.Msg) {
+					ret, cmd := d.m.Update(msg)
+					d.m = ret.(Model)
+					d.m.progRef.p.Send(runMsg{cmd})
+				}
+				waitFor := func(what string, cond func() bool) {
+					t.Helper()
+					for end := time.Now().Add(20 * time.Second); !cond(); {
+						if time.Now().After(end) {
+							t.Fatalf("no sign of %s, the program shows %q", what, d.screen(d.m.wm.FocusedWindow().ID))
+						}
+						select {
+						case msg := <-d.ch:
+							if _, ok := msg.(tea.WindowSizeMsg); !ok { // that of the stand-in program
+								run(msg)
+							}
+						case <-time.After(10 * time.Millisecond):
+						}
+					}
+				}
+				other := d.openWindow("")
+				other.Rect = geometry.Rect{Y: 30, Width: 40, Height: 8}
+				d.m.openTerminalWindowWith("/bin/sh", []string{"-c", "stty -echo; " + tt.script}, "", d.t.TempDir())
+				w := d.m.wm.FocusedWindow()
+				w.Rect = geometry.Rect{Y: 1, Width: 60, Height: 20}
+				term := d.m.terminals[w.ID]
+				time.Sleep(100 * time.Millisecond) // until the terminal does not echo any more
+
+				switch how {
+				case "host":
+					run(tea.PasteMsg{Content: tt.paste})
+				case "clipboard":
+					d.m.clipboard.Copy(tt.paste)
+					run(tea.KeyPressMsg{Code: 'a', Mod: tea.ModCtrl})
+					run(tea.KeyPressMsg{Code: ']', Text: "]"})
+				default:
+					if cmd := d.m.requestClipboardPaste(); cmd == nil {
+						t.Fatal("the clipboard is not asked for")
+					}
+					run(tea.ClipboardMsg{Content: tt.paste})
+				}
+				if waits := tt.paste != "one"; len(d.m.typedEarly) > 0 != waits {
+					t.Errorf("the paste waits: %v, want %v", !waits, waits)
+				} else if waits {
+					if _, _, err := d.m.pauseForRestart(); err == nil {
+						t.Error("another build would go on without the paste")
+					}
+				}
+				for _, r := range "typed\r" {
+					run(tea.KeyPressMsg{Code: r, Text: strings.TrimSpace(string(r))})
+				}
+				click := tea.Mouse{X: 10, Y: 34, Button: tea.MouseLeft}
+				run(tea.MouseClickMsg(click))
+				run(tea.MouseReleaseMsg(click))
+
+				waitFor("what is typed next", func() bool { return strings.Contains(d.screen(w.ID), "typed") })
+				if got := d.screen(w.ID); got != tt.want {
+					t.Errorf("the program gets %q, want %q", got, tt.want)
+				}
+				waitFor("the click", func() bool { return d.m.wm.FocusedWindow() == other })
+				if term.IsClosed() || len(d.m.typedEarly) > 0 {
+					t.Errorf("%d messages still wait", len(d.m.typedEarly))
+				}
+			})
+		}
 	}
 }

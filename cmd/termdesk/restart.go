@@ -134,4 +134,6 @@ type resumedClient struct {
 	resume string
 }
 
-func (c resumedClient) Attach(name string) error { return session.ResumeClient(name, c.resume) }
+func (c resumedClient) Attach(name string, _ func() error) error {
+	return session.ResumeClient(name, c.resume)
+}

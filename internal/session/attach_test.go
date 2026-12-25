@@ -2,10 +2,12 @@ package session
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -499,16 +501,90 @@ func TestAttachWithoutTerminalDoesNotConnect(t *testing.T) {
 }
 
 func TestAttachRestoresTerminalWhenConnectingFails(t *testing.T) {
-	t.Setenv("XDG_RUNTIME_DIR", shortTempDir(t))
-	EnsureSocketDir()
-	c := startAttach(t, "gone")
-	<-c.exited
-	if after, err := term.GetState(c.tty.Fd()); err != nil || !reflect.DeepEqual(after, c.before) {
-		t.Errorf("terminal settings not restored: %+v, %v, want %+v", after, err, c.before)
+	for reason, started := range map[string]string{"cannot connect": "yes", "the server does not start": "no"} {
+		t.Run(reason, func(t *testing.T) {
+			t.Setenv("XDG_RUNTIME_DIR", shortTempDir(t))
+			EnsureSocketDir()
+			letStart(t)(started)
+			c := startAttach(t, "gone")
+			<-c.exited
+			if after, err := term.GetState(c.tty.Fd()); err != nil || !reflect.DeepEqual(after, c.before) {
+				t.Errorf("terminal settings not restored: %+v, %v, want %+v", after, err, c.before)
+			}
+			c.waitFor(t, reason)
+			if _, rest, _ := strings.Cut(c.output(), marksPastes); !strings.Contains(rest, "\x1b[?2004l") {
+				t.Errorf("the terminal still marks pastes: %q", c.output())
+			}
+		})
 	}
-	for end := time.Now().Add(5 * time.Second); !strings.Contains(c.output(), "cannot connect"); time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatalf("no reason given: %q", c.output())
+}
+
+const marksPastes = "\x1b[?2004h"
+
+// startForTest returns what starts the session of a client: it waits until the test
+// that has called letStart says how that has gone.
+func startForTest() func() error {
+	file := os.Getenv("TEST_START")
+	if file == "" {
+		return nil
+	}
+	return func() error {
+		fmt.Print("starting")
+		for {
+			switch started, _ := os.ReadFile(file); string(started) {
+			case "yes":
+				return nil
+			case "no":
+				return errors.New("the server does not start")
+			}
+			time.Sleep(time.Millisecond)
 		}
+	}
+}
+
+func letStart(t *testing.T) (end func(started string)) {
+	file := filepath.Join(t.TempDir(), "started")
+	t.Setenv("TEST_START", file)
+	return func(started string) {
+		if err := os.WriteFile(file, []byte(started), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func (c *attachClient) waitFor(t *testing.T, text string) {
+	t.Helper()
+	for end := time.Now().Add(20 * time.Second); !strings.Contains(c.output(), text); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("no %q: %q", text, c.output())
+		}
+	}
+}
+
+// A new session needs a moment to start. Enter has to arrive as such even then, not as
+// Ctrl+J, and the lines of a paste must not turn into commands that are entered.
+func TestTypingWhileSessionStarts(t *testing.T) {
+	ln := listenAs(t, "work")
+	end := letStart(t)
+	c := startAttach(t, "work", syncAnswer)
+	c.waitFor(t, "starting")
+	if before, _, _ := strings.Cut(c.output(), "starting"); !strings.Contains(before, marksPastes) {
+		t.Errorf("the terminal does not mark pastes yet: %q", c.output())
+	}
+	const typed = "ls\r\x03\x1a\x1b[200~one\rtwo\r\x1b[201~"
+	c.ptmx.WriteString(typed)
+	time.Sleep(20 * time.Millisecond)
+	end("yes")
+	ln.SetDeadline(time.Now().Add(20 * time.Second))
+	conn, err := ln.Accept()
+	if err != nil {
+		t.Fatalf("client did not connect: %v, output %q", err, c.output())
+	}
+	defer conn.Close()
+	if got := readInput(t, conn, "\x1b[201~"); got != typed {
+		t.Errorf("the session gets %q, want %q", got, typed)
+	}
+	if strings.Contains(c.output(), "ls") {
+		t.Errorf("the terminal shows what is typed: %q", c.output())
 	}
 }

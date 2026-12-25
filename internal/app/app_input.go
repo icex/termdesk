@@ -761,8 +761,7 @@ func (m Model) handlePrefixAction(msg tea.KeyPressMsg, key string) (tea.Model, t
 			}
 		}
 		m.pasteRequest = nil
-		m.pasteText(m.clipboard.Paste())
-		return m, nil
+		return m, m.pasteText(m.clipboard.Paste())
 	}
 
 	// prefix+d → detach session (like tmux prefix+d)

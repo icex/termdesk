@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/base64"
+	"strings"
 	"sync"
 	"time"
 
@@ -135,36 +136,56 @@ func replyChildClipboard(reader terminalClipboardReadMsg, text string) {
 	}
 }
 
-func (m *Model) finishClipboardPaste(req *pasteRequest, text string) {
+func (m *Model) finishClipboardPaste(req *pasteRequest, text string) tea.Cmd {
 	for _, reader := range req.readers {
 		replyChildClipboard(reader, text)
 	}
 	if !req.paste {
-		return
+		return nil
 	}
 	// A delayed reply must never go to a newly focused pane/workspace, or to
 	// a pane now hidden by a dialog. The user can retry after moving focus.
 	if m.pasteTarget() != req.target || m.hasActiveOverlay() || m.menuBar.IsOpen() || req.target.IsClosed() {
-		return
+		return nil
 	}
 	if text == "" {
 		m.notifications.Push("Clipboard", "No text available. Use your terminal's Paste command to send local clipboard text.", notification.Info)
-		return
+		return nil
 	}
-	m.pasteText(text)
+	return m.pasteText(text)
 }
 
-func (m *Model) pasteText(text string) {
+// heldPaste is a paste that waits in Model.typedEarly for the prompt of a shell, together
+// with all that the user does after it.
+type heldPaste struct {
+	target *terminal.Terminal
+	text   string
+}
+
+type retryPasteMsg struct{}
+
+func (m *Model) pasteText(text string) tea.Cmd {
 	// Pasted data is never interpreted as application shortcuts. In particular,
 	// pasting over a modal must not accidentally type into the shell behind it.
 	if m.hasActiveOverlay() || m.menuBar.IsOpen() {
-		return
+		return nil
 	}
 	if m.inputMode == ModeCopy {
 		m.exitCopyMode()
 		m.inputMode = ModeTerminal
 	}
-	if term := m.pasteTarget(); term != nil && text != "" {
-		term.Paste(text)
+	term := m.pasteTarget()
+	if term == nil || text == "" {
+		return nil
 	}
+	if len(m.typedEarly) > 0 {
+		m.typedEarly = append(m.typedEarly, heldPaste{term, text})
+		return nil
+	}
+	if strings.ContainsAny(text, "\r\n") && term.Starting() {
+		m.typedEarly = []tea.Msg{heldPaste{term, text}}
+		return tea.Tick(20*time.Millisecond, func(time.Time) tea.Msg { return retryPasteMsg{} })
+	}
+	term.Paste(text)
+	return nil
 }

@@ -17,7 +17,7 @@ import (
 	"github.com/icex/termdesk/internal/ttyprobe"
 )
 
-// TestMain lets the test binary stand in for the server that createAndAttach
+// TestMain lets the test binary stand in for the server that startServer
 // starts. It reports its pid and ends together with the test process.
 func TestMain(m *testing.M) {
 	if os.Getenv(testRunsMain) != "" {
@@ -59,7 +59,16 @@ type fakeSession struct {
 }
 
 func (s fakeSession) SessionExists(string) bool { return s.exists() }
-func (s fakeSession) Attach(string) error       { s.attach(); return nil }
+
+func (s fakeSession) Attach(_ string, start func() error) error {
+	if start != nil {
+		if err := start(); err != nil {
+			return err
+		}
+	}
+	s.attach()
+	return nil
+}
 
 // createTestSession runs createAndAttach with a stand-in server. Once the
 // server runs and ready returns true, attach is called with its pid.

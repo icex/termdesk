@@ -70,6 +70,7 @@ const (
 // Terminal combines a PTY session with a VT emulator.
 type Terminal struct {
 	bracketedPaste  bool
+	promptUntil     time.Time // see Starting
 	kittyDiscard    bool
 	kittyDiscardESC bool
 	pty             Pty
@@ -235,7 +236,21 @@ func New(command string, args []string, cols, rows, cellPixelW, cellPixelH int, 
 	emu := cvt.NewSafeEmulator(cols, rows)
 	t := newTerminal(p, emu, cols, rows)
 	t.SetCellPixelSize(cellPixelW, cellPixelH)
+	t.mu.Lock()
+	t.promptUntil = time.Now().Add(promptTimeout)
+	t.mu.Unlock()
 	return t, nil
+}
+
+// promptTimeout is how long a shell has for its first prompt.
+const promptTimeout = 2 * time.Second
+
+// Starting tells whether a shell may still be on its way to its first prompt. With that
+// it asks for marks around pastes. Until then it would take their lines for commands.
+func (t *Terminal) Starting() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return time.Now().Before(t.promptUntil)
 }
 
 func checkSize(cols, rows int) error {
@@ -354,6 +369,7 @@ func prepareTerminal(pty Pty, emu Emulator, cols, rows int) *Terminal {
 				case ansi.ModeBracketedPaste:
 					t.mu.Lock()
 					t.bracketedPaste = true
+					t.promptUntil = time.Time{}
 					t.mu.Unlock()
 				case ansi.ModeTextCursorEnable:
 					// ESC c shows the cursor without calling CursorVisibility.

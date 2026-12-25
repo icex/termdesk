@@ -133,7 +133,7 @@ func TestAdapterAttachNoServer(t *testing.T) {
 	EnsureSocketDir()
 
 	a := NewAdapter()
-	err := a.Attach("nonexistent")
+	err := a.Attach("nonexistent", nil)
 	if err == nil {
 		t.Error("Adapter.Attach should fail when no server is running")
 	}

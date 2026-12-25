@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -13,7 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
+
+	"github.com/icex/termdesk/internal/fileutil"
 )
 
 func TestBuildAppEnv(t *testing.T) {
@@ -971,7 +976,8 @@ func TestReadPtyLoopWriteError(t *testing.T) {
 	// Close the client side so writes from the server will fail.
 	clientConn.Close()
 
-	// Start readPtyLoop.
+	// Start both loops, as for each client.
+	go s.handleClient(serverSide)
 	go s.readPtyLoop()
 
 	// Write data to the PTY to trigger a forward attempt.
@@ -1931,4 +1937,64 @@ func TestBuildAppEnvPreservesSSHClipboardDetection(t *testing.T) {
 		}
 	}
 	t.Fatal("SSH_TTY was stripped; child apps cannot reliably detect remote clipboard use")
+}
+
+// A client that ends has sent everything the user has typed there. That must arrive, even
+// if there is output that the client cannot get any more.
+func TestLastInputOfClosedClientArrives(t *testing.T) {
+	ptmx, tty, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ptmx = fileutil.Pollable(ptmx)
+	defer ptmx.Close()
+	defer tty.Close()
+	if _, err := term.MakeRaw(tty.Fd()); err != nil {
+		t.Fatal(err)
+	}
+	ends := socketPair(t)
+	s := &Server{ptmx: ptmx, client: ends[1]}
+	tty.WriteString("output")
+	WriteMsg(ends[0], MsgInput, []byte("last keys\r"))
+	ends[0].Close()
+
+	ptmx.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	s.readPtyLoop()
+	s.handleClient(ends[1])
+
+	var got []byte
+	if n, _ := unix.Poll([]unix.PollFd{{Fd: int32(tty.Fd()), Events: unix.POLLIN}}, 1000); n > 0 {
+		got = make([]byte, 100)
+		n, _ = tty.Read(got)
+		got = got[:n]
+	}
+	if string(got) != "last keys\r" {
+		t.Errorf("the app gets %q", got)
+	}
+	if s.client != nil {
+		t.Error("the client is still there")
+	}
+}
+
+// The programs would stop if the output waited for a client that does not read.
+func TestStuckClientIsDisconnected(t *testing.T) {
+	ptmx, tty, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ptmx = fileutil.Pollable(ptmx)
+	defer ptmx.Close()
+	ends := socketPair(t)
+	s := &Server{ptmx: ptmx, client: ends[1], done: make(chan struct{})}
+	go func() {
+		defer tty.Close()
+		tty.Write(bytes.Repeat([]byte("output "), 200_000))
+	}()
+	s.readPtyLoop()
+	if s.client != nil {
+		t.Error("the client is still there")
+	}
+	if _, err := ends[1].Write([]byte("more")); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("the connection is still open: %v", err)
+	}
 }

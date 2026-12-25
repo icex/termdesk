@@ -289,7 +289,7 @@ func (s *Server) readPtyLoop() {
 				writeErr := WriteMsg(c, MsgOutput, data)
 				c.SetWriteDeadline(time.Time{})
 				s.writeMu.Unlock()
-				if writeErr != nil {
+				if writeErr != nil && !isGone(writeErr) {
 					s.disconnectIfCurrent(c)
 				}
 			}
@@ -306,6 +306,12 @@ func (s *Server) readPtyLoop() {
 			return
 		}
 	}
+}
+
+// isGone tells whether the client has closed the connection before it got a message.
+// handleClient still reads what it has sent, and closes the connection then.
+func isGone(err error) bool {
+	return errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)
 }
 
 // acceptLoop accepts incoming client connections. One client at a time.
@@ -331,7 +337,7 @@ func (s *Server) acceptLoop() {
 		err = WriteMsg(conn, MsgRedraw, preamble)
 		conn.SetWriteDeadline(time.Time{})
 		s.writeMu.Unlock()
-		if err != nil {
+		if err != nil && !isGone(err) {
 			s.disconnectClient()
 			continue
 		}

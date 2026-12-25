@@ -778,6 +778,64 @@ func TestOverlappingTilesCanBeSeen(t *testing.T) {
 	}
 }
 
+// Whatever tile gets the focus, Uncover leaves something of each other one free.
+func TestUncoverTiles(t *testing.T) {
+	for _, l := range tileLayouts()[:3] {
+		for _, size := range [][2]int{{20, 5}, {40, 12}, {40, 24}, {45, 20}, {80, 10}, {80, 24}} {
+			for n := 1; n <= 12; n++ {
+				for before := range n {
+					for focused := range n {
+						m := NewManager(size[0], size[1])
+						m.SetReserved(1, 1)
+						for i := range n {
+							m.AddWindow(NewWindow(fmt.Sprint(i), "", geometry.Rect{}, nil))
+						}
+						fixed := NewWindow("fixed", "", geometry.Rect{X: 3, Y: 2, Width: 4, Height: 2}, nil)
+						fixed.Resizable = false
+						m.AddWindow(fixed)
+						m.FocusWindow(fmt.Sprint(before))
+						l.place(m.Windows(), m.WorkArea())
+						m.FocusWindow(fmt.Sprint(focused))
+						lowest := slices.Index(m.Windows(), fixed)
+
+						m.Uncover()
+						cells := cellsOf(m)
+						for _, w := range m.Windows() {
+							inSamePlace := func(other *Window) bool { return other.Rect == w.Rect && cells[other] > 0 }
+							if w != fixed && !slices.ContainsFunc(m.Windows(), inSamePlace) {
+								t.Fatalf("%s on %dx%d, focus from %d to %d of %d: %s at %v cannot be seen", l.name, size[0], size[1], before, focused, n, w.ID, w.Rect)
+							}
+							if w.Focused && cells[w] != w.Rect.Width*w.Rect.Height {
+								t.Fatalf("%s on %dx%d, focus from %d to %d of %d: the focused tile is covered", l.name, size[0], size[1], before, focused, n)
+							}
+						}
+						if i := slices.Index(m.Windows(), fixed); i != lowest {
+							t.Fatalf("the window of a fixed size went from %d to %d in the z-order", lowest, i)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestUncoverLeavesTheOrderWithoutNeed(t *testing.T) {
+	m := newTestManager()
+	m.AddWindow(newTestWindow("a", "", 60, 5, 40, 10))
+	m.AddWindow(newTestWindow("b", "", 0, 0, 40, 10))
+	m.AddWindow(newTestWindow("below", "", 12, 3, 10, 5)) // only the focused one covers it
+	m.AddWindow(newTestWindow("c", "", 10, 2, 40, 10))
+	m.FocusWindow("c")
+	m.Uncover()
+	var order []string
+	for _, w := range m.Windows() {
+		order = append(order, w.ID)
+	}
+	if !slices.Equal(order, []string{"a", "b", "below", "c"}) {
+		t.Errorf("the z-order is %v now", order)
+	}
+}
+
 // Rows that overlap cover the end of the one before, not its title bar. Only the
 // focused one covers the title bar of the next.
 func TestOverlappingRowsShowTheirTitleBars(t *testing.T) {

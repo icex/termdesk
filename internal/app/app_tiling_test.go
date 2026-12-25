@@ -208,3 +208,24 @@ func TestSwapOverlappingTiles(t *testing.T) {
 		checkTiles(t, m, tt.action+", "+tt.forth+" and "+tt.back)
 	}
 }
+
+// The focused tile can hide a third one at its new place.
+func TestSwapHidesNoTile(t *testing.T) {
+	for _, tt := range []struct {
+		width, height, windows int
+		focused, swap          string
+	}{
+		{40, 24, 5, "w3", "swap_up"},
+		{45, 20, 10, "w2", "swap_down"},
+	} {
+		for _, tiling := range []bool{false, true} {
+			m := smallDesk(t, tt.width, tt.height, tt.windows)
+			m.wm.FocusWindow(tt.focused)
+			m = windowAction(m, "tile_all")
+			m.tilingMode, m.tilingLayout = tiling, "all"
+			checkTiles(t, m, "tile_all")
+			m = windowAction(m, tt.swap)
+			checkTiles(t, m, fmt.Sprintf("%dx%d, %s of %s, tiling mode: %v", tt.width, tt.height, tt.swap, tt.focused, tiling))
+		}
+	}
+}

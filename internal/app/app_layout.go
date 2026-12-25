@@ -245,10 +245,7 @@ func (m Model) swapFocusedWindow(dir swapDirection) Model {
 	if m.tilingMode { // the next layout goes by the order of the dock
 		fw.Order, other.Order = other.Order, fw.Order
 	}
-	if m.wm.Covered(other) {
-		// Overlapping tiles on both sides hide it: put it right below the focused one.
-		m.wm.PlaceWindowAtTilingSlot(other.ID, m.wm.TilingSlotOf(fw.ID)-1)
-	}
+	m.wm.Uncover()
 	m.startWindowAnimation(fw.ID, AnimTile, fromA, fw.Rect)
 	m.startWindowAnimation(other.ID, AnimTile, fromB, other.Rect)
 	m.resizeTerminalForWindow(fw)

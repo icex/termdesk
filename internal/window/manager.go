@@ -179,63 +179,6 @@ func (m *Manager) FocusNextVisibleNoRaise(excludeID string) {
 	}
 }
 
-// TilingSlotOf returns the 0-based slot index of a window among visible,
-// non-minimized, resizable windows in current z-order. Returns -1 if missing.
-func (m *Manager) TilingSlotOf(id string) int {
-	slot := 0
-	for _, w := range m.windows {
-		if !w.Visible || w.Minimized || !w.Resizable {
-			continue
-		}
-		if w.ID == id {
-			return slot
-		}
-		slot++
-	}
-	return -1
-}
-
-// PlaceWindowAtTilingSlot moves a window to the requested slot order among
-// visible, non-minimized, resizable windows without otherwise changing state.
-func (m *Manager) PlaceWindowAtTilingSlot(id string, slot int) {
-	if slot < 0 {
-		return
-	}
-	cur := -1
-	var target *Window
-	for i, w := range m.windows {
-		if w.ID == id {
-			cur = i
-			target = w
-			break
-		}
-	}
-	if cur < 0 || target == nil {
-		return
-	}
-
-	// Remove target from current position.
-	m.windows = append(m.windows[:cur], m.windows[cur+1:]...)
-
-	// Find insertion index in full list that corresponds to desired tiling slot.
-	insertAt := len(m.windows)
-	cand := 0
-	for i, w := range m.windows {
-		if !w.Visible || w.Minimized || !w.Resizable {
-			continue
-		}
-		if cand == slot {
-			insertAt = i
-			break
-		}
-		cand++
-	}
-
-	m.windows = append(m.windows, nil)
-	copy(m.windows[insertAt+1:], m.windows[insertAt:])
-	m.windows[insertAt] = target
-}
-
 // FocusedWindow returns the currently focused window, or nil.
 func (m *Manager) FocusedWindow() *Window {
 	for _, w := range m.windows {
@@ -268,6 +211,34 @@ func (m *Manager) Covered(w *Window) bool {
 		}
 	}
 	return true
+}
+
+// Uncover changes the z-order if windows are covered from more than one side: the nearer
+// a window is to the focused one, the higher it lies then. That leaves at least a corner
+// to each tile.
+func (m *Manager) Uncover() {
+	focused := m.FocusedWindow()
+	if focused == nil {
+		return
+	}
+	var tiles []*Window
+	hidden := false
+	for _, w := range m.windows {
+		if w.Visible && !w.Minimized && w.Resizable && w != focused {
+			tiles = append(tiles, w)
+			hidden = hidden || w.Rect.Intersect(focused.Rect) != w.Rect && m.Covered(w)
+		}
+	}
+	if !hidden {
+		return
+	}
+	distance := func(w *Window) int {
+		dx := 2*(w.Rect.X-focused.Rect.X) + w.Rect.Width - focused.Rect.Width
+		dy := 2*(w.Rect.Y-focused.Rect.Y) + w.Rect.Height - focused.Rect.Height
+		return dx*dx + dy*dy
+	}
+	slices.SortStableFunc(tiles, func(a, b *Window) int { return cmp.Compare(distance(b), distance(a)) })
+	reorder(m.windows, append(tiles, focused))
 }
 
 // Windows returns all windows in z-order (back to front) for rendering.

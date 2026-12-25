@@ -32,7 +32,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		updateStart = time.Now()
 	}
 	layout := ""
-	if m.imageState.drawn {
+	if m.imageState.drawn || m.kittyPass != nil && m.kittyPass.HasPlacements() {
 		layout = m.windowLayoutKey()
 	}
 	focused := m.wm.FocusedWindow()
@@ -82,6 +82,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Deferred refresh via ImageRefreshMsg ensures sixel/iTerm2 data arrives
 	// AFTER the frame render, see refreshImages.
 	// The refreshPending flag deduplicates: at most ONE ImageRefreshMsg queued.
+	newLayout := layout != "" && ret.windowLayoutKey() != layout
 	hasKitty := ret.kittyPass != nil && ret.kittyPass.HasPlacements()
 	hasImages := ret.imagePass != nil && ret.imagePass.HasImagePlacements()
 
@@ -113,6 +114,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		default:
 			// Normal (visible) state — handle per-event refresh.
+			refresh := newLayout && hasKitty
 			switch msg := msg.(type) {
 			case ImageRefreshMsg:
 				// Deferred refresh arrived. Refresh both protocols.
@@ -131,10 +133,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if hasKitty {
 					ret.pruneStaleKittyOnly()
 				}
-				if ret.outputMovedImages(msg.WindowID) && !ret.imageState.refreshPending {
-					ret.imageState.refreshPending = true
-					retCmd = appendCmd(retCmd, refreshImages(hasImages))
-				}
+				refresh = refresh || ret.outputMovedImages(msg.WindowID)
 			case tea.RawMsg, CursorBlinkMsg, SystemStatsMsg, CleanupMsg,
 				CustomWidgetResultMsg, BuiltinWidgetDataMsg,
 				tea.MouseMotionMsg, tea.MouseWheelMsg,
@@ -142,19 +141,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				BellMsg, TerminalClipboardMsg,
 				WorkspaceAutoSaveMsg, WorkspaceDiscoveryMsg,
 				ResizeSettleTickMsg:
-				// No-op events: no window position/size changes and no
-				// image-relevant content churn. Skipping these prevents
-				// flicker. KittyFlushMsg is intentionally NOT here — new
-				// placements arrive Hidden=true and need a refresh cycle
-				// to emit the SHOW command.
+				// No-op events unless they have changed the layout, like a
+				// click that raises a window: no image-relevant content
+				// churn. Skipping these prevents flicker. KittyFlushMsg is
+				// intentionally NOT here — new placements arrive Hidden=true
+				// and need a refresh cycle to emit the SHOW command.
 			default:
 				// Position-affecting event (window move, resize, focus,
-				// new image arrival). Schedule ONE deferred refresh
-				// if not already pending (prevents flooding).
-				if !ret.imageState.refreshPending {
-					ret.imageState.refreshPending = true
-					retCmd = appendCmd(retCmd, refreshImages(hasImages))
-				}
+				// new image arrival).
+				refresh = true
+			}
+			// Schedule ONE deferred refresh if not already pending (prevents flooding).
+			if refresh && !ret.imageState.refreshPending {
+				ret.imageState.refreshPending = true
+				retCmd = appendCmd(retCmd, refreshImages(hasImages))
 			}
 		}
 	}
@@ -177,7 +177,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Bubble Tea leaves out cells that have not changed, so the pixels of images,
 	// which it does not know about, stay behind when their window moves. Repaint
 	// everything and put the images back after that frame.
-	if layout != "" && ret.windowLayoutKey() != layout {
+	if newLayout && m.imageState.drawn {
 		ret.imageState.drawn = false
 		retCmd = appendCmd(retCmd, tea.ClearScreen)
 		retCmd = appendCmd(retCmd, refreshImages(true))

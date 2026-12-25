@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/icex/termdesk/internal/logging"
 	"github.com/icex/termdesk/internal/ttyprobe"
+	"github.com/icex/termdesk/pkg/geometry"
 )
 
 // kittyPassDbg is a temporary debug logger for Kitty graphics passthrough.
@@ -101,7 +102,8 @@ type KittyWindowInfo struct {
 	Width         int
 	Height        int
 	Visible       bool
-	LinesScrolled int // Terminal.LinesScrolled
+	Above         []geometry.Rect // the images that they cover are hidden
+	LinesScrolled int             // Terminal.LinesScrolled
 	ScrollOffset  int
 	IsManipulated bool // being dragged/resized
 	ZOrder        int
@@ -868,6 +870,10 @@ func (kp *KittyPassthrough) RefreshAllPlacements(getWindows func() map[string]*K
 			}
 			if visible && (info.WindowX < 0 || info.WindowY < 0) {
 				visible = false
+			}
+			if visible {
+				image := geometry.Rect{X: newHostX, Y: newHostY, Width: maxCols, Height: maxRows}
+				visible = !slices.ContainsFunc(info.Above, image.Overlaps)
 			}
 
 			posChanged := newHostX != p.HostX || newHostY != p.HostY || clipTop != p.ClipTop || maxRows != p.MaxShowable || maxCols != p.MaxShowableCols

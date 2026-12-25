@@ -275,3 +275,43 @@ func TestImagesInSplitPanes(t *testing.T) {
 		})
 	}
 }
+
+// imageBelow shows an image in the second row, where no text is: an image that lies on
+// text for some time is taken for outdated.
+func (s *hostedShell) imageBelow(color string) {
+	s.run("echo; " + show(color, "c=4,r=2") + "echo; echo done")
+}
+
+// A click raises a window. The images of the others must not cover it, and its own can
+// be seen again.
+func TestClickShowsImagesOfTheRaisedWindow(t *testing.T) {
+	h := newImageHost(t, "kitty")
+	h.open(10, 5, 42, 12).imageBelow("green")
+	h.expect("one window", "green 4x2 at 11,7")
+	h.open(12, 6, 42, 12).imageBelow("red")
+	h.expect("a second one over it", "red 4x2 at 13,8")
+	for range 3 {
+		for _, w := range []struct {
+			x, y  int
+			image string
+		}{{11, 10, "green 4x2 at 11,7"}, {52, 14, "red 4x2 at 13,8"}} {
+			h.p.Send(tea.MouseClickMsg{X: w.x, Y: w.y, Button: tea.MouseLeft})
+			h.p.Send(tea.MouseReleaseMsg{X: w.x, Y: w.y, Button: tea.MouseLeft})
+			h.expect("after a click on the other one", w.image)
+		}
+	}
+}
+
+// A window hides the images that it covers and no others of the window below.
+func TestImagesNextToAWindow(t *testing.T) {
+	h := newImageHost(t, "kitty")
+	h.open(10, 5, 42, 12).imageBelow("green")
+	h.expect("one window", "green 4x2 at 11,7")
+	right := h.open(15, 6, 42, 12)
+	right.imageBelow("red")
+	h.expect("a second one next to the image", "green 4x2 at 11,7", "red 4x2 at 16,8")
+	h.do(func(m *Model) tea.Cmd { m.wm.WindowByID(right.id).Rect.X--; return nil })
+	h.expect("over a part of the image", "red 4x2 at 15,8")
+	h.do(func(m *Model) tea.Cmd { m.wm.WindowByID(right.id).Minimized = true; return nil })
+	h.expect("without the second one", "green 4x2 at 11,7")
+}

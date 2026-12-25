@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1292,7 +1291,8 @@ type imageArea struct {
 	term         *terminal.Terminal
 	window       *window.Window
 	rect         geometry.Rect
-	visible      bool // and not covered by another window: images are drawn over them
+	visible      bool
+	above        []geometry.Rect // windows that cover a part of it: images are drawn over them
 	scrollOffset int
 }
 
@@ -1312,10 +1312,12 @@ func (m *Model) imageAreas() map[string]imageArea {
 				continue
 			}
 			a := imageArea{term: term, window: w, rect: m.paneRectForTerm(w, id)}
-			a.visible = w.Visible && !w.Minimized &&
-				!slices.ContainsFunc(windows[i+1:], func(above *window.Window) bool {
-					return above.Visible && !above.Minimized && a.rect.Overlaps(above.Rect)
-				})
+			a.visible = w.Visible && !w.Minimized
+			for _, above := range windows[i+1:] {
+				if above.Visible && !above.Minimized && a.rect.Overlaps(above.Rect) {
+					a.above = append(a.above, above.Rect)
+				}
+			}
 			if w.Focused && m.inputMode == ModeCopy {
 				a.scrollOffset = m.scrollOffset
 			}
@@ -1377,6 +1379,7 @@ func (m *Model) refreshKittyPlacements() {
 				Width:         w.Rect.Width,
 				Height:        w.Rect.Height,
 				Visible:       a.visible,
+				Above:         a.above,
 				LinesScrolled: a.term.LinesScrolled(),
 				ScrollOffset:  a.scrollOffset,
 				IsManipulated: m.drag.Active && w.ID == m.drag.WindowID || m.hasActiveAnimation(w.ID),
@@ -1414,7 +1417,7 @@ func (m *Model) refreshImagePlacements() {
 				ContentOffY:   a.rect.Y - w.Rect.Y,
 				ContentWidth:  a.rect.Width,
 				ContentHeight: a.rect.Height,
-				Visible:       a.visible,
+				Visible:       a.visible && len(a.above) == 0, // nobody knows how wide the images are
 				LinesScrolled: a.term.LinesScrolled(),
 				ScrollOffset:  a.scrollOffset,
 				IsAltScreen:   a.term.IsAltScreen(),

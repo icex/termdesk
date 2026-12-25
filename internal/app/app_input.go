@@ -33,13 +33,9 @@ func (m Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	// Quake dropdown terminal — global hotkey, works in all modes
 	if key == m.keybindings.QuakeTerminal {
+		m.prefixPending = false // the next key is for the program
 		cmd := m.toggleQuakeTerminal()
 		return m, cmd
-	}
-	// Discard all keys while quake is animating to prevent
-	// stale prefixPending state from triggering unintended actions.
-	if m.quakeVisible && m.quakeAnimating() && m.inputMode == ModeTerminal {
-		return m, nil
 	}
 	// Explicit text paste keys must not reach child apps as image-paste or
 	// insert keys. Ctrl+V stays owned by the app (e.g. Vim visual block).
@@ -519,7 +515,7 @@ func (m Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	// When quake is visible in Terminal mode, forward keys to quake terminal
 	// (like handleTerminalModeKey but using quakeTerminal instead of focused window)
-	if m.quakeVisible && m.quakeTerminal != nil && !m.quakeAnimating() && m.inputMode == ModeTerminal {
+	if m.quakeVisible && m.quakeTerminal != nil && m.inputMode == ModeTerminal {
 		// Prefix key → enter prefix pending state
 		if key == m.keybindings.Prefix && !m.prefixPending {
 			m.prefixPending = true

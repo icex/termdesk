@@ -171,6 +171,36 @@ func TestQuakeKeepsTheModeOfTheWindows(t *testing.T) {
 	}
 }
 
+// Nobody waits for the end of the animation before typing.
+func TestTypingWhileQuakeOpens(t *testing.T) {
+	toggle := tea.Key{Code: '`', Mod: tea.ModCtrl}
+	for name, keys := range map[string][]tea.Key{
+		"toggle":            {toggle},
+		"prefix and toggle": {{Code: 'a', Mod: tea.ModCtrl}, toggle},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := clipboardModel(t)
+			m.animationsOn = true
+			quake, err := terminal.New("/bin/cat", nil, m.width, m.quakeFullHeight()-1, 0, 0, t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			run(t, quake)
+			m.quakeTerminal, m.terminals[quakeTermID] = quake, quake
+			m = pressKeys(m, keys...)
+			if !m.quakeAnimating() {
+				t.Fatal("there is no animation")
+			}
+			windows := m.wm.Count()
+			m = typeKeys(m, "now")
+			waitForText(t, quake, "now")
+			if m.wm.Count() != windows {
+				t.Error("n has opened a window")
+			}
+		})
+	}
+}
+
 func TestQuakeScrollback(t *testing.T) {
 	toggle := tea.KeyPressMsg(tea.Key{Code: '`', Mod: tea.ModCtrl})
 	inQuake := tea.Mouse{X: 20, Y: 5}

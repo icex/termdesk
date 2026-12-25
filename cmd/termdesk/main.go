@@ -182,8 +182,12 @@ func inputOptions(tty *os.File, r *restarts) []tea.ProgramOption {
 	return []tea.ProgramOption{
 		tea.WithInput(in),
 		tea.WithFilter(func(m tea.Model, msg tea.Msg) tea.Msg {
-			if paste, ok := msg.(tea.PasteMsg); ok {
-				return tea.PasteMsg{Content: in.Text(paste.Content)}
+			switch msg := msg.(type) {
+			case tea.PasteMsg:
+				return tea.PasteMsg{Content: in.Text(msg.Content)}
+			case tea.ClipboardMsg:
+				msg.Content = in.Text(msg.Content)
+				return msg
 			}
 			return r.filter(m, msg)
 		}),

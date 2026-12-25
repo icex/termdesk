@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"encoding/base64"
 	"os"
 	"regexp"
 	"slices"
@@ -24,8 +25,8 @@ var inputEnd = ansi.ReportMode(InputEnd, ansi.ModeNotRecognized)
 const keyTimeout = 2 * uv.DefaultEscTimeout
 
 // Input is the input of the app. The decoder of Bubble Tea gets a single character in
-// place of the text of a paste. It is a file, because Bubble Tea sets the mode of the
-// terminal, and waits for it before each read.
+// place of the text of a paste, or of the clipboard. It is a file, because Bubble Tea
+// sets the mode of the terminal, and waits for it before each read.
 type Input struct {
 	*os.File
 	pastes pasteFilter
@@ -46,8 +47,8 @@ func (in *Input) Read(p []byte) (int, error) {
 	return copy(p, in.pastes.filter(input[:n])), err
 }
 
-// Text returns the text of a paste from what the decoder has made of it. That is more
-// than a character if the paste has begun with a mark that only the decoder knows.
+// Text returns a text from what the decoder has made of it. That is more than a
+// character if a paste has begun with a mark that only the decoder knows.
 func (in *Input) Text(content string) string {
 	for i, char := range content {
 		if text, ok := in.texts.LoadAndDelete(char); ok {
@@ -60,15 +61,25 @@ func (in *Input) Text(content string) string {
 // pasteFilter takes the text of pastes out of the input. The decoder would take it for
 // typed input: it drops escape sequences, and one that does not end takes the end mark
 // along, so that everything typed later belongs to the paste.
+//
+// The same goes for the clipboard, if the terminal answers with it. The decoder begins
+// anew with each piece of such an answer, and takes the rest of it for keys when nothing
+// comes for 50 ms.
 type pasteFilter struct {
 	pasting bool
+	answer  bool      // the clipboard is on its way
 	matched int       // how much of the next mark has come
 	last    time.Time // when the last input came
-	text    []byte    // of the paste that has begun, with the end mark
+	text    []byte    // of the paste that has begun, with the end mark, or the answer
 	texts   *sync.Map // of the others by their character; nil if nobody needs them
 	count   rune
 	before  byte // the last one of the typed input
 }
+
+const (
+	answerStart  = "\x1b]52;"
+	answerCancel = "\x18"
+)
 
 // filter returns the next piece of input as the decoder gets it.
 func (f *pasteFilter) filter(input []byte) []byte {
@@ -79,12 +90,37 @@ func (f *pasteFilter) filter(input []byte) []byte {
 		f.matched = 0
 	}
 	f.last = time.Now()
-	if f.texts == nil { // only a report at the end of the text matters
+	if f.texts == nil { // only what may be a report or the end of the text matters
 		f.text = f.text[max(0, len(f.text)-longestReport):]
 	}
 	out := make([]byte, 0, len(input)+16)
 	report := 0 // where the position in an old mouse report begins
-	for i, b := range input {
+	for i := 0; i < len(input); i++ {
+		b := input[i]
+		if b == ansi.ESC && !f.pasting && bytes.HasPrefix(input[i:], []byte(answerStart)) {
+			f.answer, f.matched, f.text, f.before = true, 0, nil, 0
+			i += len(answerStart) - 1
+			continue
+		}
+		if f.answer {
+			end := b == ansi.BEL || b == ansi.ST || b == '\\' && f.before == ansi.ESC
+			if !end && f.before != ansi.ESC && b != ansi.CAN && b != ansi.SUB {
+				f.text = append(f.text, b)
+				f.before = b
+				continue
+			}
+			f.answer = false
+			if end {
+				out = append(out, f.answered()...)
+			}
+			if end || f.before != ansi.ESC {
+				f.text, f.before = nil, 0
+				continue
+			}
+			// Something else has begun instead of its end.
+			f.text, f.matched = nil, 1
+			out = append(out, ansi.ESC)
+		}
 		mark := ansi.BracketedPasteStart
 		if !f.pasting {
 			// The decoder holds back an Alt key as long as there is more input, so one that
@@ -154,14 +190,29 @@ func (f *pasteFilter) dropReport() bool {
 // character that stands for it. The start mark comes once more, because the decoder has
 // missed the first one if that came too slowly or ended something else.
 func (f *pasteFilter) replaced() string {
-	f.count = (f.count + 1) % 1000 // the app does not read that many pastes ahead
+	text := strings.TrimSuffix(string(f.text), ansi.BracketedPasteEnd)
+	f.text = nil
+	return ansi.BracketedPasteStart + f.keep(strings.ToValidUTF8(text, "")) + ansi.BracketedPasteEnd
+}
+
+// answered does the same with an answer.
+func (f *pasteFilter) answered() string {
+	selection, text, _ := strings.Cut(strings.TrimSuffix(string(f.text), "\x1b"), ";")
+	if decoded, err := base64.StdEncoding.DecodeString(text); err == nil {
+		text = string(decoded)
+	}
+	char := base64.StdEncoding.EncodeToString([]byte(f.keep(text)))
+	return answerStart + selection[:min(len(selection), 1)] + ";" + char + "\a"
+}
+
+// keep keeps a text for the app and returns the character that stands for it.
+func (f *pasteFilter) keep(text string) string {
+	f.count = (f.count + 1) % 1000 // the app does not read that many ahead
 	char := '\U00100000' + f.count // from an area for private use
 	if f.texts != nil {
-		text := strings.TrimSuffix(string(f.text), ansi.BracketedPasteEnd)
-		f.texts.Store(char, strings.ToValidUTF8(text, ""))
+		f.texts.Store(char, text)
 	}
-	f.text = nil
-	return ansi.BracketedPasteStart + string(char) + ansi.BracketedPasteEnd
+	return string(char)
 }
 
 // inputStream follows the input of the app, to tell where another app can go on with
@@ -186,14 +237,14 @@ func (in *inputStream) inPaste() bool {
 	return in.pastes.pasting || in.pasting
 }
 
-// torn tells whether the input has just stopped within a key, a character or the end
-// mark of a paste.
+// torn tells whether the input has just stopped within a key, a character, the
+// clipboard or the end mark of a paste.
 func (in *inputStream) torn() bool {
 	late := time.Since(in.pastes.last) > keyTimeout
 	if late {
 		in.scan(true)
 	}
-	return len(in.rest) > 0 || in.pastes.pasting && in.pastes.matched > 0 && !late
+	return len(in.rest) > 0 || in.pastes.answer || in.pastes.pasting && in.pastes.matched > 0 && !late
 }
 
 // scan takes in what is complete, or everything if the rest of it has not come in

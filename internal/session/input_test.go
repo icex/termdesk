@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"maps"
@@ -45,6 +46,10 @@ func TestInputStream(t *testing.T) {
 		{"second paste", "\x1b[200~1\x1b[201~\x1b[200~2", true, false},
 		{"half a paste with an unfinished title", "\x1b[200~\x1b]0;t", true, false},
 		{"typed after such a paste", "\x1b[200~\x1b]0;t\x1b[201~k", false, false},
+		{"clipboard", "\x1b]52;c;dGV4dA==\x1b\\", false, false},
+		{"half a clipboard", "\x1b]52;c;dGV4", false, true},
+		{"clipboard that stops inside of its end", "\x1b]52;c;dGV4dA==\x1b", false, true},
+		{"cancelled clipboard", "\x1b]52;c;dGV4\x18", false, false},
 		{"half a paste with a mark that only the decoder knows", "\x1b[200;1~text", true, false},
 		{"typed after such a paste", "\x1b[200;1~text\x1b[201;1~k", false, false},
 	} {
@@ -178,6 +183,9 @@ func readEvents(t *testing.T, in *Input, r io.Reader) (events []uv.Event) {
 			continue // the app does not use them
 		case uv.PasteEvent:
 			event = uv.PasteEvent{Content: in.Text(e.Content)}
+		case uv.ClipboardEvent:
+			e.Content = in.Text(e.Content)
+			event = e
 		}
 		events = append(events, event)
 	}
@@ -196,6 +204,8 @@ func describe(events []uv.Event) string {
 			all = append(all, event.String())
 		case uv.PasteEvent:
 			all = append(all, fmt.Sprintf("paste%q", event.Content))
+		case uv.ClipboardEvent:
+			all = append(all, fmt.Sprintf("%c%q", event.Selection, event.Content))
 		default:
 			all = append(all, fmt.Sprintf("%#v", event))
 		}
@@ -437,6 +447,64 @@ func TestReportsWithinPaste(t *testing.T) {
 	}
 }
 
+// withinAnswerStart tells whether a cut is where the app cannot know yet that an answer
+// begins: it may be Alt+].
+func withinAnswerStart(input string, cut int) bool {
+	for n := 1; n < len(answerStart); n++ {
+		if strings.HasSuffix(input[:cut], answerStart[:n]) && strings.HasPrefix(input[cut:], answerStart[n:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// The terminal answers with its clipboard. The answer can be long, and on a slow
+// connection it comes in pieces, which must not pass for typed keys.
+func TestClipboardArrivesWhole(t *testing.T) {
+	const begins, text = answerStart, "one\r\ntwo é"
+	coded := base64.StdEncoding.EncodeToString([]byte(text))
+	for _, tt := range []struct{ input, want string }{
+		{begins + "c;" + coded + "\x1b\\k", `c"one\r\ntwo é" k`},
+		{begins + "p;" + coded + "\ak\x1b[A", `p"one\r\ntwo é" k up`},
+		{begins + "c;\x1b\\k", `c"" k`},
+		{begins + "c;QQ==\a" + begins + "c;Qg==\a", `c"A" c"B"`},
+		{begins + "c;" + coded[:8] + "\r\n" + coded[8:] + "\ak", `c"one\r\ntwo é" k`},
+		// It has been broken off.
+		{begins + "c;" + coded[:6] + "\x18k", `k`},
+		{begins + "c;" + coded[:6] + "\x1b[Ak", `up k`},
+		{begins + "c;" + coded[:6] + "\x1b[200~x\x1b[201~k", `paste"x" k`},
+		{begins + "c;" + coded[:6] + begins + "c;QQ==\ak", `c"A" k`},
+		// The text of a paste is no answer.
+		{"\x1b[200~" + begins + "c;QQ==\a\x1b[201~k", `paste"\x1b]52;c;QQ==\a" k`},
+	} {
+		middle := strings.Index(tt.input, begins) + len(begins) + 4
+		for split := range len(tt.input) {
+			for _, piece := range []string{"", pause} {
+				if withinAnswerStart(tt.input, split) || piece == pause && split != middle {
+					continue
+				}
+				if got := describe(appEvents(t, tt.input[:split], piece, tt.input[split:])); got != tt.want {
+					t.Errorf("%q, split at %d, pause %v:\n got %s\nwant %s", tt.input, split, piece == pause, got, tt.want)
+				}
+			}
+		}
+	}
+
+	long := strings.Repeat("a line of text\r", 3<<20/15)
+	var input []string
+	for piece := range slices.Chunk([]byte(begins+"c;"+base64.StdEncoding.EncodeToString([]byte(long))+"\a"), 2000) { // as much as one read gets
+		input = append(input, string(piece))
+	}
+	start := time.Now()
+	got := decode(t, false, append(input, "k", pause))
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("%d MB took %v", len(long)>>20, took)
+	}
+	if len(got) != 2 || got[0] != (uv.ClipboardEvent{Content: long, Selection: 'c'}) {
+		t.Errorf("%d events: %.200s", len(got), describe(got))
+	}
+}
+
 // A paste can be as long as the user likes, and nothing of it stays in the reader.
 func TestHugePastes(t *testing.T) {
 	r, keyboard, err := os.Pipe()
@@ -549,9 +617,12 @@ func TestNoise(t *testing.T) {
 
 // The rest of a paste never comes when the client is gone. Whatever it has sent, the
 // keys of the next one are keys.
-func TestPasteOfLostClientEnds(t *testing.T) {
-	const input = "a\x1b[200~one\x1b]0;two\x1b[201 \x90\x1b[201~b"
+func TestInputOfLostClientEnds(t *testing.T) {
+	const input = "a\x1b[200~one\x1b]0;two\x1b[201 \x90\x1b[201~b\x1b]52;c;b25lIHR3bw==\x1b\\b"
 	for cut := range len(input) + 1 {
+		if withinAnswerStart(input, cut) {
+			continue
+		}
 		tty, ptmx, err := os.Pipe()
 		if err != nil {
 			t.Fatal(err)

@@ -262,6 +262,8 @@ func (h history) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.PasteMsg:
 		*h.got = append(*h.got, msg.Content)
+	case tea.ClipboardMsg:
+		*h.got = append(*h.got, fmt.Sprintf("%c %s", msg.Selection, msg.Content))
 	case tea.ModeReportMsg:
 		*h.got = append(*h.got, "a report")
 	case app.RestartMsg:
@@ -314,7 +316,7 @@ func TestPastesInProgram(t *testing.T) {
 	go func() {
 		for _, typed := range []string{
 			"a\x1b[200~\x1b]0;title", "\x1b[201~b", "\x1b[200~\x1b[201~0\x1b[200~\x90\x1b[20", "1~1",
-			"\x1b\x1b[200~" + huge + "\x1b[201~q",
+			"\x1b\x1b[200~" + huge + "\x1b[201~", "\x1b]52;p;Y2xpcGJvYXJk\x1b\\q",
 		} {
 			io.WriteString(keyboard, typed)
 			time.Sleep(10 * time.Millisecond)
@@ -327,7 +329,7 @@ func TestPastesInProgram(t *testing.T) {
 	if _, err := p.Run(); err != nil {
 		t.Error(err)
 	}
-	if want := []string{"a", "\x1b]0;title", "b", "", "0", "", "1", "esc", huge, "q"}; !slices.Equal(got, want) {
+	if want := []string{"a", "\x1b]0;title", "b", "", "0", "", "1", "esc", huge, "p clipboard", "q"}; !slices.Equal(got, want) {
 		t.Errorf("got %.300q", got)
 	}
 }

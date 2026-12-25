@@ -360,7 +360,7 @@ func (s *Server) handleClient(conn net.Conn) {
 		typ, payload, err := ReadMsg(conn)
 		if err != nil {
 			s.disconnectIfCurrent(conn)
-			s.endPaste()
+			s.endInput()
 			return
 		}
 
@@ -390,7 +390,7 @@ func (s *Server) handleClient(conn net.Conn) {
 
 		case MsgDetach:
 			s.disconnectIfCurrent(conn)
-			s.endPaste()
+			s.endInput()
 			return
 
 		case MsgRestart:
@@ -401,15 +401,19 @@ func (s *Server) handleClient(conn net.Conn) {
 	}
 }
 
-// endPaste ends a paste of a client that is gone. For the app everything else would
-// be a part of it, whoever types it.
-func (s *Server) endPaste() {
+// endInput ends a paste of a client that is gone, or the answer of its terminal. For the
+// app everything else would be a part of it, whoever types it.
+func (s *Server) endInput() {
 	s.ptyMu.Lock()
 	defer s.ptyMu.Unlock()
+	end := ""
 	if s.input.inPaste() {
-		s.ptmx.WriteString(ansi.BracketedPasteEnd)
-		s.input.track([]byte(ansi.BracketedPasteEnd))
+		end = ansi.BracketedPasteEnd
+	} else if s.input.pastes.answer {
+		end = answerCancel
 	}
+	s.ptmx.WriteString(end)
+	s.input.track([]byte(end))
 }
 
 // disconnectClient closes the currently-connected client and clears s.client.

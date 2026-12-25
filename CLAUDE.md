@@ -52,6 +52,7 @@ internal/
   appmanifest/      TOML app manifests + registry
   contextmenu/      right-click menus
   tour/             first-launch tour
+  ttyprobe/         asks the terminal what it can do, keeps what is typed meanwhile
   textwidth/        splits, measures and cuts text in screen columns
   tomlval/          reads and writes values of hand-written TOML files
   vtfix/            corrections to the VT emulator
@@ -115,6 +116,26 @@ Everything that `View()` calls must cope with a screen of one cell
 
 - `sendKey()` is the only path for keys from the user to a program (windows, panes,
   quake, synchronized panes). Text sent with `Terminal.SendText` keeps its order.
+- The app reads its input through `session.Input`. Its `pasteFilter` takes out the texts of
+  pastes, and of the clipboard if the terminal answers with it (OSC 52), and gives the
+  decoder of Bubble Tea a private character for each. The filter in `inputOptions()` puts
+  the text back into the message. The decoder would read a paste like typed input: it drops
+  sequences, and an unfinished one (`ESC ]0;`) takes the end mark and everything typed later
+  along. And if an answer pauses for 50 ms, it takes the rest for keys.
+- `Input.Read` reads the terminal once and may keep back nothing but such a text: Bubble Tea
+  waits for the descriptor before each read, so the rest would only come with the next key.
+- The rest of a start mark completes it, however late it comes. iTerm2 sends mouse and focus
+  reports within a long paste: `dropReport()` takes them out. An answer ends at a character
+  that it cannot contain, or when nothing comes for 5 s (`answerTimeout`). Until then
+  `ClipboardTimeoutMsg.Arriving` makes the model wait.
+- A shell without its first prompt runs the lines of a paste. So a paste with line breaks
+  waits in `Model.typedEarly` until the program has asked for marks around pastes or is 2 s
+  old (`Terminal.Starting()`), and so do all keys and mouse events after it.
+- Pasted text can contain anything. `Terminal.Paste` removes every ESC, with bracketed
+  paste and without. Whatever shows such a text needs `oneLine()` or the like.
+- `Terminal.Paste` writes to the queue directly and first waits until the keys before it
+  are through `inputForwardLoop`. Anything else that must stay behind keys needs
+  `SendText` or the same wait.
 - The terminal whose program got a mouse press gets the whole drag and the release,
   wherever the pointer is by then. Shift + drag selects text instead.
 - While `hasActiveOverlay()` is true nothing below an overlay sees the mouse. The
@@ -138,11 +159,32 @@ Everything that `View()` calls must cope with a screen of one cell
 - Client picks one of two read loops at attach time based on a DECRQM probe
   (`probeSync2026()`):
   - Mode-2026 terminals (iTerm2, kitty, WezTerm): `clientReadLoopSync` — 8ms tick,
-    strips per-frame sync markers, wraps coalesced data in one sync block.
+    passes the frames on with their sync markers.
   - Everyone else (Termux, plain xterm, …): `clientReadLoopBasic` — rate-limited
     using the sync markers as frame boundaries, 30ms min interval (~33fps cap).
 - Server injects a DECRQM reply after child start so BT enables sync wrapping
   even when `SSH_TTY` is set.
+- Every question to the terminal goes through `ttyprobe.Ask`. It cuts the answer out of
+  the input and keeps the rest, which `clientWriteLoop` sends first. The pattern must
+  match the whole answer and, if possible, nothing that a key sends. Late answers are
+  dropped for 5 s after the last question: `ESC[1;2R` is a cursor position and Shift+F3.
+- What the user types after starting termdesk is for the session. So `Attach(name, start)`
+  makes the terminal raw and switches on the marks of pastes first, then starts the server
+  (`start`), connects, and asks the terminal. An error must undo both.
+- The server sets the input side of the app's PTY raw before the app starts, or a Ctrl+C
+  typed early would end the app. The output side stays cooked, for crash reports.
+- What is typed after a detach, or after the end of the session, belongs to the shell. So
+  the client also watches the connection while it waits for input, and does not read on once
+  it is closed. It ends the write loop first, then the connection and the read loop, and
+  resets the terminal. It only reads and drops the rest of a paste or clipboard answer that
+  the session has got in part (`dropRest`, until nothing comes for 2 s): the shell would run
+  its lines. For that, `clientWriteLoop` tracks input before it sends it.
+- Detach in the menu waits for the release of the button (`detachOnRelease`), or the shell
+  gets its report.
+- `endInput()` ends a paste for the app if the client is gone, or it would never end.
+- `stillRuns()` is only for the last message of the client. A killed server leaves its files
+  behind for a moment, and looks like one that is just executing another build: a zombie, or
+  without arguments. So neither is a reason to remove the files.
 - `Attach()` records the client's `WAYLAND_DISPLAY`/`DISPLAY`/`XAUTHORITY` in
   `<session>.env` next to the socket, and `buildChildEnv()` applies it to new
   panes. Without it a session created over SSH has no display, so Ctrl+V in Claude
@@ -170,20 +212,28 @@ inherited.
   (`holdInput`), but never within a key or a paste, and refuses if a paste does not end.
   Bubble Tea reads ahead: the restart begins only when the app gets the report of the
   mode `session.InputEnd`, which the server writes behind the last input
-  (`restarts.filter`). `inputStream` uses the decoder of the app, to agree with it on
-  where a key ends.
+  (`restarts.filter`). `inputStream` uses the paste filter and the decoder of the app, to
+  agree with it on where a key or a paste ends: ask `inPaste()` and `torn()`.
 - The client leaves between two keys and gives its successor the terminal as it is: raw,
   in the modes of the app. Don't reset or probe the terminal in between, bracketed paste
   must stay on. `termModes.replay()` therefore also sends what the app has switched off.
+  If it leaves within a paste, it says so in `handover.Client.Pasting`.
 - What is not in `handover.App` or `handover.Terminal` is lost in a restart. New state of
   a model or a terminal that must survive needs a field there, in the capture and in the
   restore. Fields of `window.Window` come along by themselves.
+- `handover.App.Dock` is only for builds that do not know `Window.Order`. It can go with
+  the next bump of `handover.Version`.
+- The check runs `New()`, `NewResumed()` and `View()` while the old app still runs.
+  Whatever changes files or starts programs belongs into `Init()`, which only Bubble Tea
+  calls. `perf.log` is opened there: it goes on after a restart in place, any other start
+  begins a new one.
 - Bump `handover.Version` when the format changes: a field gets another name or meaning,
   or its zero value would be misread. gob skips fields that one side does not know, so a
   plain new field needs no bump. Builds with different versions refuse each other, and
   the session needs one normal restart.
-- `vtstate` reads private fields of `cvt` with reflection. After an update of `cvt` run
-  its tests: with other fields every restart is refused.
+- `vtstate` and `vtfix/wrap.go` use private fields of `cvt` with reflection. After an
+  update of `cvt` run their tests: with other fields every restart is refused, and the
+  corrections of the pending wrap are missing.
 - Output that arrives meanwhile waits in the PTY. Pausing interrupts reads with a
   deadline, so PTYs must stay non-blocking (`fileutil.Pollable`): never call `Fd()` on
   them, use `SyscallConn()`.
@@ -212,6 +262,23 @@ inherited.
   (e.g. phone attaches, then desktop reattaches to the same session).
 - Anything that places a window freely (move, resize, tile, cascade, drag) must call
   `unpin()` / clear `Snap`, or the next resize snaps it back.
+- Tiles and halves are at least 20 columns wide and as high as title bar, one content row
+  and border (`placeTile()`, `Window.minHeight()`). Where they don't fit side by side they
+  overlap evenly. `Enlarge()` corrects what older versions have saved without any space.
+- `Manager.Windows()` is the z-order, back to front. `Window.ZIndex` is the history of the
+  focus (`byUse()`): it decides which window gets the focus after another one is closed or
+  minimized, and in quick switching. `FocusWindow()` changes both, a layout only the z-order.
+- `TileAll` / `TileColumns` / `TileRows` change the z-order when tiles overlap
+  (`stackTiles()`): the focused tile on top, something of each other one visible. They do it
+  in the slice they get, so pass `Manager.Windows()` itself, never a copy. In tiling mode
+  `Update()` calls `Uncover()` after each change of the focus, which does the same if a tile
+  has disappeared.
+- Tiles are in the order of the dock (`Window.Order`), and so is Tab. In tiling mode a swap
+  exchanges the numbers of both windows, and `PlaceNextTo()` puts a new one beside the
+  focused one: a change of the rects alone would be gone with the next layout. Cascade goes
+  by the z-order, or the windows would cover each other's title bars.
+- Windows of a fixed size (games) shrink with the screen. `FullWidth` and `FullHeight` keep
+  the size that they get back.
 - Compact mode (`Manager.Compact()`, screen < 80×20): every resizable window is
   auto-maximized; leaving compact restores them. Maximize on an auto-maximized window
   promotes it to a real maximize so it stays full-size on the bigger screen.
@@ -236,6 +303,15 @@ inherited.
 - Two zones: launcher shortcuts (left) and window list (right, after Expose).
 - Shortcuts always launch via `focusOrLaunchApp()` — Terminal opens new, others focus existing.
 - Window list shows running/minimized windows as title-only entries (no icon).
+- It is in the order in which the windows were opened: `Window.Order`, read with
+  `Manager.InOrder()`. `AddWindow()` and `SetWindows()` number the windows that have none.
+  `Manager.Windows()` is the z-order, which changes with each focus: never count windows
+  for the user with it.
+- Dock, number keys and exposé count the same list, `dockWindows()`. Exposé does not show
+  minimized windows but keeps their numbers free; with a filter the numbers count the
+  matches (`exposeWindows()`).
+- A minimized window has the focus only while its menu in the dock is open. `Update()`
+  then moves it on with `FocusNextVisible()`.
 - `MinimizeToDock` config controls whether minimized windows show up.
 - `BaseItems` keeps the original items so we can rebuild after `hideDockApps` toggles.
 - Project-specific entries come from `.termdesk.toml` `[[dock]]` (optional `position`).
@@ -281,7 +357,10 @@ Three protocols, all optional and detected at startup:
 
 Image positions count from `Terminal.LinesScrolled()`, which never stops growing;
 `ScrollbackLen()` stops at the size of the history. `Model.imageAreas()` knows where
-each window or pane is. Moving a window over drawn pixels needs `tea.ClearScreen`.
+each window or pane is, and which windows cover a part of it (`above`). Kitty images know
+their size, so only those that are covered are hidden. Sixel and iTerm2 images don't, so all
+images of such a window are. `Update()` refreshes them after each message that has changed
+the layout (`windowLayoutKey()`). Moving a window over drawn pixels needs `tea.ClearScreen`.
 
 Cursor advancement after an image must use newlines (`\n`), not CUD (`\x1b[NB`) —
 CUD stops at the bottom margin without scrolling, and we need text to move up
@@ -305,6 +384,11 @@ clients should negotiate direct transmission. Images and partial APCs are bounde
 - Project auto-start: `.termdesk.toml` with `[[autostart]]` and `[[dock]]` sections.
 - Auto-start dedupes by command name and fires in a separate Update cycle
   (`AutoStartMsg`) after workspace restore.
+- `order` in the file is the place of a window in the dock. Windows without it get their
+  numbers in z-order.
+- Keys and pastes that arrive before the workspace is restored and auto-start has run wait
+  in `Model.typedEarly`, too: on the empty desktop, letters are window-management keys. A new
+  message type for user input belongs into that switch in `handleUpdate()`.
 - Switching keeps the old workspace running in `backgroundWorkspaces`. A
   `PtyClosedMsg` of one of its terminals is kept there and replayed on resume.
 
@@ -358,7 +442,8 @@ clients should negotiate direct transmission. Images and partial APCs are bounde
   over ssh, tmux, nvim with `clipboard=osc52`) silently does nothing. The wallpaper
   terminal is deliberately excluded.
 - `internal/vtfix` holds every correction to `cvt`; call `vtfix.Install` on each
-  emulator fed by child output. Without it (all still true in cvt v1.1.0):
+  emulator fed by child output, and pass that output through `vtfix.ControlsFirst` and
+  `vtfix.WholeCharacters`. Without them (all still true in cvt v1.1.0):
   - REP (`CSI n b`) only remembers single-byte characters, so `─` + REP repeated
     the last ASCII letter (`─eeeee` rules in Claude Code).
   - During synchronized output (mode 2026) `CellAt`/`CursorPosition` return the
@@ -372,6 +457,33 @@ clients should negotiate direct transmission. Images and partial APCs are bounde
     `vtfix.SendKey`.
   - `CSI 3 J` erases only the emulator's own scrollback, not the ring in
     `history.go`, and `CSI 2 J` saves the screen to it, even right after `CSI 3 J`.
+  - A control character in the middle of a sequence overwrites the command of the parser:
+    `CSI 2 BS D` becomes `CSI L`. No handler can correct that, so `ControlsFirst` puts it
+    in front of the sequence. For that, `holdIncomplete()` keeps an unfinished escape or
+    CSI sequence (up to 1 KB) in `heldTail`: the emulator only gets whole ones.
+  - A broken UTF-8 character (Latin-1 output) swallows the next one to three bytes, also
+    line breaks and ESC. The bytes 80–9F are executed as controls: 9D, a letter in
+    Windows-1250, begins a string and swallows the text behind it. `WholeCharacters` puts
+    U+FFFD in their place, as other terminals do, except for 9C and for 90 before a sixel
+    image.
+  - The pending wrap after a full row outlives IL, DL, ICH, DCH, ED, EL 1/2 and `ESC M`, so
+    that the next character is a row too low, and IL and DL move the cursor down by the top
+    margin. The state is the private field `atPhantom`, which `installWrap` changes by
+    reflection. `TestWrapEnds` and `TestWrapStays` list what xterm does.
+- The decoder of ultraviolet, corrected in `pasteFilter` (`session/input.go`):
+  - It panics on `\x9bM` and exactly three more bytes at the end of a read, and that ends
+    the app. Sequences without a meaning go behind the M, not to the end of the read: a
+    character can end with 0x9B (`ěMa漢`), and the read may stop within the next one.
+  - It waits 50 ms after `ESC x` (Alt+x), and begins again with all other input, so a held
+    Alt key had no effect until its release. A second ESC makes it the same key, but longer
+    than what the decoder waits for. Not for characters that begin or end a sequence, and
+    not across two reads: Escape and a later key are two keys.
+- `PtySession.Close()` hangs up the shell and closes the PTY only when that has ended, or
+  after 150 ms. A shell that first sees the end of its input exits without passing the hangup
+  on, and its background jobs run for ever.
+- The viewer of the clipboard history reads the text from a temporary file. It can be a
+  password: `removeViewedText()` deletes it with the window. New ways to remove a window must
+  call it.
 - The emulator answers queries (DA1, `CSI ? u`, …) through an unbuffered pipe
   while its lock is held. An emulator that nobody reads from hangs forever on the
   first query, so never feed one untrusted or child output without a reader.
@@ -411,9 +523,25 @@ go test ./internal/workspace/ -v
 - `TestMain` in `internal/app` gives the tests an empty home directory and `/bin/sh`.
   With the user's own shell, every test window started a login shell with all its
   plugins, enough of them to hit the process limit of the desktop session.
+  Settings cannot be saved there, or each test would change them for those after it: one
+  that needs saved settings sets `TERMDESK_CONFIG_PATH` to a file of its own.
+  Programs that tests start (`less`, `htop`, …) have stand-ins there. Don't click on an entry
+  of the launcher: it starts a program of the user, with the home directory of the test.
 - Close-animation tests must call the `completeAnimations()` helper to drain
   the spring scheduler.
 - Workspace tests use `t.TempDir()` for isolation.
+- A model from `New()` holds keys until `WorkspaceRestoreMsg`: use `setupReadyModel()`, or
+  set `workspaceRestorePending = false`.
+- `TestCopyModeHelp` uses each key that the Copy tab of the help and the README name, and
+  compares the effect with the description, in both directions. A new kind of effect needs
+  words in `effectInCopyMode()` and in the list `effects`.
+- `appEvents` (`session/input_test.go`) runs the real input path of the app, one read for
+  each piece of input. `startAttach()` takes what the terminal sends when the client asks
+  for mode 2026. In `scripts/test-e2e.py`, `Client(answers=ANSWERS)` is a terminal that
+  answers everything.
+- Sockets of tests go into `shortTempDir()`: on macOS their path has room for 103 bytes, and
+  `TMPDIR` is long. And a pipe holds only 8 KB if the user has many of them open, so read
+  from it while the test writes.
 - Each emulator holds a 4 MB parser buffer until it is garbage collected. Close
   terminals in loops and drop the references (`t.Cleanup` keeps them), and run the
   tests under a memory limit:
@@ -431,6 +559,9 @@ go test ./internal/workspace/ -v
 3. Case in `parseKeybinding()`.
 4. Save path in `SaveUserConfig()` (skip if equal to default).
 5. Handler in the appropriate `Update()` branch in `app.go`.
+
+After the prefix, the keys in `prefixKeys` belong to `handlePrefixAction()` itself, whatever
+they are configured for. The help leaves out what they hide.
 
 ## Persistence and trust
 

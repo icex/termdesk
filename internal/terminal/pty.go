@@ -96,16 +96,21 @@ func (p *PtySession) Resize(rows, cols uint16) error {
 	})
 }
 
-// Close terminates the PTY session. Closing the terminal sends the program a
-// hangup, which a shell passes on to its background jobs, so it is killed only
-// if it ignores that. Shells and editors exit within milliseconds.
+// Close terminates the PTY session. It sends the program a hangup, which a shell passes on
+// to its background jobs, and kills it only if it ignores that. Shells and editors exit
+// within milliseconds. The file is closed after that: a shell that sees the end of its input
+// first exits as usual, and a second hangup, from the kernel, ends bash while it passes on
+// the first one. The jobs would go on in both cases.
 func (p *PtySession) Close() error {
-	_ = p.file.Close()
 	if p.proc != nil {
+		_ = p.proc.Signal(syscall.SIGHUP)
+		end := time.AfterFunc(150*time.Millisecond, func() { _ = p.file.Close() })
 		kill := time.AfterFunc(250*time.Millisecond, func() { _ = p.proc.Kill() })
 		_, _ = p.proc.Wait()
+		end.Stop()
 		kill.Stop()
 	}
+	_ = p.file.Close()
 	return nil
 }
 

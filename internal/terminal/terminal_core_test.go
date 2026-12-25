@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"os"
@@ -199,6 +200,27 @@ func TestCloseHangsUpBackgroundJobs(t *testing.T) {
 	waitFor(t, "the background job", func() bool { return strings.Contains(tr.CaptureBufferText(), "job 42 runs") })
 	tr.Close()
 	waitFor(t, "the background job to be hung up", func() bool { return fileExists(hangup) })
+}
+
+// A shell that sees the end of its input before the hangup exits as usual, and leaves its
+// background jobs running. So the terminal has to last until the program is done with the
+// hangup.
+func TestTerminalLastsUntilHangupIsHandled(t *testing.T) {
+	handled := filepath.Join(t.TempDir(), "handled")
+	p, err := NewPtySession("/bin/sh", []string{"-c", `
+		trap '[ -t 0 ] && : > "$HANDLED"; exit' HUP
+		echo started
+		while :; do sleep 0.01; done`}, 24, 80, 0, 0, "", "HANDLED="+handled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output, err := bufio.NewReader(p).ReadString('\n'); err != nil {
+		t.Fatalf("got %q, %v", output, err)
+	}
+	p.Close()
+	if !fileExists(handled) {
+		t.Error("the terminal was gone before the program could handle the hangup")
+	}
 }
 
 func TestCloseEndsProgramThatIgnoresHangup(t *testing.T) {

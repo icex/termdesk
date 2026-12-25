@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/icex/termdesk/internal/terminal"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
@@ -254,4 +256,90 @@ func TestShowDesktopHidesAllTiles(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Tiles that overlap do not lie above each other in the order in which they were used.
+func TestFocusReturnsToTheWindowUsedBefore(t *testing.T) {
+	alt := func(r rune) tea.Key { return tea.Key{Code: r, Mod: tea.ModAlt} }
+	prefix := tea.Key{Code: 'a', Mod: tea.ModCtrl}
+	for how, keys := range map[string][]tea.Key{
+		"close":           {prefix, letter('w'), letter('y')},
+		"minimize":        {prefix, letter('m')},
+		"previous window": {alt('[')},
+	} {
+		for _, tiling := range []bool{false, true} {
+			for used := range 6 {
+				m := smallDesk(t, 80, 24, 6)
+				m = windowAction(m, "tile_columns")
+				m.tilingMode = tiling
+				want := fmt.Sprintf("w%d", used)
+				m.wm.FocusWindow(want)
+				m.wm.AddWindow(window.NewWindow("new", "new", geometry.Rect{Y: 1, Width: 60, Height: 12}, nil))
+				m = windowAction(m, "tile_columns")
+				m = completeAnimations(pressKeys(m, keys...))
+				if got := focusedTitle(m); got != want {
+					t.Errorf("%s, tiling mode %v: the focus goes to %s, want %s", how, tiling, got, want)
+				}
+				if tiling {
+					checkTiles(t, m, how+", focus on "+want)
+				}
+			}
+		}
+	}
+}
+
+// In tiling mode, some of each tile can be seen, wherever the focus goes.
+func TestFocusHidesNoTile(t *testing.T) {
+	click := func(m Model, w *window.Window) Model {
+		for x := w.Rect.X; x < w.Rect.Right(); x++ {
+			if at := (geometry.Point{X: x, Y: 12}); m.wm.WindowAt(at) == w {
+				m = update(m, tea.MouseClickMsg{X: at.X, Y: at.Y, Button: tea.MouseLeft})
+				return update(m, tea.MouseReleaseMsg{X: at.X, Y: at.Y, Button: tea.MouseLeft})
+			}
+		}
+		return m
+	}
+	alt := func(r rune) func(Model, *window.Window) Model {
+		return func(m Model, _ *window.Window) Model { return pressKeys(m, tea.Key{Code: r, Mod: tea.ModAlt}) }
+	}
+	for how, next := range map[string]func(m Model, w *window.Window) Model{
+		"click":           click,
+		"Tab":             func(m Model, _ *window.Window) Model { return pressKeys(m, tea.Key{Code: tea.KeyTab}) },
+		"next window":     alt(']'),
+		"previous window": alt('['),
+	} {
+		for n := 2; n <= 9; n++ {
+			m := smallDesk(t, 80, 24, n)
+			m.defaultTerminalMode = false
+			m.tilingMode, m.tilingLayout = true, "columns"
+			m.applyTilingLayout()
+			visited := map[string]int{}
+			for i, w := range m.wm.VisibleInOrder() {
+				m = next(m, w)
+				visited[focusedTitle(m)]++
+				checkTiles(t, m, fmt.Sprintf("%d columns, %s, step %d", n, how, i+1))
+			}
+			if len(visited) != n {
+				t.Errorf("%s: %d steps lead to %v", how, n, visited)
+			}
+		}
+	}
+}
+
+func TestNumberKeyShowsWindowOfFixedSize(t *testing.T) {
+	m := smallDesk(t, 120, 24, 3)
+	m.dock.MinimizeToDock = true
+	fixed := m.wm.WindowByID("w0")
+	fixed.Resizable, fixed.Rect = false, geometry.Rect{X: 10, Y: 1, Width: 30, Height: 15}
+	m.tilingMode, m.tilingLayout = true, "columns"
+	m.applyTilingLayout()
+	m.wm.FocusWindow("w0")
+	m = completeAnimations(prefixed(m, letter('m')))
+	for _, number := range "231" {
+		m = completeAnimations(prefixed(m, letter(number)))
+	}
+	if got := focusedTitle(m); got != "w0" {
+		t.Errorf("the key 1 leads to %s", got)
+	}
+	checkTiles(t, m, "a number key")
 }

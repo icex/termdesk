@@ -83,7 +83,7 @@ func (m *Manager) RemoveWindow(id string) {
 		if w.ID == id {
 			m.windows = append(m.windows[:i], m.windows[i+1:]...)
 			if m.focused == id {
-				m.FocusNextVisibleNoRaise("")
+				m.FocusNextVisible("")
 			}
 			return
 		}
@@ -122,61 +122,27 @@ func (m *Manager) FocusWindow(id string) {
 	m.focused = id
 }
 
-// FocusNextVisible focuses the topmost visible, non-minimized window
+// FocusNextVisible focuses the window that was used last and is not minimized,
 // excluding the given ID. If none exist, all windows are unfocused.
 func (m *Manager) FocusNextVisible(excludeID string) {
-	// Unfocus all first
 	for _, w := range m.windows {
 		w.Focused = false
 	}
 	m.focused = ""
-	// Walk back-to-front (topmost = last) to find the best candidate
-	for i := len(m.windows) - 1; i >= 0; i-- {
-		w := m.windows[i]
-		if w.ID != excludeID && w.Visible && !w.Minimized {
+	for _, w := range slices.Backward(m.byUse()) {
+		if w.ID != excludeID {
 			m.FocusWindow(w.ID)
 			return
 		}
 	}
 }
 
-// FocusWindowNoRaise focuses a window without changing z-order.
-func (m *Manager) FocusWindowNoRaise(id string) {
-	found := false
-	for _, w := range m.windows {
-		if w.ID == id {
-			w.Focused = true
-			w.HasNotification = false
-			w.HasBell = false
-			w.HasActivity = false
-			found = true
-		} else {
-			w.Focused = false
-		}
-	}
-	if found {
-		m.focused = id
-	} else {
-		m.focused = ""
-	}
-}
-
-// FocusNextVisibleNoRaise focuses the topmost visible, non-minimized window
-// excluding the given ID, without changing z-order.
-func (m *Manager) FocusNextVisibleNoRaise(excludeID string) {
-	for _, w := range m.windows {
-		w.Focused = false
-	}
-	m.focused = ""
-	for i := len(m.windows) - 1; i >= 0; i-- {
-		w := m.windows[i]
-		if w.ID != excludeID && w.Visible && !w.Minimized {
-			w.Focused = true
-			w.HasNotification = false
-			m.focused = w.ID
-			return
-		}
-	}
+// byUse returns the visible windows, with the one that was used last at the end. The
+// z-order is another one if a layout has changed it.
+func (m *Manager) byUse() []*Window {
+	windows := m.visibleWindows()
+	slices.SortStableFunc(windows, func(a, b *Window) int { return cmp.Compare(a.ZIndex, b.ZIndex) })
+	return windows
 }
 
 // FocusedWindow returns the currently focused window, or nil.
@@ -314,69 +280,32 @@ func (m *Manager) VisibleCount() int {
 	return count
 }
 
-// CycleForward focuses the next window in z-order.
+// CycleForward focuses the window that has not been used for the longest time, so
+// repeating it leads to all of them.
 func (m *Manager) CycleForward() {
-	visible := m.visibleWindows()
-	if len(visible) < 2 {
+	windows := m.byUse()
+	if len(windows) < 2 {
 		return
 	}
-
-	currentIdx := -1
-	for i, w := range visible {
-		if w.ID == m.focused {
-			currentIdx = i
-			break
-		}
-	}
-
-	nextIdx := 0
-	if currentIdx >= 0 {
-		nextIdx = (currentIdx + 1) % len(visible)
-	}
-	m.FocusWindow(visible[nextIdx].ID)
+	next := slices.IndexFunc(windows, func(w *Window) bool { return w.ID == m.focused }) + 1
+	m.FocusWindow(windows[next%len(windows)].ID)
 }
 
-// CycleBackward focuses the previous window in z-order.
-// Sends the current focused window to the bottom of the z-stack,
-// then focuses the new topmost visible window. This ensures full
-// cycling through all windows (FocusWindow brings to top, which
-// would cause oscillation between only 2 windows if used directly).
+// CycleBackward focuses the window that was used before the focused one. That goes to the
+// bottom of the z-order and counts as unused for the longest time, so repeating it leads
+// to all windows.
 func (m *Manager) CycleBackward() {
-	visible := m.visibleWindows()
-	if len(visible) < 2 {
+	focused := slices.IndexFunc(m.windows, func(w *Window) bool { return w.ID == m.focused })
+	if focused < 0 || m.VisibleCount() < 2 {
 		return
 	}
-
-	// Find current focused in the full window list
-	idx := -1
-	for i, w := range m.windows {
-		if w.ID == m.focused {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		return
-	}
-
-	// Move focused window to front of slice (bottom of z-stack)
-	w := m.windows[idx]
-	copy(m.windows[1:idx+1], m.windows[:idx])
+	w := m.windows[focused]
+	copy(m.windows[1:focused+1], m.windows[:focused])
 	m.windows[0] = w
-	w.Focused = false
-
-	// Focus the new topmost visible window (scan from end of z-stack)
-	for i := len(m.windows) - 1; i >= 0; i-- {
-		if m.windows[i].Visible && !m.windows[i].Minimized {
-			m.windows[i].Focused = true
-			m.windows[i].HasNotification = false
-			m.windows[i].HasActivity = false
-			m.windows[i].ZIndex = m.nextZIndex
-			m.nextZIndex++
-			m.focused = m.windows[i].ID
-			return
-		}
+	for _, other := range m.windows {
+		w.ZIndex = min(w.ZIndex, other.ZIndex-1)
 	}
+	m.FocusNextVisible("")
 }
 
 // Compact reports whether the screen is too small to lay windows out side by

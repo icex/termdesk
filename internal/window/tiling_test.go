@@ -767,7 +767,7 @@ func TestOverlappingTilesCanBeSeen(t *testing.T) {
 							w.Order = id + 1
 							m.AddWindow(w)
 						}
-						m.FocusWindowNoRaise(fmt.Sprintf("%02d", focused))
+						m.FocusWindow(fmt.Sprintf("%02d", focused))
 						if err := check(l, m); err != nil {
 							t.Fatalf("%d windows on %dx%d, focus on %d: %v", n, size[0], size[1], focused, err)
 						}
@@ -872,7 +872,7 @@ func TestOverlappingTilesBelowAFixedSizeWindow(t *testing.T) {
 			fixed := NewWindow("fixed", "", place, nil)
 			fixed.Resizable = false
 			m.AddWindow(fixed)
-			m.FocusWindowNoRaise(focused)
+			m.FocusWindow(focused)
 
 			l.place(m.Windows(), m.WorkArea())
 			if w := m.FocusedWindow(); cellsOf(m)[w] != w.Rect.Width*w.Rect.Height || w.Rect.Height < 3 {

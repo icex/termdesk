@@ -301,23 +301,13 @@ func (m *Model) minimizeWindow(w *window.Window) {
 	m.startWindowAnimation(w.ID, AnimMinimize, w.Rect,
 		geometry.Rect{X: dockX, Y: dockY, Width: 1, Height: 1})
 
-	m.focusNextVisible()
+	m.wm.FocusNextVisible("")
 	if m.tilingMode {
 		m.applyTilingLayout()
 	}
 	m.inputMode = ModeNormal
 	m.syncFocusInputMode()
 	m.updateDockReserved()
-}
-
-// focusNextVisible moves the focus to the topmost window that is not minimized.
-// In tiling mode, the next layout decides which tile lies on top.
-func (m *Model) focusNextVisible() {
-	if m.tilingMode {
-		m.wm.FocusNextVisibleNoRaise("")
-	} else {
-		m.wm.FocusNextVisible("")
-	}
 }
 
 // restoreMinimizedWindow animates a minimized window back to its original rect.
@@ -327,23 +317,15 @@ func (m *Model) restoreMinimizedWindow(w *window.Window) {
 	}
 	w.Minimized = false
 	m.inputMode = ModeNormal
+	m.wm.FocusWindow(w.ID)
+	m.syncFocusInputMode()
 	if m.tilingMode {
-		// The layout gives it the place in the order of the dock again. Without room
-		// for tiles, only the topmost window can be seen.
-		if m.wm.Compact() {
-			m.wm.FocusWindow(w.ID)
-		} else {
-			m.wm.FocusWindowNoRaise(w.ID)
-		}
-		m.syncFocusInputMode()
 		// In tiling mode, restoring should participate in the tiled layout.
 		// Running a dock-restore animation here fights with tile animations and
 		// can leave stale geometry gaps after finalize.
 		m.applyTilingLayout()
 		return
 	}
-	m.wm.FocusWindow(w.ID)
-	m.syncFocusInputMode()
 	// Animate from dock to original position
 	dockY := m.height - 1
 	dockX := m.width / 2

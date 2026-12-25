@@ -220,12 +220,6 @@ func stackTiles(windows, tiles []*Window, cols int) {
 		slices.Reverse(order[top : len(order)-1])
 	}
 	reorder(windows, order)
-	if w := tiles[top]; w.Focused {
-		// Above windows of a fixed size, too.
-		i := slices.Index(windows, w)
-		copy(windows[i:], windows[i+1:])
-		windows[len(windows)-1] = w
-	}
 }
 
 // reorder sorts the tiles among windows. The other windows stay where they are.

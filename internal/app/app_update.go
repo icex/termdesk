@@ -35,6 +35,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.imageState.drawn {
 		layout = m.windowLayoutKey()
 	}
+	focused := m.wm.FocusedWindow()
 	retModel, retCmd := m.handleUpdate(msg)
 
 	// CRITICAL: Use retModel (post-handleUpdate state) for overlay checks.
@@ -47,8 +48,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		ret.dropIdleTerminalMode()
 	} else if fw.Minimized && (ret.contextMenu == nil || !ret.contextMenu.Visible) {
 		// Only its menu in the dock needs a window that cannot be seen.
-		ret.focusNextVisible()
+		ret.wm.FocusNextVisible("")
 		ret.syncFocusInputMode()
+	}
+	if ret.tilingMode && ret.wm.FocusedWindow() != focused {
+		ret.wm.Uncover() // that window can hide other tiles
 	}
 	// Arm expiry only when a tooltip is shown or changed. Motion within the
 	// same dock item must not enqueue a timer for every pointer event.

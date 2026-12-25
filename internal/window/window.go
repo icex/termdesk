@@ -11,7 +11,7 @@ type Window struct {
 	ID        string
 	Title     string
 	Rect      geometry.Rect
-	ZIndex    int
+	ZIndex    int // the higher, the later it had the focus; for the z-order see Manager.Windows
 	Order     int // counts the windows as they are opened, from 1; 0 = none yet
 	Focused   bool
 	Visible   bool

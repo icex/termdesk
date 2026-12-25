@@ -611,6 +611,64 @@ func TestPasteGoesOnInNextServer(t *testing.T) {
 	s.quit()
 }
 
+// The next client gets the rest of a paste, which can begin within a character.
+func TestPasteGoesOnInNextClient(t *testing.T) {
+	ln := listenAs(t, "work")
+	t.Setenv(logVar, filepath.Join(SocketDir(), "log"))
+	c := startAttach(t, "work")
+	conn := acceptTyping(t, ln, c)
+	c.ptmx.WriteString("\x1b[200~one\r\xe6\xbc")
+	readInput(t, conn, "\xbc")
+	replace := func() (took time.Duration) {
+		start := time.Now()
+		WriteMsg(conn, MsgRestart, []byte(os.Args[0]))
+		for typ := byte(0); typ != MsgRestart; {
+			var err error
+			if typ, _, err = ReadMsg(conn); err != nil {
+				t.Fatal(err)
+			}
+		}
+		took = time.Since(start)
+		var err error
+		if conn, err = ln.Accept(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		conn.SetDeadline(time.Now().Add(20 * time.Second))
+		return took
+	}
+	replace()
+
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+				c.ptmx.WriteString("\xa2\xe6\xbc")
+			}
+		}
+	}()
+	readInput(t, conn, "\xbc")
+	if took := replace(); took > 900*time.Millisecond {
+		t.Errorf("the client leaves after %v, because it takes the paste for keys", took)
+	}
+	close(stop)
+	<-stopped
+
+	c.detach(t, conn)
+	for range 50 {
+		c.ptmx.WriteString("\xa2two\r\xe6\xbc")
+		time.Sleep(time.Millisecond)
+	}
+	c.ptmx.WriteString("\xa2\x1b[201~ls")
+	if got := c.unread(t); got != "ls" {
+		t.Errorf("the shell gets %q", got)
+	}
+}
+
 // In the meantime the terminal must neither change what is typed nor act on it,
 // and a paste needs the marks around it, or its lines are typed as commands.
 func TestTerminalStaysReadyDuringRestart(t *testing.T) {

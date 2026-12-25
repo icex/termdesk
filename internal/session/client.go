@@ -122,6 +122,7 @@ func attach(name string, old *handover.Client) error {
 
 	// Read from stdin, write to server
 	var sent inputStream
+	sent.pastes.pasting = old != nil && old.Pasting
 	typed := make(chan error, 1)
 	go func() {
 		defer close(typed)
@@ -152,6 +153,7 @@ func attach(name string, old *handover.Client) error {
 	conn.Close()
 
 	if next != "" {
+		state.Pasting = !stuck && sent.inPaste()
 		err = goOn(name, string(next), state)
 	} else {
 		if err != nil {

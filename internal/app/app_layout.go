@@ -262,10 +262,8 @@ func absInt(v int) int {
 
 // showDesktop minimizes all visible windows with animations.
 func (m *Model) showDesktop() {
-	for _, w := range m.wm.Windows() {
-		if w.Visible && !w.Minimized {
-			m.minimizeWindow(w)
-		}
+	for _, w := range m.wm.VisibleWindows() { // a copy, because the z-order changes
+		m.minimizeWindow(w)
 	}
 	m.inputMode = ModeNormal
 }

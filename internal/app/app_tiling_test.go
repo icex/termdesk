@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -226,6 +227,31 @@ func TestSwapHidesNoTile(t *testing.T) {
 			checkTiles(t, m, "tile_all")
 			m = windowAction(m, tt.swap)
 			checkTiles(t, m, fmt.Sprintf("%dx%d, %s of %s, tiling mode: %v", tt.width, tt.height, tt.swap, tt.focused, tiling))
+		}
+	}
+}
+
+// Each window that goes away changes the z-order of the overlapping tiles that are left.
+func TestShowDesktopHidesAllTiles(t *testing.T) {
+	menuAction := func(m Model, action string) Model {
+		ret, _ := m.executeMenuAction(action)
+		return ret.(Model)
+	}
+	random := rand.New(rand.NewPCG(1, 2))
+	for from, show := range map[string]func(Model, string) Model{"key": windowAction, "menu": menuAction} {
+		for _, layout := range []string{"columns", "rows", "all"} {
+			for n := 2; n <= 12; n++ {
+				m := smallDesk(t, 80, 24, n)
+				m.tilingMode, m.tilingLayout = true, layout
+				m.applyTilingLayout()
+				for range 5 {
+					m.wm.FocusWindow(fmt.Sprintf("w%d", random.IntN(n)))
+				}
+				m = completeAnimations(show(m, "show_desktop"))
+				if left := m.wm.VisibleCount(); left > 0 {
+					t.Errorf("%s, %s: %d of %d windows are left", from, layout, left, n)
+				}
+			}
 		}
 	}
 }

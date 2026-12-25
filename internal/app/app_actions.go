@@ -720,11 +720,7 @@ func (m Model) executeMenuAction(action string) (tea.Model, tea.Cmd) {
 		m.animateTileMaximized()
 		return m, nil
 	case "show_desktop":
-		for _, w := range m.wm.Windows() {
-			if w.Visible && !w.Minimized {
-				m.minimizeWindow(w)
-			}
-		}
+		m.showDesktop()
 		return m, nil
 	case "minimize":
 		if fw := m.wm.FocusedWindow(); fw != nil {

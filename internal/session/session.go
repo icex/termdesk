@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"fmt"
@@ -249,6 +250,14 @@ func readPid(path string) int {
 
 func processAlive(pid int) bool {
 	return syscall.Kill(pid, 0) == nil
+}
+
+// killed reports whether the server of a session has just been killed: its parent has not
+// noticed yet, and its files are still there. For a moment that can also be true during a
+// restart in place, so it is no reason to remove them.
+func killed(name string) bool {
+	stat, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", serverPid(name))) // PID (NAME) STATE ...
+	return bytes.HasPrefix(stat[bytes.LastIndexByte(stat, ')')+1:], []byte(" Z"))
 }
 
 func socketAlive(path string) bool { return socketPresent(path) }

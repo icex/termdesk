@@ -160,7 +160,7 @@ func attach(name string, old *handover.Client) error {
 		err = nil
 	}
 	<-shown // nothing of the session may come after the reset
-	dropPaste(os.Stdin, &sent)
+	dropPaste(os.Stdin, os.Stdout, &sent)
 
 	// Reset terminal state: undo everything the BT app has enabled.
 	resetTerminal(os.Stdout)
@@ -171,7 +171,7 @@ func attach(name string, old *handover.Client) error {
 	// A server that ends removes its socket before it disconnects the client.
 	// If the session is still there, the user has detached, another client has
 	// taken over, or the connection has stalled.
-	if SessionExists(name) {
+	if SessionExists(name) && !killed(name) {
 		fmt.Fprintf(os.Stderr, "\r\n[detached from session %q, which is still running]\r\n", name)
 	} else {
 		fmt.Fprintf(os.Stderr, "\r\n[session %q ended]\r\n", name)
@@ -181,7 +181,10 @@ func attach(name string, old *handover.Client) error {
 
 // dropPaste reads the rest of a paste whose beginning the session has got. The shell
 // would take its lines for commands.
-func dropPaste(in *os.File, sent *inputStream) {
+func dropPaste(in, out *os.File, sent *inputStream) {
+	if sent.pastes.pasting {
+		out.WriteString("\x1b[?1002l\x1b[?1003l") // or it goes on as long as the mouse moves
+	}
 	for sent.pastes.pasting {
 		n, err := unix.Poll([]unix.PollFd{{Fd: int32(in.Fd()), Events: unix.POLLIN}}, 2000)
 		if err == unix.EINTR {

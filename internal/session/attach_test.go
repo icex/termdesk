@@ -271,6 +271,19 @@ func TestAttachTellsDetachFromEnd(t *testing.T) {
 		conn.Close()
 		c.waitExit(t, `[session "work" ended]`)
 	})
+	// Then its files are still there, and its process until the parent has noticed.
+	t.Run("killed", func(t *testing.T) {
+		ln := listenAs(t, "work")
+		c := startAttach(t, "work")
+		conn := acceptTyping(t, ln, c)
+		pid := serverPid("work")
+		syscall.Kill(pid, syscall.SIGKILL)
+		for strings.Contains(processArgs(pid), "work") {
+			time.Sleep(time.Millisecond)
+		}
+		conn.Close()
+		c.waitExit(t, `[session "work" ended]`)
+	})
 }
 
 // detach lets a client detach that still sends what it has read, and returns that.
@@ -428,6 +441,11 @@ func TestDetachWithinPasteDoesNotWaitForever(t *testing.T) {
 	c.ptmx.WriteString("\x1b[200~one\r")
 	readInput(t, conn, "one\r")
 	conn.Close()
+	go func() { // the mouse moves
+		for err := error(nil); err == nil && !strings.Contains(c.output(), "\x1b[?1003l"); time.Sleep(50 * time.Millisecond) {
+			_, err = c.ptmx.WriteString("\x1b[<35;1;1M")
+		}
+	}()
 	c.waitExit(t, `[detached from session "work", which is still running]`)
 }
 

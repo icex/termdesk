@@ -1,7 +1,6 @@
 package session
 
 import (
-	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"fmt"
@@ -252,12 +251,31 @@ func processAlive(pid int) bool {
 	return syscall.Kill(pid, 0) == nil
 }
 
+// stillRuns tells whether a session goes on whose connection has just been closed. A
+// killed server can be gone at any moment. SessionExists notices that, so it comes last.
+func stillRuns(name string) bool {
+	return !killed(name) && SessionExists(name)
+}
+
 // killed reports whether the server of a session has just been killed: its parent has not
 // noticed yet, and its files are still there. For a moment that can also be true during a
 // restart in place, so it is no reason to remove them.
 func killed(name string) bool {
-	stat, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", serverPid(name))) // PID (NAME) STATE ...
-	return bytes.HasPrefix(stat[bytes.LastIndexByte(stat, ')')+1:], []byte(" Z"))
+	stat, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", serverPid(name)))
+	return exiting(string(stat))
+}
+
+// exiting reads the flags in the /proc/PID/stat of a process. Unlike the state "Z" they
+// tell that it ends before its files are closed.
+func exiting(stat string) bool {
+	const flagExiting = 4 // PF_EXITING of Linux
+	// The name of the program comes before the state, and can contain anything.
+	fields := strings.Fields(stat[strings.LastIndexByte(stat, ')')+1:])
+	if len(fields) < 7 {
+		return false
+	}
+	flags, _ := strconv.ParseUint(fields[6], 10, 64)
+	return flags&flagExiting != 0
 }
 
 func socketAlive(path string) bool { return socketPresent(path) }

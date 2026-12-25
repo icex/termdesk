@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -589,6 +590,93 @@ func TestMayServe(t *testing.T) {
 }
 
 // Systems without /proc ask ps, which must not cut long lines off.
+// The files of a process are closed before it is a zombie.
+func TestExiting(t *testing.T) {
+	for stat, want := range map[string]bool{
+		"2566707 (termdesk) S 1 2566707 2566707 0 -1 4194304 138 0 0":        false,
+		"2566707 (termdesk) R 1 2566707 2566707 0 -1 4194564 138 0 0":        true,
+		"2566707 (termdesk) Z 1 2566707 2566707 0 -1 4227084 138 0 0":        true,
+		"2566707 (a) Z 1 1 1 0 -1 4) S 1 2566707 2566707 0 -1 4194304 138 0": false,
+		"":           false, // it is gone, or this is not Linux
+		"2566707 (t": false,
+	} {
+		if exiting(stat) != want {
+			t.Errorf("%q: got %v", stat, !want)
+		}
+	}
+	stat, err := os.ReadFile("/proc/self/stat")
+	if err != nil {
+		t.Skip(err)
+	}
+	if exiting(string(stat)) {
+		t.Errorf("this process is not exiting: %s", stat)
+	}
+	server := exec.Command(os.Args[0], "--server", "work")
+	if err := server.Start(); err != nil { // it ends at once, and nobody waits for it yet
+		t.Fatal(err)
+	}
+	defer server.Wait()
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		stat, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", server.Process.Pid))
+		if exiting(string(stat)) {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("this process has ended: %s", stat)
+		}
+	}
+}
+
+// The connection of a server that is killed ends before its process is gone, and its parent
+// can clean up at any moment.
+func TestKilledServerDoesNotRun(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", shortTempDir(t))
+	missed := 0
+	for range 100 {
+		connection, serverEnd, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdin, stdinEnd, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Not a child of the test, which would have to clean up.
+		start := exec.Command("/bin/sh", "-c", `"$0" --server work <&3 >&4 3<&- 4>&- & echo $!`, os.Args[0])
+		start.ExtraFiles = []*os.File{stdin, serverEnd}
+		start.Stderr = os.Stderr
+		out, err := start.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdin.Close()
+		serverEnd.Close()
+		pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for !strings.Contains(processArgs(pid), "--server") {
+			time.Sleep(time.Millisecond)
+		}
+		writeSessionFiles(t, "work", pid)
+		time.Sleep(5 * time.Millisecond) // it has all its threads by then
+		if !stillRuns("work") {
+			t.Fatal("a server that runs passes for killed")
+		}
+		syscall.Kill(pid, syscall.SIGKILL)
+		connection.Read(make([]byte, 1))
+		if stillRuns("work") {
+			missed++
+		}
+		connection.Close()
+		stdinEnd.Close()
+		os.Remove(SocketPath("work"))
+	}
+	if missed > 0 {
+		t.Errorf("%d of 100 killed servers seem to run", missed)
+	}
+}
+
 func TestProcessArgsFromPs(t *testing.T) {
 	if _, err := exec.LookPath("ps"); err != nil {
 		t.Skip("ps is not installed")

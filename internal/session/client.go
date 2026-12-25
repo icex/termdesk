@@ -185,7 +185,7 @@ func attach(name string, old *handover.Client, start func() error) error {
 	// A server that ends removes its socket before it disconnects the client.
 	// If the session is still there, the user has detached, another client has
 	// taken over, or the connection has stalled.
-	if SessionExists(name) && !killed(name) {
+	if stillRuns(name) {
 		fmt.Fprintf(os.Stderr, "\r\n[detached from session %q, which is still running]\r\n", name)
 	} else {
 		fmt.Fprintf(os.Stderr, "\r\n[session %q ended]\r\n", name)

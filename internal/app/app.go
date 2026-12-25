@@ -181,7 +181,6 @@ type Model struct {
 	cellPixelW              int                             // cell width in pixels (from real terminal)
 	cellPixelH              int                             // cell height in pixels (from real terminal)
 	kittyPass               *terminal.KittyPassthrough      // Kitty graphics passthrough (shared across windows)
-	kittyPending            *kittyPendingBuf                // pending Kitty output flushed via tea.Raw() (shared pointer)
 	imagePass               *terminal.ImagePassthrough      // Sixel/iTerm2 image passthrough (shared across windows)
 	imagePending            *imagePendingBuf                // pending image output flushed via tea.Raw() (shared pointer)
 	imageState              *imageSuppressionState          // shared pointer for image hide/show state
@@ -200,16 +199,24 @@ type Model struct {
 	workspaceSaveBlocked bool // unapproved source must not be overwritten
 }
 
-// kittyPendingBuf accumulates Kitty graphics output during Update().
-// Flushed via tea.Raw() in the Update() wrapper — routes through BT's
-// synchronized output pipeline (p.outputBuf → p.flush() → p.output),
-// serialized with frame rendering. Shared pointer — survives BT v2 copies.
-type kittyPendingBuf struct {
-	data []byte
+// kittyOutput is the output of Kitty graphics that waits for the terminal. Bubble Tea asks
+// for the text when it writes it. It runs each command by itself, so what two updates
+// return can come in any order.
+type kittyOutput struct {
+	pass *terminal.KittyPassthrough
+}
+
+func (o kittyOutput) String() string {
+	if out := o.pass.FlushPending(); len(out) > 0 {
+		return keepCursor(out)
+	}
+	return "" // it has gone out with an earlier one
 }
 
 // imagePendingBuf accumulates sixel/iTerm2 image output during Update().
-// Same flush pattern as kittyPendingBuf.
+// Flushed via tea.Raw() in the Update() wrapper — routes through BT's
+// synchronized output pipeline (p.outputBuf → p.flush() → p.output),
+// serialized with frame rendering. Shared pointer — survives BT v2 copies.
 type imagePendingBuf struct {
 	data []byte
 }

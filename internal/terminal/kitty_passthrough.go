@@ -78,8 +78,8 @@ type KittyPlacement struct {
 
 	// Deferred placement: don't transition Hidden→visible until the
 	// emulator scrollback reaches this value. Cursor injection newlines
-	// (in safeEmuWrite) cause scrolling AFTER the callback sends
-	// KittyFlushMsg, creating a race — refresh sees stale scrollback
+	// (in safeEmuWrite) cause scrolling AFTER the callback has recorded
+	// the placement, creating a race — refresh sees stale scrollback
 	// and places the image at a pre-scroll position (off-screen flash).
 	// Set to 0 for immediate show (no cursor injection expected).
 	ReadyScrollback int
@@ -222,7 +222,15 @@ func (kp *KittyPassthrough) IsEnabled() bool {
 	return kp.enabled
 }
 
-// FlushPending returns and clears accumulated APC output bytes.
+// HasPending tells whether there is output for FlushPending.
+func (kp *KittyPassthrough) HasPending() bool {
+	kp.mu.Lock()
+	defer kp.mu.Unlock()
+	return len(kp.pendingOutput) > 0
+}
+
+// FlushPending returns and clears accumulated APC output bytes. The commands must get to
+// the terminal in this order: it can only show images that it has got.
 func (kp *KittyPassthrough) FlushPending() []byte {
 	kp.mu.Lock()
 	defer kp.mu.Unlock()
@@ -988,9 +996,7 @@ func (kp *KittyPassthrough) HasPlacements() bool {
 
 // PruneStalePlacements walks all stored placements and calls isStale for
 // each. When isStale returns true the placement's image is evicted from
-// the cache AND a delete APC is queued to pending output. Returns the
-// number of placements that were evicted so callers can decide whether
-// FlushPending is worth calling.
+// the cache AND a delete APC is queued to pending output.
 //
 // Used to clean up images left behind by tools (like yazi) that switch
 // from image preview to text preview without issuing an explicit Kitty
@@ -998,14 +1004,10 @@ func (kp *KittyPassthrough) HasPlacements() bool {
 //
 // isStale is called with the lock held, so it must not call back into
 // this passthrough. Only call it while holding the BT main goroutine.
-func (kp *KittyPassthrough) PruneStalePlacements(isStale func(windowID string, p *KittyPlacement) bool) int {
+func (kp *KittyPassthrough) PruneStalePlacements(isStale func(windowID string, p *KittyPlacement) bool) {
 	kp.mu.Lock()
 	defer kp.mu.Unlock()
-	evicted := 0
-	for winID, placements := range kp.placements {
-		before := len(placements)
+	for winID := range kp.placements {
 		kp.deletePlacements(winID, true, func(p *KittyPlacement) bool { return isStale(winID, p) })
-		evicted += before - len(placements)
 	}
-	return evicted
 }

@@ -550,10 +550,6 @@ func (m *Model) connectTerminal(windowID string, term *terminal.Terminal) {
 						term.QueueResponse(data)
 					},
 				)
-				if out := kp.FlushPending(); len(out) > 0 {
-					kittyDbg("flush pending after query: %d bytes", len(out))
-					go safeSend(p, KittyFlushMsg{Data: out})
-				}
 				return nil
 			}
 
@@ -566,8 +562,8 @@ func (m *Model) connectTerminal(windowID string, term *terminal.Terminal) {
 				func(data []byte) { term.WriteInput(data) },
 			)
 
-			if out := kp.FlushPending(); len(out) > 0 {
-				go safeSend(p, KittyFlushMsg{Data: out})
+			if result != nil || kp.HasPending() {
+				go safeSend(p, KittyFlushMsg{})
 			}
 			return result
 		})
@@ -627,8 +623,8 @@ func (m *Model) connectTerminal(windowID string, term *terminal.Terminal) {
 		term.SetOnScreenClear(func(alt bool) {
 			if kp != nil && kp.IsEnabled() {
 				kp.ClearScreen(windowID, alt)
-				if out := kp.FlushPending(); len(out) > 0 {
-					go safeSend(p, KittyFlushMsg{Data: out})
+				if kp.HasPending() {
+					go safeSend(p, KittyFlushMsg{})
 				}
 			}
 			if ip != nil && ip.ClearScreen(windowID, alt) {
@@ -1160,9 +1156,6 @@ func (m *Model) closeTerminal(windowID string) {
 	// Clean up Kitty graphics placements for this window.
 	if m.kittyPass != nil {
 		m.kittyPass.ClearWindow(windowID)
-		if out := m.kittyPass.FlushPending(); len(out) > 0 {
-			m.kittyPending.data = append(m.kittyPending.data, out...)
-		}
 	}
 	// Clean up image (sixel/iTerm2) placements for this window.
 	if m.imagePass != nil {
@@ -1262,12 +1255,6 @@ func (m *Model) isPlacementStale(winID string, p *terminal.KittyPlacement) bool 
 // NOT re-emit surviving placements — safe to call on every PtyOutputMsg
 // without causing the "re-emit every frame → paint-then-overwrite"
 // flicker that full refreshKittyPlacements would produce.
-//
-// IMPORTANT: only calls FlushPending when something was actually
-// evicted. Otherwise we'd drain bytes the passthrough callback queued
-// for transmission (e.g. in-flight SHOW commands meant to trigger
-// KittyFlushMsg → ImageRefreshMsg → RefreshAllPlacements), stranding
-// freshly-placed images in the Hidden state forever.
 func (m *Model) pruneStaleKittyOnly() {
 	if m.kittyPass == nil || !m.kittyPass.HasPlacements() {
 		return
@@ -1275,15 +1262,7 @@ func (m *Model) pruneStaleKittyOnly() {
 	if m.hasActiveOverlay() || m.imageState.hidden {
 		return
 	}
-	evicted := m.kittyPass.PruneStalePlacements(func(winID string, p *terminal.KittyPlacement) bool {
-		return m.isPlacementStale(winID, p)
-	})
-	if evicted == 0 {
-		return
-	}
-	if out := m.kittyPass.FlushPending(); len(out) > 0 {
-		m.kittyPending.data = append(m.kittyPending.data, out...)
-	}
+	m.kittyPass.PruneStalePlacements(m.isPlacementStale)
 }
 
 // imageArea is where the terminal of a window or pane is on the screen.
@@ -1351,9 +1330,6 @@ func (m *Model) refreshKittyPlacements() {
 	// settings, menus). They render at z=10 (above text) and would cover it.
 	if m.hasActiveOverlay() {
 		m.kittyPass.HideAllPlacements()
-		if out := m.kittyPass.FlushPending(); len(out) > 0 {
-			m.kittyPending.data = append(m.kittyPending.data, out...)
-		}
 		return
 	}
 
@@ -1361,9 +1337,7 @@ func (m *Model) refreshKittyPlacements() {
 	// with non-space text. This catches tools like yazi that switch from
 	// image preview to text preview without emitting an explicit Kitty
 	// delete — otherwise the stale image keeps re-appearing on every refresh.
-	m.kittyPass.PruneStalePlacements(func(winID string, p *terminal.KittyPlacement) bool {
-		return m.isPlacementStale(winID, p)
-	})
+	m.kittyPass.PruneStalePlacements(m.isPlacementStale)
 
 	m.kittyPass.RefreshAllPlacements(func() map[string]*terminal.KittyWindowInfo {
 		infos := make(map[string]*terminal.KittyWindowInfo)
@@ -1388,9 +1362,6 @@ func (m *Model) refreshKittyPlacements() {
 		}
 		return infos
 	})
-	if out := m.kittyPass.FlushPending(); len(out) > 0 {
-		m.kittyPending.data = append(m.kittyPending.data, out...)
-	}
 }
 
 // refreshImagePlacements re-renders stored sixel/iTerm2 images at their current
@@ -1501,9 +1472,6 @@ func (m *Model) resizeTerminalForWindow(w *window.Window) {
 			// RefreshAllImages recomputes visibility from current viewport.
 			if m.kittyPass != nil && m.kittyPass.HasPlacements() {
 				m.kittyPass.HideAllPlacements()
-				if out := m.kittyPass.FlushPending(); len(out) > 0 {
-					m.kittyPending.data = append(m.kittyPending.data, out...)
-				}
 			}
 		}
 	}

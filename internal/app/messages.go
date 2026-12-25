@@ -54,11 +54,9 @@ type ResizeSettleTickMsg struct {
 	Time time.Time
 }
 
-// KittyFlushMsg delivers accumulated Kitty graphics APC data to write
-// directly to /dev/tty, bypassing BubbleTea's rendering pipeline.
-type KittyFlushMsg struct {
-	Data []byte
-}
+// KittyFlushMsg tells that a program has sent, shown or deleted an image. The output for
+// the terminal waits in the KittyPassthrough.
+type KittyFlushMsg struct{}
 
 // ImageFlushMsg delivers accumulated sixel/iTerm2 image data to write
 // directly to the host terminal via tea.Raw(), bypassing BT's rendering.

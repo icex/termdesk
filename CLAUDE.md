@@ -346,7 +346,10 @@ Three protocols, all optional and detected at startup:
 - **Kitty graphics (APC)** — placements persist across frames in Kitty's
   separate layer. Deferred placements (`Hidden: true`) are shown on the next
   Update via `RefreshAllPlacements`. Guest image IDs are remapped to host IDs
-  to avoid collisions between windows.
+  to avoid collisions between windows. All output waits in the `KittyPassthrough`,
+  and `kittyOutput` takes it out only when Bubble Tea writes it. Never pass it on in
+  a message or a command: they can overtake each other, and an image that is shown
+  before it has arrived stays invisible.
 - **Sixel (DCS)** — fire-and-forget: each image is sent once, positioned by its
   line, `imageDelay` after it arrives. The frame that is due next would draw over
   the pixels otherwise. `RefreshAllImages` can draw stored images again, always

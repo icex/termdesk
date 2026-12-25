@@ -1373,30 +1373,6 @@ func TestHandleUpdateCleanupMsg(t *testing.T) {
 	_ = model
 }
 
-func TestHandleUpdateKittyFlushMsg(t *testing.T) {
-	m := setupReadyModel()
-	m.kittyPending = &kittyPendingBuf{}
-
-	// KittyFlushMsg appends data to kittyPending, then the deferred flush
-	// at the end of Update() converts it to a tea.Raw cmd and clears the buffer.
-	_, cmd := m.Update(KittyFlushMsg{Data: []byte("test-data")})
-	// The cmd should be non-nil (tea.Raw wrapping the data)
-	if cmd == nil {
-		t.Error("expected non-nil cmd from KittyFlushMsg with data")
-	}
-}
-
-func TestHandleUpdateKittyFlushMsgEmpty(t *testing.T) {
-	m := setupReadyModel()
-	m.kittyPending = &kittyPendingBuf{}
-
-	ret, _ := m.Update(KittyFlushMsg{Data: nil})
-	model := ret.(Model)
-	if len(model.kittyPending.data) != 0 {
-		t.Error("expected kittyPending to be empty for nil data")
-	}
-}
-
 func TestHandleUpdateCustomWidgetResultMsg(t *testing.T) {
 	m := setupReadyModel()
 	cw := &widget.ShellWidget{WidgetName: "test", Command: "echo hi"}

@@ -98,9 +98,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				ret.imageState.hidden = true
 				if hasKitty {
 					ret.kittyPass.HideAllPlacements()
-					if out := ret.kittyPass.FlushPending(); len(out) > 0 {
-						ret.kittyPending.data = append(ret.kittyPending.data, out...)
-					}
 				}
 				// Sixel/iTerm2: just stop rendering (no erase command exists).
 			}
@@ -164,14 +161,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// terminal device). By using tea.Raw, the output goes through p.outputBuf
 	// → p.flush() → p.output, which is serialized with p.renderer.flush()
 	// in the same ticker goroutine. No interleaving, no cursor corruption.
-	if ret.kittyPending != nil && len(ret.kittyPending.data) > 0 {
-		raw := tea.Raw(keepCursor(ret.kittyPending.data))
-		ret.kittyPending.data = nil // release backing array (can be multi-MB for images)
-		if retCmd != nil {
-			retCmd = tea.Batch(retCmd, raw)
-		} else {
-			retCmd = raw
-		}
+	if ret.kittyPass != nil && ret.kittyPass.HasPending() {
+		retCmd = appendCmd(retCmd, tea.Raw(kittyOutput{ret.kittyPass}))
 	}
 
 	// Bubble Tea leaves out cells that have not changed, so the pixels of images,
@@ -412,13 +403,6 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// BT feeds back RawMsg after processing our tea.Raw() cmds.
 		// Nothing to do — the raw data was already written by p.execute().
 		dirty = false
-		return m, nil
-
-	case KittyFlushMsg:
-		// Queue Kitty graphics APC data for flushing via tea.Raw() wrapper.
-		if len(msg.Data) > 0 {
-			m.kittyPending.data = append(m.kittyPending.data, msg.Data...)
-		}
 		return m, nil
 
 	case ImageFlushMsg:

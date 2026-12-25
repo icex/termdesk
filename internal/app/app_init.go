@@ -150,7 +150,6 @@ func New() Model {
 		cellPixelW:            cellPxW,
 		cellPixelH:            cellPxH,
 		kittyPass:             terminal.NewKittyPassthrough(cellPxW, cellPxH),
-		kittyPending:          &kittyPendingBuf{},
 		imagePass:             terminal.NewImagePassthrough(cellPxW, cellPxH),
 		imagePending:          &imagePendingBuf{},
 		imageState:            &imageSuppressionState{positions: make(map[string]imagePosition)},

@@ -282,6 +282,39 @@ func (s *hostedShell) imageBelow(color string) {
 	s.run("echo; " + show(color, "c=4,r=2") + "echo; echo done")
 }
 
+// The terminal can show only images that it has got. The app may be about to refresh all
+// images when a program sends one.
+func TestImagesComeBeforeTheirPlacements(t *testing.T) {
+	h := newImageHost(t, "kitty")
+	s := h.open(10, 5, 42, 12)
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				h.p.Send(ImageRefreshMsg{})
+			}
+		}
+	}()
+	for range 5 {
+		s.run(`printf '\033[3;1H'; ` + show("red", "c=4,r=2,C=1"))
+		h.expect("an image", "red 4x2 at 11,8")
+		s.run(`printf '\033_Ga=d\033\\'`)
+		h.expect("the image is deleted")
+	}
+}
+
+// A program can send an image first and show it later.
+func TestImageIsShownLater(t *testing.T) {
+	h := newImageHost(t, "kitty")
+	s := h.open(10, 5, 42, 12)
+	s.run(strings.Replace(show("red", "i=7"), "a=T", "a=t", 1) + `sleep 0.3; printf '\033[3;1H\033_Ga=p,i=7,c=4,r=2,C=1\033\\'`)
+	h.expect("an image", "red 4x2 at 11,8")
+}
+
 // A click raises a window. The images of the others must not cover it, and its own can
 // be seen again.
 func TestClickShowsImagesOfTheRaisedWindow(t *testing.T) {

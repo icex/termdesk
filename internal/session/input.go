@@ -71,8 +71,11 @@ type pasteFilter struct {
 
 // filter returns the next piece of input as the decoder gets it.
 func (f *pasteFilter) filter(input []byte) []byte {
-	if !f.pasting && time.Since(f.last) > keyTimeout {
-		f.matched = 0 // the app has taken that for keys
+	// The decoder has taken the start of a mark for keys if the rest comes late. The user
+	// can type a mark, but not the whole rest at once: that is a paste. It is late if the
+	// app was busy, or if the connection is slow.
+	if !f.pasting && time.Since(f.last) > keyTimeout && !bytes.HasPrefix(input, []byte(ansi.BracketedPasteStart[f.matched:])) {
+		f.matched = 0
 	}
 	f.last = time.Now()
 	out := make([]byte, 0, len(input)+16)

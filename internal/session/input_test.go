@@ -377,13 +377,32 @@ func TestAltKeysKeepTheirMeaning(t *testing.T) {
 // Escape is a key of its own when nothing follows, whatever is typed next.
 func TestTypedMarkBeginsNoPaste(t *testing.T) {
 	for _, tt := range []struct {
-		first, second, want string
+		first, second, third, want string
 	}{
-		{"\x1b", "[200~k", "esc [ 2 0 0 ~ k"},
-		{"\x1b[", "200~k", "alt+[ 2 0 0 ~ k"},
+		{"\x1b", "[", "200~k", "esc [ 2 0 0 ~ k"},
+		{"\x1b[", "2", "00~k", "alt+[ 2 0 0 ~ k"},
 	} {
-		if got := describe(appEvents(t, tt.first, pause, tt.second)); got != tt.want {
-			t.Errorf("%q and later %q: got %s, want %s", tt.first, tt.second, got, tt.want)
+		if got := describe(appEvents(t, tt.first, pause, tt.second, pause, tt.third)); got != tt.want {
+			t.Errorf("%q, %q, %q: got %s, want %s", tt.first, tt.second, tt.third, got, tt.want)
+		}
+	}
+}
+
+// The app reads the rest of a start mark late if it was busy with the keys before it, or
+// if the connection is slow. The text is a paste all the same, not typed input.
+func TestPasteAfterTornMark(t *testing.T) {
+	const mark, rest = ansi.BracketedPasteStart, "\x1b]0;one\rtwo" + ansi.BracketedPasteEnd
+	for i := 1; i < len(mark); i++ {
+		got := describe(appEvents(t, "k"+mark[:i], pause, mark[i:]+rest+"k"))
+		if !strings.HasSuffix(got, ` paste"\x1b]0;one\rtwo" k`) {
+			t.Errorf("the mark is cut at %d: got %s", i, got)
+		}
+		var in inputStream
+		in.track([]byte(mark[:i]))
+		time.Sleep(keyTimeout + 10*time.Millisecond)
+		in.track([]byte(mark[i:]))
+		if !in.inPaste() {
+			t.Errorf("the mark is cut at %d: the server does not notice the paste", i)
 		}
 	}
 }

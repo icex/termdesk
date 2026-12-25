@@ -174,6 +174,7 @@ type Model struct {
 	quakeReturnMode         InputMode                       // mode in which the quake terminal was opened
 	quakeHeightPct          int                             // quake height as % of screen (default 40, configurable)
 	quakeDragActive         bool                            // true while dragging quake bottom border
+	detachOnRelease         bool                            // the button is down on Detach
 	quakeDragStartY         int                             // mouse Y at drag start
 	quakeDragStartH         int                             // quake height at drag start
 	tileSpawnPreset         string                          // next tiled-window placement hint: auto,left,right,up,down

@@ -788,6 +788,12 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return QuitFinalizeMsg{}
 		}
 
+	case detachMsg:
+		if m.detachOnRelease {
+			m.detach()
+		}
+		return m, nil
+
 	case QuitFinalizeMsg:
 		m.closeAllTerminals()
 		return m, tea.Quit

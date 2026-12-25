@@ -135,6 +135,9 @@ type QuitSaveMsg struct {
 // closeAllTerminals + tea.Quit without blocking on disk I/O.
 type QuitFinalizeMsg struct{}
 
+// detachMsg ends the wait for the release of the button that has chosen Detach.
+type detachMsg struct{}
+
 const resizeSettleDuration = 1200 * time.Millisecond // keep ticking for 1.2s after resize
 
 func tickResizeSettle() tea.Cmd {

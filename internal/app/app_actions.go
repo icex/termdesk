@@ -581,6 +581,12 @@ func (m Model) confirmAccept() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// detach sends the sequence at which the server disconnects the client.
+func (m *Model) detach() {
+	m.detachOnRelease = false
+	os.Stdout.Write([]byte("\x1b]666;detach\x07"))
+}
+
 func (m Model) executeMenuAction(action string) (tea.Model, tea.Cmd) {
 	switch action {
 	case "copy_mode", "copy_search_forward", "copy_search_backward", "copy_selection", "select_all", "clear_selection":
@@ -792,8 +798,7 @@ func (m Model) executeMenuAction(action string) (tea.Model, tea.Cmd) {
 	case "about":
 		m.modal = m.aboutOverlay()
 	case "detach":
-		// Send OSC detach sequence — server detects this and disconnects client
-		os.Stdout.Write([]byte("\x1b]666;detach\x07"))
+		m.detach()
 		return m, nil
 	case "restart":
 		return m, m.requestRestart()

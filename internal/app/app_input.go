@@ -767,7 +767,7 @@ func (m Model) handlePrefixAction(msg tea.KeyPressMsg, key string) (tea.Model, t
 
 	// prefix+d → detach session (like tmux prefix+d)
 	if key == "d" {
-		os.Stdout.Write([]byte("\x1b]666;detach\x07"))
+		m.detach()
 		return m, nil
 	}
 

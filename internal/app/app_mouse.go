@@ -339,6 +339,11 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 			}
 			action := m.menuBar.SelectedAction()
 			m.menuBar.CloseMenu()
+			if action == "detach" {
+				// The shell would get the report of the release. If none comes, do not wait forever.
+				m.detachOnRelease = true
+				return m, tea.Tick(time.Second, func(time.Time) tea.Msg { return detachMsg{} })
+			}
 			return m.executeMenuAction(action)
 		}
 		// Click outside dropdown closes it
@@ -761,6 +766,9 @@ func (m Model) handleMouseMotion(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleMouseRelease(mouse tea.Mouse) (tea.Model, tea.Cmd) {
+	if m.detachOnRelease {
+		m.detach()
+	}
 	nativeCopy := m.finishNativeSelection(mouse)
 	// A pending selection that was never promoted means the user clicked
 	// without dragging — discard it.

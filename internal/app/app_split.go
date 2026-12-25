@@ -137,6 +137,7 @@ func (m *Model) closePane(w *window.Window, termID string) {
 	m.closeTerminal(termID)
 	if termID == w.ID {
 		// The window's command ran in this pane, the others are shells.
+		removeViewedText(w)
 		w.Command, w.Args = "", nil
 	}
 

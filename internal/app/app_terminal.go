@@ -288,6 +288,7 @@ func (m *Model) createTerminalWindow(opts TerminalWindowOpts) tea.Cmd {
 	}
 	if err != nil {
 		logging.Error("createTerminalWindow: %v (cmd=%q)", err, opts.Command)
+		removeViewedText(win)
 		m.wm.RemoveWindow(id)
 		for i := len(m.animations) - 1; i >= 0; i-- {
 			if m.animations[i].WindowID == id {
@@ -1132,6 +1133,7 @@ func (m *Model) closeWindow(w *window.Window) {
 		}
 	}
 	m.closeTerminal(w.ID)
+	removeViewedText(w)
 	m.wm.RemoveWindow(w.ID)
 	m.updateDockReserved()
 	// After removing a window, the WM auto-focuses the next one.
@@ -1511,14 +1513,29 @@ func (m *Model) resizeAllTerminals() {
 	}
 }
 
+// viewedText is the name of the files that openClipboardViewer writes.
+const viewedText = "termdesk-clip-*.txt"
+
 // openClipboardViewer opens a new terminal window with `less` displaying the text.
 func (m *Model) openClipboardViewer(text string) tea.Cmd {
 	// Write text to a temp file for `less` to display
-	f, err := os.CreateTemp("", "termdesk-clip-*.txt")
+	f, err := os.CreateTemp("", viewedText)
 	if err != nil {
 		return nil
 	}
 	f.WriteString(text)
 	f.Close()
 	return m.openTerminalWindowWith("less", []string{f.Name()}, "", "")
+}
+
+// removeViewedText deletes the file that openClipboardViewer has written for a window.
+// The text can be a password. Until the window is closed for good the file is needed: to
+// run its command again, also when the workspace is restored.
+func removeViewedText(w *window.Window) {
+	if w.Command != "less" || len(w.Args) != 1 || filepath.Dir(w.Args[0]) != filepath.Clean(os.TempDir()) {
+		return
+	}
+	if ok, _ := filepath.Match(viewedText, filepath.Base(w.Args[0])); ok {
+		os.Remove(w.Args[0])
+	}
 }

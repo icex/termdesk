@@ -27,8 +27,8 @@ func runTests(m *testing.M) int {
 	// Tests start these programs, which need not be installed.
 	bin := filepath.Join(dir, "bin")
 	os.Mkdir(bin, 0o755)
-	for _, name := range []string{"htop", "lf", "npm"} {
-		os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexec cat\n"), 0o755)
+	for name, script := range map[string]string{"htop": "exec cat", "less": `cat "$1"; exec cat`, "lf": "exec cat", "npm": "exec cat"} {
+		os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755)
 	}
 
 	// A test that changes settings would change them for all others, too. This way

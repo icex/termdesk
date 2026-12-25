@@ -1,6 +1,7 @@
 package app
 
 import (
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -811,16 +812,43 @@ func TestClipboardKeyEnterClosesAndPastes(t *testing.T) {
 	}
 }
 
+// The text can be a password: its file goes with the viewer.
 func TestClipboardKeyVOpensViewer(t *testing.T) {
-	m := setupReadyModel()
-	m.clipboard.Copy("view-me")
-	m.clipboard.ShowHistory()
+	for name, end := range map[string]func(m *Model, w *window.Window){
+		"window is closed": func(m *Model, w *window.Window) { m.closeWindow(w) },
+		"pane is closed": func(m *Model, w *window.Window) {
+			m.splitPane(window.SplitHorizontal)
+			m.closePane(w, w.ID)
+			t.Cleanup(func() { m.closeWindow(w) })
+		},
+		"no less": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("TMPDIR", dir)
+			if end == nil {
+				t.Setenv("PATH", dir)
+			}
+			m := setupDesktop(t)
+			m.clipboard.Copy("view-me")
+			m.clipboard.ShowHistory()
 
-	updated, _ := m.handleClipboardKey("v")
-	model := updated.(Model)
+			updated, _ := m.handleClipboardKey("v")
+			m = updated.(Model)
 
-	if model.clipboard.Visible {
-		t.Error("v should close clipboard history")
+			if m.clipboard.Visible {
+				t.Error("v should close clipboard history")
+			}
+			if end != nil {
+				w := m.wm.FocusedWindow()
+				run(t, m.terminals[w.ID])
+				waitForText(t, m.terminals[w.ID], "view-me")
+				end(&m, w)
+			}
+			if files, _ := os.ReadDir(dir); len(files) != 0 {
+				t.Errorf("left behind: %v", files)
+			}
+		})
 	}
 }
 

@@ -238,7 +238,7 @@ func TestRandomPastesArriveWhole(t *testing.T) {
 		"\x1b]", "\x1b]0;t", "\x1bP", "\x1bP1$r", "\x1b_G", "\x1b^", "\x1bX", "\x1bO", // unfinished sequences
 		"\x90", "\x98", "\x9b", "\x9bM!!!", "\x9c", "\x9d", "\x9e", "\x9f", "\xe6\xbc", "\xc3", "\xf0\x9f", // not UTF-8
 		"\x1b[200~", "\x1b", "\x1b[", "\x1b[2", "\x1b[20", "\x1b[201", "\x1b[201;1~", // almost marks
-		"\x1b[31m", "\x1b[A", "\x1b[<0;1;1M", "\x1b]0;t\a", "\x1b\\", "\x1b[65;30;97;1;0;1_", "\x1b[0;0;65;1;0;1_", // complete sequences
+		"\x1b[31m", "\x1b[A", "\x1b[<0;1M", "\x1b]0;t\a", "\x1b\\", "\x1b[65;30;97;1;0;1_", "\x1b[0;0;65;1;0;1_", // complete sequences
 	}
 	random := rand.New(rand.NewPCG(3, 4))
 	for range 5000 {
@@ -403,6 +403,32 @@ func TestPasteAfterTornMark(t *testing.T) {
 		in.track([]byte(mark[i:]))
 		if !in.inPaste() {
 			t.Errorf("the mark is cut at %d: the server does not notice the paste", i)
+		}
+	}
+}
+
+// iTerm2 cuts a long paste into pieces, and sends what the mouse does in between. Wherever
+// that is, the text stays the same, and ends at its mark.
+func TestReportsWithinPaste(t *testing.T) {
+	const start, text = ansi.BracketedPasteStart, "é漢 \x1b[31mred\x1b[m \x1b\x1b[20M"
+	const paste = start + text + ansi.BracketedPasteEnd
+	for _, report := range []string{"\x1b[<35;112;40M", "\x1b[<0;1;1m", "\x1b[I", "\x1b[O"} {
+		for i := len(start); i < len(paste); i++ {
+			for _, input := range [][]string{
+				{paste[:i], report, paste[i:] + "k"},
+				{paste[:i] + report + report[:2], report[2:] + paste[i:] + "k"},
+			} {
+				if got, want := describe(appEvents(t, input...)), fmt.Sprintf("paste%q k", text); got != want {
+					t.Errorf("%q:\n got %s\nwant %s", input, got, want)
+				}
+				var in inputStream
+				for _, piece := range input {
+					in.track([]byte(piece))
+				}
+				if in.inPaste() {
+					t.Errorf("%q: the server waits for the end of the paste", input)
+				}
+			}
 		}
 	}
 }

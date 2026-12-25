@@ -3,6 +3,7 @@ package session
 import (
 	"bytes"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -61,10 +62,10 @@ func (in *Input) Text(content string) string {
 // along, so that everything typed later belongs to the paste.
 type pasteFilter struct {
 	pasting bool
-	matched int             // how much of the next mark has come
-	last    time.Time       // when the last input came
-	text    strings.Builder // of the paste that has begun
-	texts   *sync.Map       // of the others by their character; nil if nobody needs them
+	matched int       // how much of the next mark has come
+	last    time.Time // when the last input came
+	text    []byte    // of the paste that has begun, with the end mark
+	texts   *sync.Map // of the others by their character; nil if nobody needs them
 	count   rune
 	before  byte // the last one of the typed input
 }
@@ -78,6 +79,9 @@ func (f *pasteFilter) filter(input []byte) []byte {
 		f.matched = 0
 	}
 	f.last = time.Now()
+	if f.texts == nil { // only a report at the end of the text matters
+		f.text = f.text[max(0, len(f.text)-longestReport):]
+	}
 	out := make([]byte, 0, len(input)+16)
 	report := 0 // where the position in an old mouse report begins
 	for i, b := range input {
@@ -96,8 +100,9 @@ func (f *pasteFilter) filter(input []byte) []byte {
 			f.before = b
 		} else {
 			mark = ansi.BracketedPasteEnd
-			if f.texts != nil {
-				f.text.WriteByte(b)
+			f.text = append(f.text, b)
+			if strings.IndexByte("MmIO", b) >= 0 && f.dropReport() {
+				continue
 			}
 		}
 		if b != mark[f.matched] {
@@ -123,6 +128,28 @@ func (f *pasteFilter) filter(input []byte) []byte {
 	return out
 }
 
+// reportAtEnd matches what the terminal reports of the mouse and the focus.
+var reportAtEnd = regexp.MustCompile(`\x1b\[(<\d+;\d+;\d+[Mm]|[IO])$`)
+
+const longestReport = 32
+
+// dropReport takes a report out of the text of the paste, if one has just ended there.
+// iTerm2 sends a long text in pieces, and reports in between, even within the end mark.
+func (f *pasteFilter) dropReport() bool {
+	end := f.text[max(0, len(f.text)-longestReport):]
+	at := reportAtEnd.FindIndex(end)
+	if at == nil {
+		return false
+	}
+	f.text = f.text[:len(f.text)-len(end)+at[0]]
+	f.matched = 0
+	i := bytes.LastIndexByte(end[:at[0]], ansi.ESC)
+	if i >= 0 && strings.HasPrefix(ansi.BracketedPasteEnd, string(end[i:at[0]])) {
+		f.matched = at[0] - i
+	}
+	return true
+}
+
 // replaced keeps the text of a paste that is complete, and returns a paste of the
 // character that stands for it. The start mark comes once more, because the decoder has
 // missed the first one if that came too slowly or ended something else.
@@ -130,10 +157,10 @@ func (f *pasteFilter) replaced() string {
 	f.count = (f.count + 1) % 1000 // the app does not read that many pastes ahead
 	char := '\U00100000' + f.count // from an area for private use
 	if f.texts != nil {
-		text := strings.TrimSuffix(f.text.String(), ansi.BracketedPasteEnd)
-		f.text.Reset()
+		text := strings.TrimSuffix(string(f.text), ansi.BracketedPasteEnd)
 		f.texts.Store(char, strings.ToValidUTF8(text, ""))
 	}
+	f.text = nil
 	return ansi.BracketedPasteStart + string(char) + ansi.BracketedPasteEnd
 }
 

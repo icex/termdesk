@@ -89,8 +89,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	//   - Sixel pixel corruption (no "delete" command for raw pixels)
 	//   - Performance overhead from per-frame refresh during 60fps events
 	//
-	// Deferred refresh via ImageRefreshMsg ensures sixel/iTerm2 data arrives
-	// AFTER the frame render, see refreshImages.
+	// Kitty images have a layer of their own. Their new places must be known before the next
+	// frame, see imageOutput. Deferred refresh via ImageRefreshMsg ensures sixel/iTerm2 data
+	// arrives AFTER the frame render, see refreshImages.
 	// The refreshPending flag deduplicates: at most ONE ImageRefreshMsg queued.
 	newLayout := layout != "" && ret.windowLayoutKey() != layout
 	hasKitty := ret.kittyPass != nil && ret.kittyPass.HasPlacements()
@@ -100,6 +101,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		shouldSuppress := ret.drag.Active ||
 			ret.hasActiveAnimations() ||
 			ret.inputMode == ModeCopy
+		refresh := newLayout && hasKitty || ret.imageCover() != cover
 
 		switch {
 		case shouldSuppress:
@@ -112,22 +114,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// Sixel/iTerm2: just stop rendering (no erase command exists).
 			}
 			ret.imageState.refreshPending = false // cancel any pending
+			refresh = false
 
 		case ret.imageState.hidden:
-			// Transition from hidden → visible. Schedule ONE deferred refresh.
+			// Transition from hidden → visible.
 			ret.imageState.hidden = false
-			ret.imageState.refreshPending = true
-			retCmd = appendCmd(retCmd, refreshImages(hasImages))
+			refresh = true
 
 		default:
 			// Normal (visible) state — handle per-event refresh.
-			refresh := newLayout && hasKitty || ret.imageCover() != cover
 			switch msg := msg.(type) {
 			case ImageRefreshMsg:
-				// Deferred refresh arrived. Refresh both protocols.
-				if hasKitty {
-					ret.refreshKittyPlacements()
-				}
+				// Deferred refresh arrived.
 				if hasImages {
 					ret.refreshImagePlacements()
 				}
@@ -157,11 +155,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// new image arrival).
 				refresh = true
 			}
-			// Schedule ONE deferred refresh if not already pending (prevents flooding).
-			if refresh && !ret.imageState.refreshPending {
-				ret.imageState.refreshPending = true
-				retCmd = appendCmd(retCmd, refreshImages(hasImages))
-			}
+		}
+		if refresh && hasKitty {
+			ret.refreshKittyPlacements()
+		}
+		// Schedule ONE deferred refresh if not already pending (prevents flooding).
+		if refresh && hasImages && !ret.imageState.refreshPending {
+			ret.imageState.refreshPending = true
+			retCmd = appendCmd(retCmd, refreshImages())
 		}
 	}
 
@@ -180,7 +181,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if newLayout && m.imageState.drawn {
 		ret.imageState.drawn = false
 		retCmd = appendCmd(retCmd, tea.ClearScreen)
-		retCmd = appendCmd(retCmd, refreshImages(true))
+		retCmd = appendCmd(retCmd, refreshImages())
 	}
 
 	// Flush pending sixel/iTerm2 image data through the same pipeline.
@@ -204,12 +205,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // next, which would draw over their pixels. Bubble Tea draws 60 frames a second.
 const imageDelay = 25 * time.Millisecond
 
-// refreshImages asks for a refresh of the images. Kitty images have a layer of
-// their own and need not wait.
-func refreshImages(pixels bool) tea.Cmd {
-	if !pixels {
-		return func() tea.Msg { return ImageRefreshMsg{} }
-	}
+// refreshImages asks for a refresh of the sixel and iTerm2 images.
+func refreshImages() tea.Cmd {
 	return tea.Tick(imageDelay, func(time.Time) tea.Msg { return ImageRefreshMsg{} })
 }
 

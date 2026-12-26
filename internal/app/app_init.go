@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/term"
 	"github.com/creack/pty"
 	"github.com/icex/termdesk/internal/apps/registry"
 	"github.com/icex/termdesk/internal/clipboard"
@@ -188,6 +189,25 @@ func New() Model {
 // (Bubble Tea uses value receivers, so Model gets copied).
 func (m *Model) SetProgram(p *tea.Program) {
 	m.progRef.p = p
+}
+
+// Output returns the terminal that Bubble Tea has to draw on.
+func (m Model) Output(tty term.File) term.File {
+	return imageOutput{tty, m.kittyPass}
+}
+
+// imageOutput is a terminal that shows Kitty images.
+type imageOutput struct {
+	term.File
+	images *terminal.KittyPassthrough
+}
+
+// Write gets a whole frame, or what Bubble Tea writes between two frames.
+func (o imageOutput) Write(frame []byte) (int, error) {
+	if _, err := o.File.Write(o.images.AfterScroll(frame)); err != nil {
+		return 0, err
+	}
+	return len(frame), nil
 }
 
 // queryCellPixelSize returns the real terminal's cell pixel dimensions.

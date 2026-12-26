@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -30,7 +31,8 @@ type imageHost struct {
 	replaced atomic.Bool // by another program that runs on the screen
 
 	mu     sync.Mutex
-	output []byte // all of it
+	output []byte   // all of it
+	seen   []string // what images() returned after each write, if not nil
 }
 
 // Write gets the output of the program.
@@ -42,8 +44,18 @@ func (h *imageHost) Write(output []byte) (int, error) {
 	h.output = append(h.output, output...)
 	h.mu.Unlock()
 	h.screen.Write(bytes.ReplaceAll(output, []byte("\n"), []byte("\r\n"))) // as the tty does
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if images := strings.Join(h.images(), ", "); h.seen != nil && !slices.Contains(h.seen, images) {
+		h.seen = append(h.seen, images)
+	}
 	return len(output), nil
 }
+
+// Bubble Tea asks whether it is a terminal.
+func (h *imageHost) Fd() uintptr              { return ^uintptr(0) }
+func (h *imageHost) Read([]byte) (int, error) { return 0, io.EOF }
+func (h *imageHost) Close() error             { return nil }
 
 // files returns the iTerm2 sequences that the user's terminal has got.
 func (h *imageHost) files() []string {
@@ -98,7 +110,7 @@ func newImageHost(t *testing.T, graphics string) *imageHost {
 
 // start runs a model on the screen.
 func (h *imageHost) start(m Model) {
-	h.p = tea.NewProgram(hostedModel{m}, tea.WithInput(nil), tea.WithOutput(h),
+	h.p = tea.NewProgram(hostedModel{m}, tea.WithInput(nil), tea.WithOutput(m.Output(h)),
 		tea.WithWindowSize(120, 40), tea.WithoutSignals())
 	m.SetProgram(h.p)
 	done := make(chan struct{})
@@ -312,7 +324,7 @@ func TestImagesComeBeforeTheirPlacements(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				h.p.Send(ImageRefreshMsg{})
+				h.p.Send(ImagesChangedMsg{})
 			}
 		}
 	}()
@@ -392,19 +404,16 @@ func TestITerm2ImageAfterAMenu(t *testing.T) {
 // A program can delete its image while a refresh is on its way. The next image needs
 // another one.
 func TestImageAfterADeletedOne(t *testing.T) {
-	t.Setenv("TERMDESK_GRAPHICS", "kitty")
+	t.Setenv("TERMDESK_GRAPHICS", "iterm2")
 	m := setupReadyModel()
-	image := &terminal.KittyCommand{Action: terminal.KittyActionTransmitPlace, Format: 24, Width: 1, Height: 1, Data: []byte("red")}
 	show := func() {
-		m.kittyPass.ForwardCommand(image, nil, "a window", 40, 10, 0, 0, 0, false, nil)
-		_, cmd := m.Update(ImagesChangedMsg{})
-		commands, _ := cmd().(tea.BatchMsg)
-		if !slices.ContainsFunc(commands, func(cmd tea.Cmd) bool { return cmd() == ImageRefreshMsg{} }) {
+		m.imagePass.ForwardImage([]byte("image"), terminal.ImageFormatIterm2, "a window", 0, 0, 0, false, 2)
+		if _, cmd := m.Update(ImagesChangedMsg{}); cmd == nil || cmd() != (ImageRefreshMsg{}) {
 			t.Error("no refresh after an image")
 		}
 	}
 	show()
-	m.kittyPass.ClearWindow("a window")
+	m.imagePass.ClearWindow("a window")
 	m.Update(ImageRefreshMsg{})
 	show()
 }
@@ -475,4 +484,90 @@ func TestImagesNextToAWindow(t *testing.T) {
 	h.expect("over a part of the image", "red 4x2 at 15,8")
 	h.do(func(m *Model) tea.Cmd { m.wm.WindowByID(right.id).Minimized = true; return nil })
 	h.expect("without the second one", "green 4x2 at 11,7")
+}
+
+// Bubble Tea scrolls a part of the screen if it finds rows of the last frame in another place.
+// The user's terminal then moves the images in there, too, also those that have to stay.
+func TestImagesStayWhenRowsMove(t *testing.T) {
+	stay := func(h *imageHost, what string, change func()) {
+		h.t.Helper()
+		before := h.images()
+		h.mu.Lock()
+		h.seen = []string{strings.Join(before, ", ")}
+		h.mu.Unlock()
+		change()
+		h.expect(what, before...)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if len(h.seen) > 1 {
+			h.t.Errorf("%s: user sees one after the other %q", what, h.seen)
+		}
+	}
+	t.Run("output in the tile beside", func(t *testing.T) {
+		h := newImageHost(t, "kitty")
+		left, right := h.open(0, 1, 60, 38), h.open(60, 1, 60, 38)
+		left.run("clear; seq 8; " + show("red", "c=6,r=3"))
+		right.run("clear; seq 100 160")
+		h.expect("at first", "red 6x3 at 1,10")
+		h.waitFor("the output", func() bool { return strings.Contains(h.text(60, 0, 60, 40), "160") })
+		stay(h, "after more output", func() {
+			for i := range 5 {
+				line := fmt.Sprintf("line-%d", i)
+				right.run("echo " + line)
+				h.waitFor("the output", func() bool { return strings.Contains(h.text(60, 0, 60, 40), line) })
+			}
+		})
+	})
+	t.Run("focus on another tile", func(t *testing.T) {
+		h := newImageHost(t, "kitty")
+		above, below := h.open(0, 1, 120, 19), h.open(0, 20, 120, 19)
+		above.run("clear; echo; " + show("red", "c=6,r=3") + "echo below the red image")
+		below.run("clear; echo; " + show("green", "c=6,r=3") + "echo below the green image")
+		h.expect("at first", "red 6x3 at 1,3", "green 6x3 at 1,22")
+		for _, y := range []int{10, 29, 10} {
+			stay(h, fmt.Sprintf("after a click at row %d", y), func() { h.click(60, y, tea.MouseLeft) })
+		}
+	})
+}
+
+// A frame that scrolls a window puts the images back, so it has to know where they are then.
+func TestImageMovesWithItsText(t *testing.T) {
+	h := newImageHost(t, "kitty")
+	s := h.open(0, 1, 120, 38)
+	s.run("clear; seq 60; " + show("red", "c=6,r=3"))
+	h.expect("at first", "red 6x3 at 1,34")
+	h.do(func(m *Model) tea.Cmd {
+		s.run("echo; echo done")
+		h.waitFor("the output", func() bool { return strings.Contains(s.term.Render(), "done") })
+		next, cmd := m.Update(PtyOutputMsg{WindowID: s.id})
+		*m = next.(Model)
+		scroll := "\x1b[1;40r"
+		if got := string(m.kittyPass.AfterScroll([]byte(scroll))); !strings.HasPrefix(got, scroll+"\x1b7\x1b[33;2H\x1b_Ga=p,") {
+			t.Errorf("the next frame has the image at %q", got)
+		}
+		return cmd
+	})
+	h.expect("after two lines", "red 6x3 at 1,32")
+}
+
+// Images are hidden while the user drags a window or looks through its history. They must be
+// back as soon as that is over, without another key or click.
+func TestImagesComeBack(t *testing.T) {
+	h := newImageHost(t, "kitty")
+	h.open(10, 5, 42, 12).imageBelow("green")
+	h.expect("at first", "green 4x2 at 11,7")
+	mouse := tea.Mouse{X: 30, Y: 5, Button: tea.MouseLeft}
+	h.p.Send(tea.MouseClickMsg(mouse))
+	for range 4 {
+		mouse.X, mouse.Y = mouse.X+2, mouse.Y+1
+		h.p.Send(tea.MouseMotionMsg(mouse))
+	}
+	h.expect("while the window is moved")
+	h.p.Send(tea.MouseReleaseMsg(mouse))
+	h.expect("after that", "green 4x2 at 19,11")
+
+	h.do(func(m *Model) tea.Cmd { m.enterCopyModeForFocusedWindow(); return nil })
+	h.expect("in copy mode")
+	h.p.Send(tea.KeyPressMsg{Code: tea.KeyEscape})
+	h.expect("after copy mode", "green 4x2 at 19,11")
 }

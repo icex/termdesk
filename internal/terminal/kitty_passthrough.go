@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
 	"github.com/icex/termdesk/internal/logging"
 	"github.com/icex/termdesk/internal/ttyprobe"
@@ -699,6 +701,11 @@ func (kp *KittyPassthrough) freeImage(img *kittyImage) {
 }
 
 func (kp *KittyPassthrough) placeOne(p *KittyPlacement) {
+	kp.pendingOutput = append(kp.pendingOutput, placeCommand(p)...)
+}
+
+// placeCommand returns what shows an image in its place, or moves it there.
+func placeCommand(p *KittyPlacement) []byte {
 	kittyPassDbg("placeOne: hostID=%d at (%d,%d) rows=%d displayRows=%d maxShowable=%d clipTop=%d pixH=%d",
 		p.HostImageID, p.HostX, p.HostY, p.Rows, p.DisplayRows, p.MaxShowable, p.ClipTop, p.PixelHeight)
 
@@ -767,7 +774,56 @@ func (kp *KittyPassthrough) placeOne(p *KittyPlacement) {
 	// all cursor positioning via tea.Raw — letting the terminal move the
 	// cursor would corrupt the next frame's positioning.
 	buf.WriteString(",C=1,q=2\x1b\\")
-	kp.pendingOutput = append(kp.pendingOutput, buf.Bytes()...)
+	return buf.Bytes()
+}
+
+// AfterScroll returns a frame for the host terminal that leaves the images in their places. If
+// the frame scrolls a part of the screen, the terminal moves the images in there, too, so they
+// are placed again right behind that.
+func (kp *KittyPassthrough) AfterScroll(frame []byte) []byte {
+	kp.mu.Lock()
+	defer kp.mu.Unlock()
+	var images []byte
+	end := -1
+	for _, placements := range kp.placements {
+		for _, p := range placements {
+			if p.Hidden {
+				continue
+			}
+			if end < 0 {
+				if end = scrollEnd(frame); end < 0 {
+					return frame
+				}
+			}
+			images = append(images, placeCommand(p)...)
+		}
+	}
+	if len(images) == 0 {
+		return frame
+	}
+	return slices.Concat(frame[:end], []byte(ansi.SaveCursor), images, []byte(ansi.RestoreCursor), frame[end:])
+}
+
+// scrollEnd returns the end of the last sequence in a frame that moves rows, or -1: margins,
+// which Bubble Tea sets and resets for it, scrolling, inserted or deleted lines.
+func scrollEnd(frame []byte) int {
+	end := -1
+	for i := 0; ; {
+		esc := bytes.IndexByte(frame[i:], '\x1b')
+		if esc < 0 {
+			return end
+		}
+		i += esc + 1
+		if i == len(frame) || frame[i] != '[' {
+			continue
+		}
+		for i++; i < len(frame) && (frame[i] == ';' || '0' <= frame[i] && frame[i] <= '9'); {
+			i++
+		}
+		if i < len(frame) && strings.IndexByte("rSTLM", frame[i]) >= 0 {
+			end = i + 1
+		}
+	}
 }
 
 // RefreshAllPlacements updates image visibility and positions based on current window state.

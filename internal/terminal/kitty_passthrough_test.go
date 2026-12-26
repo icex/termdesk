@@ -93,6 +93,44 @@ func TestPlacementIsHiddenAndMovedByID(t *testing.T) {
 	w.expect("window closed", w.output(), "a=d,d=I,i=1,q=2")
 }
 
+// The host terminal moves images along with the rows that a frame scrolls.
+func TestFrameThatScrollsPutsImagesBack(t *testing.T) {
+	const place = "\x1b7\x1b[4;3H\x1b_Ga=p,i=1,p=2,c=1,r=1,z=10,C=1,q=2\x1b\\\x1b8"
+	tests := []struct{ frame, want string }{
+		{"\x1b[2;39r\x1b[39;1H\x1b[3S\x1b[1;40rtext\x1b[m", "\x1b[2;39r\x1b[39;1H\x1b[3S\x1b[1;40r" + place + "text\x1b[m"},
+		{"\x1b[2;9r\n\x1b[1;40r\x1b[12;20r\n\x1b[1;40rtext", "\x1b[2;9r\n\x1b[1;40r\x1b[12;20r\n\x1b[1;40r" + place + "text"},
+		{"\x1b[5;1H\x1b[2Mtext", "\x1b[5;1H\x1b[2M" + place + "text"},
+		{"\x1b[5;1H\x1b[Ltext", "\x1b[5;1H\x1b[L" + place + "text"},
+		{"\x1b[38;2;1;2;3mrST\x1b[4;7HLM\x1b[?25l\x1b]0;r\a\x1b_Ga=t;rSTLM\x1b\\\x1b[", ""},
+		{"text\x1b", ""},
+		{"", ""},
+	}
+	w := newKittyWindow(t)
+	w.x, w.y = 2, 3
+	w.send("a=T,f=24,s=1,v=1;/wAA")
+	check := func(images bool) {
+		t.Helper()
+		for _, test := range tests {
+			want := test.want
+			if !images || want == "" {
+				want = test.frame
+			}
+			if got := string(w.kp.AfterScroll([]byte(test.frame))); got != want {
+				t.Errorf("%q becomes %q, want %q", test.frame, got, want)
+			}
+		}
+		if w.kp.HasPending() {
+			t.Error("there is more to send")
+		}
+	}
+	check(false) // it is not shown yet
+	w.refresh()
+	check(true)
+	w.kp.HideAllPlacements()
+	w.kp.FlushPending()
+	check(false)
+}
+
 func TestOneImageCanHaveSeveralPlacements(t *testing.T) {
 	w := newKittyWindow(t)
 	w.expect("transmit", w.send("a=t,i=7,f=24,s=40,v=40;AAAA"), "a=t,i=1,f=24,q=2,s=40,v=40;AAAA")

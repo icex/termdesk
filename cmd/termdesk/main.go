@@ -220,7 +220,7 @@ func runApp(resume string) {
 	// Color profile is auto-detected from COLORTERM env var set by the
 	// session server (preserves the connecting client's capabilities).
 	var restarts restarts
-	opts := append(inputOptions(os.Stdin, &restarts),
+	opts := append(inputOptions(os.Stdin, &restarts), tea.WithOutput(m.Output(os.Stdout)),
 		tea.WithEnvironment(append(os.Environ(), "SSH_TTY=/dev/pts/proxy")))
 	// Force TrueColor only when COLORTERM confirms support; otherwise let
 	// Bubble Tea auto-detect from TERM/COLORTERM (supports 256-color etc).

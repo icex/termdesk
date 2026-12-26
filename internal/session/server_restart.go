@@ -176,7 +176,7 @@ func (s *Server) moveClient(binary string) {
 	s.client = nil
 	s.clientMu.Unlock()
 	if client != nil {
-		client.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		client.SetWriteDeadline(time.Now().Add(clientTimeout))
 		WriteMsg(client, MsgRestart, []byte(binary))
 	}
 	s.writeMu.Unlock()

@@ -270,6 +270,11 @@ func (s *Server) received() []byte {
 	return slices.Concat(s.modes.replay(), s.modes.unfinished, s.detachPending)
 }
 
+// clientTimeout is how long a client may take nothing more before it is disconnected. So long
+// the app cannot draw, but the programs in it go on. On a slow connection the terminal needs
+// seconds for the output that the client has got already.
+var clientTimeout = 10 * time.Second
+
 // readPtyLoop reads from the master PTY and forwards to the client.
 func (s *Server) readPtyLoop() {
 	buf := make([]byte, 32768)
@@ -277,15 +282,13 @@ func (s *Server) readPtyLoop() {
 	for {
 		n, err := s.ptmx.Read(buf)
 		if n > 0 {
-			// Forward to connected client with a write deadline to prevent
-			// blocking the PTY read loop if the client is slow to consume.
 			s.clientMu.Lock()
 			data, detach := s.receive(buf[:n])
 			c := s.client
 			s.clientMu.Unlock()
 			if c != nil && len(data) > 0 {
 				s.writeMu.Lock()
-				c.SetWriteDeadline(time.Now().Add(2 * time.Second))
+				c.SetWriteDeadline(time.Now().Add(clientTimeout))
 				writeErr := WriteMsg(c, MsgOutput, data)
 				c.SetWriteDeadline(time.Time{})
 				s.writeMu.Unlock()
@@ -333,7 +336,7 @@ func (s *Server) acceptLoop() {
 		s.client, s.clientGone = conn, gone
 		preamble := s.modes.replay()
 		s.clientMu.Unlock()
-		conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		conn.SetWriteDeadline(time.Now().Add(clientTimeout))
 		err = WriteMsg(conn, MsgRedraw, preamble)
 		conn.SetWriteDeadline(time.Time{})
 		s.writeMu.Unlock()

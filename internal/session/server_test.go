@@ -1976,25 +1976,54 @@ func TestLastInputOfClosedClientArrives(t *testing.T) {
 	}
 }
 
-// The programs would stop if the output waited for a client that does not read.
-func TestStuckClientIsDisconnected(t *testing.T) {
+// floodedServer returns a server whose app prints output, and the end of the only client.
+func floodedServer(t *testing.T, output []byte) (*Server, *net.UnixConn) {
+	t.Helper()
 	ptmx, tty, err := pty.Open()
 	if err != nil {
 		t.Fatal(err)
 	}
 	ptmx = fileutil.Pollable(ptmx)
-	defer ptmx.Close()
+	t.Cleanup(func() { ptmx.Close() })
+	if _, err := term.MakeRaw(tty.Fd()); err != nil {
+		t.Fatal(err)
+	}
 	ends := socketPair(t)
-	s := &Server{ptmx: ptmx, client: ends[1], done: make(chan struct{})}
 	go func() {
 		defer tty.Close()
-		tty.Write(bytes.Repeat([]byte("output "), 200_000))
+		tty.Write(output)
 	}()
+	return &Server{ptmx: ptmx, client: ends[1], done: make(chan struct{})}, ends[0]
+}
+
+// The desktop would never be drawn again if it waited for a client that takes nothing.
+func TestStuckClientIsDisconnected(t *testing.T) {
+	defer func(timeout time.Duration) { clientTimeout = timeout }(clientTimeout)
+	clientTimeout = 100 * time.Millisecond
+	s, _ := floodedServer(t, bytes.Repeat([]byte("output "), 200_000))
+	client := s.client
 	s.readPtyLoop()
 	if s.client != nil {
 		t.Error("the client is still there")
 	}
-	if _, err := ends[1].Write([]byte("more")); !errors.Is(err, net.ErrClosed) {
+	if _, err := client.Write([]byte("more")); !errors.Is(err, net.ErrClosed) {
 		t.Errorf("the connection is still open: %v", err)
+	}
+}
+
+// On a slow connection the client needs seconds for what it has got already. That is no
+// reason to throw the user out.
+func TestSlowClientStaysAttached(t *testing.T) {
+	output := bytes.Repeat([]byte("output "), 200_000)
+	s, client := floodedServer(t, output)
+	go s.readPtyLoop()
+	time.Sleep(3 * time.Second)
+	client.SetReadDeadline(time.Now().Add(20 * time.Second))
+	for got := 0; got < len(output); {
+		_, payload, err := ReadMsg(client)
+		if err != nil {
+			t.Fatalf("after %d of %d bytes: %v", got, len(output), err)
+		}
+		got += len(payload)
 	}
 }

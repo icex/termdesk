@@ -698,13 +698,6 @@ func TestConstrainIterm2Height(t *testing.T) {
 		}
 	})
 
-	t.Run("MultipartFile= prefix", func(t *testing.T) {
-		raw := []byte("\x1b]1337;MultipartFile=name=test;inline=1:data\x07")
-		result := constrainIterm2Height(raw, 3)
-		if !bytes.Contains(result, []byte("height=3")) {
-			t.Errorf("expected height=3: %q", result)
-		}
-	})
 }
 
 // ---------------------------------------------------------------------------
@@ -1302,9 +1295,6 @@ func TestExtractIterm2OSC(t *testing.T) {
 		if string(segs[0].DataBefore) != "pre" {
 			t.Errorf("DataBefore=%q", segs[0].DataBefore)
 		}
-		if segs[0].IsMultipart {
-			t.Error("File= should not be multipart")
-		}
 		if !bytes.Contains(segs[0].RawOSC, []byte("File=")) {
 			t.Error("RawOSC should contain File=")
 		}
@@ -1325,46 +1315,9 @@ func TestExtractIterm2OSC(t *testing.T) {
 		}
 	})
 
-	t.Run("MultipartFile= not multipart flag", func(t *testing.T) {
-		term := newMinimalTerminal()
-		data := []byte("\x1b]1337;MultipartFile=name=test:data\x07")
-		segs, _ := term.extractIterm2OSC(data)
-		if len(segs) != 1 {
-			t.Fatalf("expected 1 segment, got %d", len(segs))
-		}
-		// MultipartFile= is index 1, which is < 2, so IsMultipart = false
-		if segs[0].IsMultipart {
-			t.Error("MultipartFile= should not be marked as IsMultipart")
-		}
-	})
-
-	t.Run("FilePart= is multipart", func(t *testing.T) {
-		term := newMinimalTerminal()
-		data := []byte("\x1b]1337;FilePart=id=1:chunk\x07")
-		segs, _ := term.extractIterm2OSC(data)
-		if len(segs) != 1 {
-			t.Fatalf("expected 1 segment, got %d", len(segs))
-		}
-		if !segs[0].IsMultipart {
-			t.Error("FilePart= should be multipart")
-		}
-	})
-
-	t.Run("FileEnd is multipart", func(t *testing.T) {
-		term := newMinimalTerminal()
-		data := []byte("\x1b]1337;FileEnd\x07")
-		segs, _ := term.extractIterm2OSC(data)
-		if len(segs) != 1 {
-			t.Fatalf("expected 1 segment, got %d", len(segs))
-		}
-		if !segs[0].IsMultipart {
-			t.Error("FileEnd should be multipart")
-		}
-	})
-
 	t.Run("multiple OSC segments", func(t *testing.T) {
 		term := newMinimalTerminal()
-		data := []byte("a\x1b]1337;File=inline=1:data1\x07b\x1b]1337;FilePart=id=1:data2\x07c")
+		data := []byte("a\x1b]1337;File=inline=1:data1\x07b\x1b]1337;File=id=1:data2\x07c")
 		segs, trailing := term.extractIterm2OSC(data)
 		if len(segs) != 2 {
 			t.Fatalf("expected 2 segments, got %d", len(segs))
@@ -1714,15 +1667,6 @@ func TestRefreshGuestXAtContentWidth(t *testing.T) {
 
 	if len(ip.pendingOutput) != 0 {
 		t.Error("GuestX==ContentWidth should not produce output")
-	}
-}
-
-func TestConstrainIterm2WidthMultipartFile(t *testing.T) {
-	b64 := makePNGBase64(1000, 500)
-	raw := []byte(fmt.Sprintf("\x1b]1337;MultipartFile=inline=1:%s\x07", b64))
-	result := constrainIterm2Width(raw, 50, 10)
-	if !bytes.Contains(result, []byte("width=50")) {
-		t.Errorf("expected width=50 for MultipartFile=: %s", result)
 	}
 }
 

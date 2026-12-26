@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,6 +27,9 @@ type imageHost struct {
 	p        *tea.Program
 	screen   *cvt.SafeEmulator
 	replaced atomic.Bool // by another program that runs on the screen
+
+	mu     sync.Mutex
+	output []byte // all of it
 }
 
 // Write gets the output of the program.
@@ -32,7 +37,17 @@ func (h *imageHost) Write(output []byte) (int, error) {
 	if h.replaced.Load() {
 		return len(output), nil
 	}
+	h.mu.Lock()
+	h.output = append(h.output, output...)
+	h.mu.Unlock()
 	return h.screen.Write(output)
+}
+
+// files returns the iTerm2 sequences that the user's terminal has got.
+func (h *imageHost) files() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return regexp.MustCompile(`\x1b]1337;[^\a]*\a`).FindAllString(string(h.output), -1)
 }
 
 // updateFunc is something the user does, run in the app's update loop.
@@ -313,6 +328,40 @@ func TestImageIsShownLater(t *testing.T) {
 	s := h.open(10, 5, 42, 12)
 	s.run(strings.Replace(show("red", "i=7"), "a=T", "a=t", 1) + `sleep 0.3; printf '\033[3;1H\033_Ga=p,i=7,c=4,r=2,C=1\033\\'`)
 	h.expect("an image", "red 4x2 at 11,8")
+}
+
+// imgcat sends images in many small parts.
+func TestITerm2ImageInParts(t *testing.T) {
+	h := newImageHost(t, "iterm2")
+	s := h.open(10, 5, 42, 12)
+	s.run(`printf '\033]1337;MultipartFile=inline=1;width=4;height=2\007'; ` +
+		`for i in 1 2 3 4 5 6 7 8 9; do printf "\033]1337;FilePart=AAA$i\007"; done; printf '\033]1337;FileEnd\007'; echo below`)
+	const image = "\x1b]1337;File=inline=1;width=4;height=2:AAA1AAA2AAA3AAA4AAA5AAA6AAA7AAA8AAA9\a"
+	h.waitFor("the image", func() bool { return slices.Contains(h.files(), image) })
+	for _, got := range h.files() {
+		if got != image {
+			t.Errorf("the terminal gets %q", got)
+		}
+	}
+	h.waitFor("the text below", func() bool { return strings.TrimSpace(h.text(11, 8, 20, 1)) == "below" })
+}
+
+// A file without inline=1 is a download. The terminal asks the user for each one that it
+// gets.
+func TestDownloadIsSentOnce(t *testing.T) {
+	h := newImageHost(t, "iterm2")
+	s := h.open(10, 5, 42, 12)
+	s.run(`printf 'one \033]1337;File=name=eA==;size=3:QUJD\007two'`)
+	h.waitFor("the text", func() bool { return strings.Contains(h.text(11, 6, 20, 4), "one two") })
+	h.waitFor("the file", func() bool { return len(h.files()) > 0 })
+	for range 3 {
+		h.do(func(m *Model) tea.Cmd { m.wm.WindowByID(s.id).Rect.X++; return nil })
+		h.do(func(*Model) tea.Cmd { return func() tea.Msg { return ImageRefreshMsg{} } })
+		time.Sleep(50 * time.Millisecond)
+	}
+	if got := h.files(); len(got) != 1 {
+		t.Errorf("the terminal gets %q", got)
+	}
 }
 
 // A click raises a window. The images of the others must not cover it, and its own can

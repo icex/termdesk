@@ -26,11 +26,11 @@ func (t *Terminal) CaptureState() (handover.Terminal, error) {
 	s := handover.Terminal{
 		Fd: int(t.pty.Fd()), Pid: t.pty.Pid(),
 		Cols: e.Width(), Rows: e.Height(), Emulator: emu,
-		SkipImage: t.kittyDiscard,
+		SkipImage: t.skipString,
 	}
 	// Each step of the processing holds back what it cannot judge yet, so the last
 	// one has the oldest output.
-	s.Unfinished = slices.Concat(t.iterm2OSCBuf, t.sixelDCSBuf, t.kittyAPCBuf, t.osc52Buf, t.osc667Buf, t.heldTail)
+	s.Unfinished = slices.Concat(t.unfinishedIterm2File(), t.iterm2OSCBuf, t.sixelDCSBuf, t.kittyAPCBuf, t.osc52Buf, t.osc667Buf, t.heldTail)
 	s.KittyOwners, s.OtherKeysOwner = t.keys.Owners()
 
 	t.mu.Lock()
@@ -66,7 +66,7 @@ func newFromState(p Pty, s handover.Terminal) (t *Terminal, err error) {
 	t.keys.SetOwners(s.KittyOwners, s.OtherKeysOwner)
 	t.appState = s.AppState
 	t.heldTail = s.Unfinished
-	t.kittyDiscard = s.SkipImage
+	t.skipString = s.SkipImage
 	for _, l := range s.History {
 		line, err := importLine(l)
 		if err != nil {

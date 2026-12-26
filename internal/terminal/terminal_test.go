@@ -2564,29 +2564,6 @@ func TestSafeEmuWriteWithIterm2Callback(t *testing.T) {
 	}
 }
 
-func TestSafeEmuWriteWithIterm2MultipartCallback(t *testing.T) {
-	term, err := New("/bin/echo", nil, 80, 24, 0, 0, "")
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	defer term.Close()
-	term.SetCellPixelSize(10, 20)
-
-	var imgCalls []ImageFormat
-	term.SetOnImageGraphics(func(rawData []byte, format ImageFormat, estimatedCellRows int) int {
-		imgCalls = append(imgCalls, format)
-		return 0
-	})
-
-	// Write data containing a multipart iTerm2 OSC sequence (FilePart=)
-	iterm2Data := []byte("\x1b]1337;FilePart=id=1:AAAA\x07rest")
-	term.safeEmuWrite(iterm2Data)
-
-	if len(imgCalls) != 1 {
-		t.Fatalf("expected 1 image callback for multipart, got %d", len(imgCalls))
-	}
-}
-
 func TestSafeEmuWriteNoImageCallbackNil(t *testing.T) {
 	term, err := New("/bin/echo", nil, 80, 24, 0, 0, "")
 	if err != nil {

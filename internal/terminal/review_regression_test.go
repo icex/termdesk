@@ -54,25 +54,11 @@ func TestTypingAndScreenRedrawDoNotCreateScrollback(t *testing.T) {
 		t.Fatal("real scroll was lost")
 	}
 }
-func TestKittyAPCSizeLimitAndRecovery(t *testing.T) {
-	for _, terminator := range [][]byte{[]byte("\x1b\\"), []byte("\x07")} {
-		tr := &Terminal{}
-		tr.extractKittyAPCs(append([]byte("\x1b_G"), bytes.Repeat([]byte("A"), maxKittyImageSize+1)...))
-		if len(tr.kittyAPCBuf) > maxKittyImageSize {
-			t.Fatal("unterminated APC grew beyond cap")
-		}
-		tr.extractKittyAPCs(bytes.Repeat([]byte("B"), 65536))
-		_, text := tr.extractKittyAPCs(append(terminator, []byte("after")...))
-		if string(text) != "after" {
-			t.Fatalf("text after rejected APC lost: %q", text)
-		}
-	}
+func TestKittyAPCSizeLimit(t *testing.T) {
 	tr := &Terminal{}
 	tr.extractKittyAPCs(append([]byte("\x1b_G"), bytes.Repeat([]byte("A"), maxKittyImageSize+1)...))
-	tr.extractKittyAPCs([]byte("\x1b"))
-	_, text := tr.extractKittyAPCs([]byte("\\after"))
-	if string(text) != "after" {
-		t.Fatal("split ST not recovered")
+	if len(tr.kittyAPCBuf) > maxKittyImageSize {
+		t.Fatal("unterminated APC grew beyond cap")
 	}
 	tr = &Terminal{}
 	segs, _ := tr.extractKittyAPCs(append(append([]byte("\x1b_G"), bytes.Repeat([]byte("A"), maxKittyImageSize+1)...), []byte("\x1b\\")...))

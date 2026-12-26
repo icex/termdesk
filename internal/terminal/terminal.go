@@ -69,22 +69,21 @@ const (
 
 // Terminal combines a PTY session with a VT emulator.
 type Terminal struct {
-	bracketedPaste  bool
-	promptUntil     time.Time // see Starting
-	kittyDiscard    bool
-	kittyDiscardESC bool
-	pty             Pty
-	emu             Emulator
-	closed          bool
-	cursorHidden    bool // tracks whether the child app hid the cursor (DECTCEM)
-	mu              sync.Mutex
-	closeOnce       sync.Once
-	writeCh         chan []byte // buffered write channel for raw PTY input
-	emuCh           chan []byte // async emulator write channel, closed by ReadOnce at the end of the output
-	endOnce         sync.Once   // guards closing emuCh
-	done            chan struct{}
-	inputDone       chan struct{} // closed when inputForwardLoop exits
-	emuWriteDone    chan struct{} // closed when emuWriteLoop exits
+	bracketedPaste bool
+	promptUntil    time.Time // see Starting
+	skipString     bool      // the output goes on with a string that is too long
+	pty            Pty
+	emu            Emulator
+	closed         bool
+	cursorHidden   bool // tracks whether the child app hid the cursor (DECTCEM)
+	mu             sync.Mutex
+	closeOnce      sync.Once
+	writeCh        chan []byte // buffered write channel for raw PTY input
+	emuCh          chan []byte // async emulator write channel, closed by ReadOnce at the end of the output
+	endOnce        sync.Once   // guards closing emuCh
+	done           chan struct{}
+	inputDone      chan struct{} // closed when inputForwardLoop exits
+	emuWriteDone   chan struct{} // closed when emuWriteLoop exits
 
 	readTurn    chan struct{} // ReadOnce takes the token in it, and so does Pause
 	unprocessed atomic.Int64  // bytes on the way to the emulator
@@ -146,6 +145,7 @@ type Terminal struct {
 	onImageGraphics func(rawData []byte, format ImageFormat, estimatedCellRows int) int
 	sixelDCSBuf     []byte // buffer for incomplete sixel DCS sequences
 	iterm2OSCBuf    []byte // buffer for incomplete iTerm2 OSC sequences
+	iterm2File      []byte // a file that comes in parts, as far as it has come
 }
 
 type emuScreen struct {
@@ -548,8 +548,8 @@ func (t *Terminal) holdIncomplete(data []byte) []byte {
 var scannedPrefixes = append([][]byte{
 	osc667Prefix,
 	osc52Prefix,
-	[]byte("\x1b_G"), // kitty image
-	[]byte("\x1bP"),  // sixel image
+	kittyPrefix,
+	[]byte("\x1bP"), // sixel image
 }, iterm2FilePrefixes...)
 
 // incompleteTail returns how many bytes at the end of data the scanners cannot
@@ -590,18 +590,99 @@ func lastCharacter(data []byte) []byte {
 	return data[max(0, len(data)-1):]
 }
 
-// OSC 667 markers for app state protocol.
 var (
-	osc667Prefix  = []byte("\x1b]667;state-response;")
-	osc667TermBEL = byte('\x07') // BEL terminator
+	osc667Prefix = []byte("\x1b]667;state-response;") // state of a bundled app
+	osc52Prefix  = []byte("\x1b]52;")
+	kittyPrefix  = []byte("\x1b_G")
 )
-
-var osc52Prefix = []byte("\x1b]52;")
 
 // maxOSC52Payload caps how much of an unterminated OSC 52 we buffer waiting for
 // the rest. Base64 for a large yank legitimately spans many PTY reads, but an
 // app that never terminates the sequence must not pin memory forever.
 const maxOSC52Payload = 4 << 20
+
+// stringEnd finds the end of the string (OSC, DCS or APC) that data goes on with: the
+// length of its contents, and where the output goes on. The length is -1 if the end is
+// still to come. CAN, SUB and the start of another sequence abort a string: Ctrl+C can end
+// a program within an image, and what the shell writes then must be seen.
+func stringEnd(data []byte, terminators string) (length, next int, aborted bool) {
+	for i, b := range data {
+		switch {
+		case b >= ' ' && b < 0x7f:
+		case b == '\x1b' && i+1 == len(data):
+			return -1, 0, false
+		case b == '\x1b' && data[i+1] == '\\':
+			return i, i + 2, false
+		case b == '\x1b':
+			return i, i, true
+		case b == 0x18 || b == 0x1a:
+			return i, i + 1, true
+		case strings.IndexByte(terminators, b) >= 0 && len(lastCharacter(data[:i+1])) == 1:
+			return i, i + 1, false
+		}
+	}
+	return -1, 0, false
+}
+
+// holdString keeps a string without its end until there is more output. One that is too
+// long is dropped, and skipLongString drops the rest of it.
+func (t *Terminal) holdString(held *[]byte, data []byte, limit int) {
+	if len(data) > limit {
+		t.skipString = true
+		return
+	}
+	*held = bytes.Clone(data)
+}
+
+// goOn returns the output with what a scanner has held back.
+func goOn(held *[]byte, data []byte) []byte {
+	if len(*held) > 0 {
+		data = append(*held, data...)
+		*held = nil
+	}
+	return data
+}
+
+// skipLongString drops the rest of a string that was too long to be kept. The emulator
+// would print it.
+func (t *Terminal) skipLongString(data []byte) []byte {
+	if !t.skipString {
+		return data
+	}
+	length, next, _ := stringEnd(data, "\a\x9c")
+	if length < 0 {
+		return nil
+	}
+	t.skipString = false
+	return data[next:]
+}
+
+// takeStrings takes the strings that begin with prefix out of data, and passes their
+// contents to use.
+func (t *Terminal) takeStrings(data, prefix []byte, held *[]byte, limit int, use func([]byte)) []byte {
+	data = goOn(held, data)
+	var rest []byte
+	for {
+		start := bytes.Index(data, prefix)
+		if start < 0 && rest == nil {
+			return data
+		}
+		if start < 0 {
+			return append(rest, data...)
+		}
+		rest = append(rest, data[:start]...)
+		contents := data[start+len(prefix):]
+		length, next, aborted := stringEnd(contents, "\a")
+		if length < 0 {
+			t.holdString(held, data[start:], limit)
+			return rest
+		}
+		if !aborted {
+			use(contents[:length])
+		}
+		data = contents[next:]
+	}
+}
 
 // extractOSC52 pulls OSC 52 clipboard-set sequences out of the child's output
 // and hands the decoded text to onClipboard. The VT emulator has no OSC 52
@@ -612,66 +693,7 @@ const maxOSC52Payload = 4 << 20
 // Buffers incomplete sequences across calls. Only called from emuWriteLoop
 // (single goroutine), before any data reaches the emulator.
 func (t *Terminal) extractOSC52(data []byte) []byte {
-	if len(t.osc52Buf) > 0 {
-		data = append(t.osc52Buf, data...)
-		t.osc52Buf = nil
-	}
-
-	var result []byte
-	for {
-		idx := bytes.Index(data, osc52Prefix)
-		if idx < 0 {
-			break
-		}
-		payloadStart := idx + len(osc52Prefix)
-
-		// Scan for the terminator: BEL or 7-bit ST. Base64 contains neither,
-		// so anything else in between means the sequence is malformed.
-		end, next, aborted := -1, -1, false
-		for i := payloadStart; i < len(data); i++ {
-			if data[i] == 0x07 {
-				end, next = i, i+1
-				break
-			}
-			if data[i] != 0x1b {
-				continue
-			}
-			if i+1 >= len(data) {
-				break // ESC at the chunk edge — may yet be ESC \, wait for more
-			}
-			if data[i+1] == '\\' {
-				end, next = i, i+2
-			} else {
-				aborted = true
-			}
-			break
-		}
-
-		if aborted {
-			// Not ours to interpret. Emit the prefix so the emulator sees the
-			// sequence unchanged, and resume scanning after it so a following
-			// well-formed OSC 52 is still caught.
-			result = append(result, data[:payloadStart]...)
-			data = data[payloadStart:]
-			continue
-		}
-
-		if end < 0 {
-			result = append(result, data[:idx]...)
-			// Drop a sequence that has outgrown the cap rather than keep
-			// buffering it; the child is misbehaving either way.
-			if len(data)-idx <= maxOSC52Payload {
-				t.osc52Buf = append([]byte(nil), data[idx:]...)
-			}
-			return result
-		}
-
-		result = append(result, data[:idx]...)
-		t.handleOSC52(data[payloadStart:end])
-		data = data[next:]
-	}
-
-	return append(result, data...)
+	return t.takeStrings(data, osc52Prefix, &t.osc52Buf, maxOSC52Payload, t.handleOSC52)
 }
 
 // handleOSC52 decodes an OSC 52 payload ("<Pc>;<Pd>") and reports the text.
@@ -732,62 +754,11 @@ func (t *Terminal) handleOSC52(payload []byte) {
 // Buffers incomplete sequences across calls (large payloads may span multiple
 // PTY read chunks). Only called from emuWriteLoop (single goroutine).
 func (t *Terminal) stripOSC667(data []byte) []byte {
-	// Prepend any buffered data from a previous incomplete sequence.
-	if len(t.osc667Buf) > 0 {
-		data = append(t.osc667Buf, data...)
-		t.osc667Buf = nil
-	}
-
-	idx := bytes.Index(data, osc667Prefix)
-	if idx < 0 {
-		return data
-	}
-
-	// Find the end of the OSC sequence (BEL or ST)
-	payloadStart := idx + len(osc667Prefix)
-	endIdx := -1
-	for i := payloadStart; i < len(data); i++ {
-		if data[i] == osc667TermBEL {
-			endIdx = i
-			break
-		}
-		if i+1 < len(data) && data[i] == '\x1b' && data[i+1] == '\\' {
-			endIdx = i
-			break
-		}
-	}
-	if endIdx < 0 {
-		// Incomplete sequence — buffer from prefix onward, return data before it.
-		// Safety: discard if buffer grows too large (64KB).
-		if len(data)-idx < 64*1024 {
-			t.osc667Buf = make([]byte, len(data)-idx)
-			copy(t.osc667Buf, data[idx:])
-		}
-		if idx > 0 {
-			return data[:idx]
-		}
-		return nil
-	}
-
-	// Extract payload
-	payload := string(data[payloadStart:endIdx])
-	t.mu.Lock()
-	t.appState = payload
-	t.mu.Unlock()
-
-	// Determine how many bytes to strip (including terminator)
-	stripEnd := endIdx + 1
-	if endIdx+1 < len(data) && data[endIdx] == '\x1b' {
-		stripEnd = endIdx + 2 // ST is 2 bytes
-	}
-
-	// Build result without the OSC 667 sequence
-	result := make([]byte, 0, len(data)-(stripEnd-idx))
-	result = append(result, data[:idx]...)
-	result = append(result, data[stripEnd:]...)
-
-	// Recursively strip in case there are multiple sequences
-	return t.stripOSC667(result)
+	return t.takeStrings(data, osc667Prefix, &t.osc667Buf, 64<<10, func(state []byte) {
+		t.mu.Lock()
+		t.appState = string(state)
+		t.mu.Unlock()
+	})
 }
 
 // kittyAPCSegment describes a segment of data followed by an APC command.
@@ -804,100 +775,26 @@ type kittyAPCSegment struct {
 // The caller is responsible for feeding DataBefore to the emulator BEFORE
 // dispatching each Cmd, ensuring cursor position is accurate.
 func (t *Terminal) extractKittyAPCs(data []byte) (segments []kittyAPCSegment, trailing []byte) {
-	if t.kittyDiscard {
-		if t.kittyDiscardESC && len(data) > 0 && data[0] == '\\' {
-			t.kittyDiscard = false
-			data = data[1:]
-		} else {
-			end := bytes.Index(data, []byte("\x1b\\"))
-			termSize := 2
-			if bell := bytes.IndexByte(data, '\x07'); bell >= 0 && (end < 0 || bell < end) {
-				end = bell
-				termSize = 1
-			}
-			if end < 0 {
-				t.kittyDiscardESC = len(data) > 0 && data[len(data)-1] == '\x1b'
-				return nil, nil
-			}
-			t.kittyDiscard = false
-			data = data[end+termSize:]
+	data = goOn(&t.kittyAPCBuf, data)
+	for {
+		start := bytes.Index(data, kittyPrefix)
+		if start < 0 {
+			return segments, data
 		}
-		t.kittyDiscardESC = false
-	}
-	// If we have a partial APC buffered from a previous call, prepend it.
-	if len(t.kittyAPCBuf) > 0 {
-		combined := make([]byte, len(t.kittyAPCBuf)+len(data))
-		copy(combined, t.kittyAPCBuf)
-		copy(combined[len(t.kittyAPCBuf):], data)
-		data = combined
-		t.kittyAPCBuf = t.kittyAPCBuf[:0]
-	}
-
-	// Fast path: no ESC in data means no APC sequences.
-	if !bytes.ContainsRune(data, '\x1b') {
-		return nil, data
-	}
-
-	i := 0
-	lastCopy := 0
-
-	for i < len(data) {
-		if data[i] != '\x1b' || i+2 >= len(data) || data[i+1] != '_' || data[i+2] != 'G' {
-			i++
-			continue
+		contents := data[start+len(kittyPrefix):]
+		length, next, aborted := stringEnd(contents, "\a")
+		if length < 0 {
+			t.holdString(&t.kittyAPCBuf, data[start:], maxKittyImageSize)
+			return segments, data[:start]
 		}
-
-		// Found ESC _ G — search for terminator
-		apcStart := i + 3
-		found := false
-		for j := apcStart; j < len(data); j++ {
-			terminated := false
-			end := j
-			if data[j] == '\x1b' && j+1 < len(data) && data[j+1] == '\\' {
-				terminated = true
-				end = j + 2
-			} else if data[j] == '\x07' {
-				terminated = true
-				end = j + 1
-			}
-			if terminated {
-				payload := data[apcStart:j]
-				if len(payload) > maxKittyImageSize {
-					segments = append(segments, kittyAPCSegment{DataBefore: data[lastCopy:i]})
-					i = end
-					lastCopy = end
-					found = true
-					break
-				}
-				cmd, _ := ParseKittyCommand(payload)
-				seg := kittyAPCSegment{
-					DataBefore: data[lastCopy:i],
-					Cmd:        cmd,
-					RawData:    payload,
-				}
-				segments = append(segments, seg)
-				i = end
-				lastCopy = end
-				found = true
-				break
-			}
+		seg := kittyAPCSegment{DataBefore: data[:start]}
+		if !aborted && length <= maxKittyImageSize {
+			seg.RawData = contents[:length]
+			seg.Cmd, _ = ParseKittyCommand(seg.RawData)
 		}
-		if !found {
-			// Incomplete APC — buffer from ESC_G onwards
-			if len(data)-i > maxKittyImageSize {
-				t.kittyDiscard = true
-				t.kittyDiscardESC = data[len(data)-1] == '\x1b'
-				t.kittyAPCBuf = nil
-			} else {
-				t.kittyAPCBuf = append(t.kittyAPCBuf[:0], data[i:]...)
-			}
-			trailing = data[lastCopy:i]
-			return
-		}
+		segments = append(segments, seg)
+		data = contents[next:]
 	}
-
-	trailing = data[lastCopy:]
-	return
 }
 
 // SetOnKittyGraphics sets a callback that fires when a Kitty graphics APC
@@ -1088,6 +985,7 @@ func (t *Terminal) safeEmuWrite(data []byte) {
 	}()
 
 	data = t.holdIncomplete(data)
+	data = t.skipLongString(data)
 	data = t.stripOSC667(data)
 	data = t.extractOSC52(data)
 	if len(data) == 0 {
@@ -1168,6 +1066,9 @@ func (t *Terminal) feedSixel(data []byte) {
 	segments, trailing := t.extractSixelDCS(data)
 	for _, seg := range segments {
 		t.feedIterm2(seg.DataBefore, imgFn)
+		if seg.RawDCS == nil {
+			continue
+		}
 		cpH := t.cellPixelH
 		if cpH <= 0 {
 			cpH = 16 // reasonable default cell height in pixels
@@ -1182,8 +1083,8 @@ func (t *Terminal) feedSixel(data []byte) {
 	t.feedIterm2(trailing, imgFn)
 }
 
-// feedIterm2 takes the iTerm2 images (File=, MultipartFile=, FilePart=, FileEnd)
-// out of data and feeds the text around them to the emulator.
+// feedIterm2 takes the iTerm2 images out of data and feeds the text around them to
+// the emulator.
 func (t *Terminal) feedIterm2(data []byte, imgFn func([]byte, ImageFormat, int) int) {
 	if len(data) == 0 {
 		return
@@ -1191,13 +1092,15 @@ func (t *Terminal) feedIterm2(data []byte, imgFn func([]byte, ImageFormat, int) 
 	segments, trailing := t.extractIterm2OSC(data)
 	for _, seg := range segments {
 		t.feedEmuData(seg.DataBefore)
-		if seg.IsMultipart {
-			// FilePart/FileEnd: forward raw without cursor injection.
-			imagePassDbg("feedIterm2: multipart chunk len=%d", len(seg.RawOSC))
+		if seg.RawOSC == nil {
+			continue
+		}
+		if !iterm2Inline(seg.RawOSC) {
+			// A download is not on the screen: send it once, as it is.
 			imgFn(seg.RawOSC, ImageFormatIterm2, 0)
 			continue
 		}
-		// File= or MultipartFile=: constrain width AND height
+		// Constrain width AND height
 		// to fit within the guest terminal so the host terminal
 		// doesn't scroll when rendering the image (which would
 		// corrupt the entire viewport in a composited WM).

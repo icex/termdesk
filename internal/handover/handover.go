@@ -32,7 +32,7 @@ type Terminal struct {
 	OtherKeysOwner int
 	AppState       string // what a bundled app wants to be restored
 	Unfinished     []byte // the end of the output, a sequence that goes on
-	SkipImage      bool   // the output goes on with an image that is too large
+	SkipImage      bool   // the output goes on with an image, or another string, that is too long
 	Input          []byte // for the program, which has not taken it yet
 }
 

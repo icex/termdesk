@@ -148,6 +148,7 @@ func TestStateOfUnfinishedOutput(t *testing.T) {
 		"sixel":            "x\x1bP0;1;0q\"1;1;4;6#0~~~~\x1b\\y",
 		"eight bit":        "x\x9b31my\x9d2;title\x9cz\x90q#0~\x9cw",
 		"iterm":            "x\x1b]1337;File=inline=1;size=3:QUJD\x07y",
+		"iterm, parts":     "x\x1b]1337;MultipartFile=inline=1\x07y\x1b]1337;FilePart=QUJD\x07\x1b]1337;FilePart=QUI=\x1b\\\x1b]1337;FileEnd\x07z",
 		"kitty":            "x\x1b_Ga=q,i=1;QUJD\x1b\\y",
 		"app state":        "x\x1b]667;state-response;e30=\x07y",
 		"unknown":          "x\x1bP+q544e\x1b\\y\x1b^private\x1b\\z\x1bXstring\x1b\\",
@@ -193,17 +194,65 @@ func TestStateOfUnfinishedOutput(t *testing.T) {
 	}
 }
 
-func TestStateOfOversizedImage(t *testing.T) {
-	first, _ := quietTerminal(20, 5)
-	defer first.Close()
-	first.SetOnKittyGraphics(func(*KittyCommand, []byte) *PlacementResult { return nil })
-	first.print("a\x1b_Gf=24;" + strings.Repeat("A", maxKittyImageSize))
-	second, _ := moved(t, first)
-	defer second.Close()
-	second.SetOnKittyGraphics(func(*KittyCommand, []byte) *PlacementResult { return nil })
-	second.print("AAAA\x1b\\b")
-	if got := second.CaptureBufferText(); !strings.HasPrefix(got, "ab") {
-		t.Errorf("the screen shows %.40q, want ab", got)
+// Images and other strings have a maximum size. The rest of a larger one is not text.
+func TestOversizedStrings(t *testing.T) {
+	large := strings.Repeat("QUJD", maxImageSize/4)
+	parts := strings.Repeat("\x1b]1337;FilePart="+large[:1<<20]+"\x07", 5)
+	for name, image := range map[string][2]string{
+		"kitty":        {"\x1b_Gf=24;" + large, large + "\x1b\\"},
+		"sixel":        {"\x1bPq" + large, large + "\x1b\\"},
+		"sixel, 8 bit": {"\x90q" + large, large + "\x9c"},
+		"iterm":        {"\x1b]1337;File=inline=1:" + large, large + "\x07"},
+		"iterm, parts": {"\x1b]1337;MultipartFile=inline=1\x07" + parts, parts + "\x1b]1337;FileEnd\x07"},
+		"copied text":  {"\x1b]52;c;" + large, large + "\x07"},
+		"app state":    {"\x1b]667;state-response;" + large, large + "\x07"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			images := 0
+			watch := func(tr *Terminal) {
+				tr.SetOnKittyGraphics(func(*KittyCommand, []byte) *PlacementResult { images++; return nil })
+				tr.SetOnImageGraphics(func([]byte, ImageFormat, int) int { images++; return 0 })
+				tr.SetOnClipboard(func(string) { images++ })
+			}
+			first, _ := quietTerminal(20, 5)
+			defer first.Close()
+			watch(first)
+			for piece := range slices.Chunk([]byte("a"+image[0]), 100_000) {
+				first.print(string(piece))
+			}
+			second, _ := moved(t, first)
+			defer second.Close()
+			watch(second)
+			for _, tr := range []*Terminal{first, second} {
+				images = 0
+				for piece := range slices.Chunk([]byte(image[1]+"b"), 100_000) {
+					tr.print(string(piece))
+				}
+				tr.print("c")
+				if got := shown(tr); got != "abc" || images != 0 {
+					t.Errorf("the screen shows %.40q and %d images, want abc", got, images)
+				}
+				tr.print("\x1b_Gf=24;QUJD\x1b\\\x1b]1337;File=:QUJD\x07")
+				if images != 2 {
+					t.Errorf("%d of 2 smaller images arrive after it", images)
+				}
+			}
+		})
+	}
+}
+
+// Ctrl+C can end a program in the middle of an image. The next sequence ends it, as in
+// other terminals, or the window would show nothing from then on.
+func TestInterruptedStrings(t *testing.T) {
+	for _, image := range []string{
+		"\x1b_Ga=T,f=24;QUJD", "\x1bPq#0~~", "\x90q#0~~", "\x1b]1337;File=inline=1:QUJD",
+		"\x1b]1337;MultipartFile=inline=1\x07\x1b]1337;FilePart=QUJD", "\x1b]52;c;QUJD", "\x1b]667;state-response;QUJD",
+	} {
+		for _, end := range []string{"^C\r\n\x1b[32m", "\x18", "\x1a"} {
+			if got := scanOutput(t, "one ", image, end+"$ ls"); got != "one $ ls" {
+				t.Errorf("after %q and %q: %q", image, end, got)
+			}
+		}
 	}
 }
 

@@ -661,10 +661,7 @@ func constrainIterm2Height(rawData []byte, maxRows int) []byte {
 
 	fileIdx := bytes.Index(rawData, []byte("File="))
 	if fileIdx < 0 {
-		fileIdx = bytes.Index(rawData, []byte("MultipartFile="))
-		if fileIdx < 0 {
-			return rawData
-		}
+		return rawData
 	}
 	colonIdx := bytes.IndexByte(rawData[fileIdx:], ':')
 	if colonIdx < 0 {
@@ -715,10 +712,7 @@ func constrainIterm2Width(rawData []byte, contentWidthCells, cellPixelW int) []b
 	// Find the "File=" prefix and the ":" separator between params and data.
 	fileIdx := bytes.Index(rawData, []byte("File="))
 	if fileIdx < 0 {
-		fileIdx = bytes.Index(rawData, []byte("MultipartFile="))
-		if fileIdx < 0 {
-			return rawData
-		}
+		return rawData
 	}
 
 	colonIdx := bytes.IndexByte(rawData[fileIdx:], ':')
@@ -727,7 +721,7 @@ func constrainIterm2Width(rawData []byte, contentWidthCells, cellPixelW int) []b
 	}
 	colonIdx += fileIdx // absolute index
 
-	// Extract the params string (between File= or MultipartFile= and :)
+	// Extract the params string (between File= and :)
 	eqIdx := bytes.IndexByte(rawData[fileIdx:colonIdx], '=')
 	if eqIdx < 0 {
 		return rawData
@@ -795,7 +789,7 @@ func constrainIterm2Width(rawData []byte, contentWidthCells, cellPixelW int) []b
 // sixelDCSSegment represents a sixel DCS sequence found in PTY output.
 type sixelDCSSegment struct {
 	DataBefore []byte
-	RawDCS     []byte // complete ESC P ... ESC \ sequence
+	RawDCS     []byte // complete ESC P ... ESC \ sequence, nil if it was aborted
 	PixelRows  int    // estimated from raster attributes or '-' count
 }
 
@@ -805,13 +799,7 @@ type sixelDCSSegment struct {
 // Returns segments and trailing non-sixel data. Handles sequences that span
 // buffer boundaries via sixelDCSBuf.
 func (t *Terminal) extractSixelDCS(data []byte) (segments []sixelDCSSegment, trailing []byte) {
-	if len(t.sixelDCSBuf) > 0 {
-		combined := make([]byte, len(t.sixelDCSBuf)+len(data))
-		copy(combined, t.sixelDCSBuf)
-		copy(combined[len(t.sixelDCSBuf):], data)
-		data = combined
-		t.sixelDCSBuf = t.sixelDCSBuf[:0]
-	}
+	data = goOn(&t.sixelDCSBuf, data)
 
 	// Fast path: no ESC and no 8-bit DCS (0x90) means no DCS sequences.
 	if bytes.IndexByte(data, '\x1b') < 0 && bytes.IndexByte(data, 0x90) < 0 {
@@ -845,10 +833,7 @@ func (t *Terminal) extractSixelDCS(data []byte) (segments []sixelDCSSegment, tra
 
 		// Must have 'q' as sixel data introducer
 		if j >= len(data) {
-			// Incomplete — buffer remainder
-			if len(data[dcsStart:]) <= maxImageSize {
-				t.sixelDCSBuf = append(t.sixelDCSBuf[:0], data[dcsStart:]...)
-			}
+			t.holdString(&t.sixelDCSBuf, data[dcsStart:], maxImageSize)
 			trailing = data[lastCopy:dcsStart]
 			return
 		}
@@ -858,52 +843,22 @@ func (t *Terminal) extractSixelDCS(data []byte) (segments []sixelDCSSegment, tra
 		}
 		sixelDataStart := j + 1
 
-		// Find ST: ESC \ (7-bit) or 0x9C (8-bit C1)
-		found := false
-		for k := sixelDataStart; k < len(data); k++ {
-			if _, size := utf8.DecodeRune(data[k:]); size > 1 {
-				k += size - 1
-				continue
-			}
-			var rawDCS []byte
-			if data[k] == '\x1b' && k+1 < len(data) && data[k+1] == '\\' {
-				rawDCS = data[dcsStart : k+2] // 7-bit ST
-			} else if data[k] == 0x9c {
-				rawDCS = data[dcsStart : k+1] // 8-bit ST
-			}
-			if rawDCS != nil {
-				sixelData := data[sixelDataStart:k]
-				pixelRows := parseSixelHeight(sixelData)
-
-				imagePassDbg("extractSixelDCS: found sixel seq len=%d pixelRows=%d", len(rawDCS), pixelRows)
-
-				seg := sixelDCSSegment{
-					DataBefore: data[lastCopy:dcsStart],
-					RawDCS:     rawDCS,
-					PixelRows:  pixelRows,
-				}
-				segments = append(segments, seg)
-				if data[k] == 0x9c {
-					i = k + 1
-				} else {
-					i = k + 2
-				}
-				lastCopy = i
-				found = true
-				break
-			}
-		}
-		if !found {
-			// Incomplete DCS — buffer from start (if within size limit)
-			if len(data[dcsStart:]) <= maxImageSize {
-				t.sixelDCSBuf = append(t.sixelDCSBuf[:0], data[dcsStart:]...)
-				imagePassDbg("extractSixelDCS: buffering incomplete DCS (%d bytes)", len(data[dcsStart:]))
-			} else {
-				imagePassDbg("extractSixelDCS: dropping oversized DCS (%d bytes > %d)", len(data[dcsStart:]), maxImageSize)
-			}
+		// ST has 7 bits (ESC \) or 8 (0x9C)
+		length, next, aborted := stringEnd(data[sixelDataStart:], "\x9c")
+		if length < 0 {
+			t.holdString(&t.sixelDCSBuf, data[dcsStart:], maxImageSize)
 			trailing = data[lastCopy:dcsStart]
 			return
 		}
+		i = sixelDataStart + next
+		seg := sixelDCSSegment{DataBefore: data[lastCopy:dcsStart]}
+		if !aborted {
+			seg.RawDCS = data[dcsStart:i]
+			seg.PixelRows = parseSixelHeight(data[sixelDataStart : sixelDataStart+length])
+			imagePassDbg("extractSixelDCS: found sixel seq len=%d pixelRows=%d", len(seg.RawDCS), seg.PixelRows)
+		}
+		segments = append(segments, seg)
+		lastCopy = i
 	}
 
 	trailing = data[lastCopy:]
@@ -1006,16 +961,13 @@ func truncateSixelBands(rawDCS []byte, maxBands int) []byte {
 
 // iterm2OSCSegment represents an iTerm2 inline image OSC found in PTY output.
 type iterm2OSCSegment struct {
-	DataBefore  []byte
-	RawOSC      []byte // complete ESC ] 1337;File=... BEL/ST sequence
-	IsMultipart bool   // true for FilePart/FileEnd (no cursor injection needed)
+	DataBefore []byte
+	RawOSC     []byte // complete ESC ] 1337;File=... BEL/ST sequence, nil if there is none yet
 }
 
-// iTerm2 file-related OSC prefixes. We intercept all of these:
-// - File=          single-shot inline image
-// - MultipartFile= chunked transfer start
-// - FilePart=      continuation chunk
-// - FileEnd        end marker
+// iterm2FilePrefixes are the sequences for files. One can be sent as a whole, or in
+// parts, as imgcat does: MultipartFile= has the arguments, each FilePart= some of the
+// data, and FileEnd ends it.
 var iterm2FilePrefixes = [][]byte{
 	[]byte("\x1b]1337;File="),
 	[]byte("\x1b]1337;MultipartFile="),
@@ -1023,89 +975,78 @@ var iterm2FilePrefixes = [][]byte{
 	[]byte("\x1b]1337;FileEnd"),
 }
 
-// extractIterm2OSC scans data for iTerm2 inline image OSC sequences.
-// Handles single-shot (File=) and multipart (MultipartFile/FilePart/FileEnd).
+// extractIterm2OSC scans data for the files of iTerm2. One that comes in parts is put
+// together: WezTerm does not know the parts, and an image needs its size and its place.
 func (t *Terminal) extractIterm2OSC(data []byte) (segments []iterm2OSCSegment, trailing []byte) {
-	if len(t.iterm2OSCBuf) > 0 {
-		combined := make([]byte, len(t.iterm2OSCBuf)+len(data))
-		copy(combined, t.iterm2OSCBuf)
-		copy(combined[len(t.iterm2OSCBuf):], data)
-		data = combined
-		t.iterm2OSCBuf = t.iterm2OSCBuf[:0]
+	data = goOn(&t.iterm2OSCBuf, data)
+	for from := 0; ; {
+		start := bytes.Index(data[from:], []byte("\x1b]1337;"))
+		if start < 0 {
+			return segments, data
+		}
+		start += from
+		kind := slices.IndexFunc(iterm2FilePrefixes, func(prefix []byte) bool { return bytes.HasPrefix(data[start:], prefix) })
+		if kind < 0 {
+			from = start + 1 // something else, for the emulator
+			continue
+		}
+		contents := data[start+len(iterm2FilePrefixes[kind]):]
+		length, next, aborted := stringEnd(contents, "\a")
+		if length < 0 {
+			t.holdString(&t.iterm2OSCBuf, data[start:], maxImageSize)
+			return segments, data[:start]
+		}
+		seg := iterm2OSCSegment{DataBefore: data[:start]}
+		switch {
+		case aborted:
+		case kind == 0:
+			seg.RawOSC = data[start : len(data)-len(contents)+next]
+		default:
+			seg.RawOSC = t.addIterm2Part(kind, contents[:length])
+		}
+		segments = append(segments, seg)
+		data, from = contents[next:], 0
 	}
+}
 
-	// Fast path: check for the OSC 1337 prefix
-	if !bytes.Contains(data, []byte("\x1b]1337")) {
-		return nil, data
-	}
-
-	i := 0
-	lastCopy := 0
-
-	for i < len(data) {
-		// Try each known iTerm2 file prefix
-		bestIdx := -1
-		bestPrefix := -1
-		bestPrefixLen := 0
-		for pidx, prefix := range iterm2FilePrefixes {
-			idx := bytes.Index(data[i:], prefix)
-			if idx >= 0 && (bestIdx < 0 || idx < bestIdx) {
-				bestIdx = idx
-				bestPrefix = pidx
-				bestPrefixLen = len(prefix)
-			}
+// addIterm2Part takes a part of a file, whose kind is the index of its prefix. The last one
+// returns the file as one sequence.
+func (t *Terminal) addIterm2Part(kind int, contents []byte) []byte {
+	file := t.iterm2File
+	t.iterm2File = nil
+	switch kind {
+	case 1:
+		t.iterm2File = slices.Concat(iterm2FilePrefixes[0], contents, []byte(":"))
+	case 2:
+		if file != nil && len(file)+len(contents) <= maxImageSize {
+			t.iterm2File = append(file, contents...)
 		}
-		if bestIdx < 0 {
-			break
-		}
-		oscStart := i + bestIdx
-
-		// Find terminator: BEL (\x07) or ST (ESC \)
-		found := false
-		for k := oscStart + bestPrefixLen; k < len(data); k++ {
-			terminated := false
-			end := k
-			if data[k] == '\x07' {
-				terminated = true
-				end = k + 1
-			} else if data[k] == '\x1b' && k+1 < len(data) && data[k+1] == '\\' {
-				terminated = true
-				end = k + 2
-			}
-			if terminated {
-				rawOSC := data[oscStart:end]
-				isMultipart := bestPrefix >= 2 // FilePart or FileEnd
-
-				imagePassDbg("extractIterm2OSC: prefix=%d len=%d multipart=%v",
-					bestPrefix, len(rawOSC), isMultipart)
-
-				seg := iterm2OSCSegment{
-					DataBefore:  data[lastCopy:oscStart],
-					RawOSC:      rawOSC,
-					IsMultipart: isMultipart,
-				}
-				segments = append(segments, seg)
-				i = end
-				lastCopy = end
-				found = true
-				break
-			}
-		}
-		if !found {
-			// Incomplete OSC — buffer (if within size limit)
-			if len(data[oscStart:]) <= maxImageSize {
-				t.iterm2OSCBuf = append(t.iterm2OSCBuf[:0], data[oscStart:]...)
-				imagePassDbg("extractIterm2OSC: buffering incomplete OSC (%d bytes)", len(data[oscStart:]))
-			} else {
-				imagePassDbg("extractIterm2OSC: dropping oversized OSC (%d bytes)", len(data[oscStart:]))
-			}
-			trailing = data[lastCopy:oscStart]
-			return
+	case 3:
+		if file != nil {
+			return append(file, '\a')
 		}
 	}
+	return nil
+}
 
-	trailing = data[lastCopy:]
-	return
+// unfinishedIterm2File returns the parts of a file that has not ended.
+func (t *Terminal) unfinishedIterm2File() []byte {
+	if t.iterm2File == nil {
+		return nil
+	}
+	arguments, data, _ := bytes.Cut(t.iterm2File[len(iterm2FilePrefixes[0]):], []byte(":"))
+	return slices.Concat(iterm2FilePrefixes[1], arguments, []byte("\a"), iterm2FilePrefixes[2], data, []byte("\a"))
+}
+
+// iterm2Inline tells whether a file is to be shown. Others are downloads.
+func iterm2Inline(rawOSC []byte) bool {
+	arguments, _, _ := bytes.Cut(rawOSC[len(iterm2FilePrefixes[0]):], []byte(":"))
+	for argument := range bytes.SplitSeq(arguments, []byte(";")) {
+		if value, ok := bytes.CutPrefix(argument, []byte("inline=")); ok {
+			return len(value) > 0 && value[0] != '0'
+		}
+	}
+	return false
 }
 
 // --- Sixel DA1 Detection ---

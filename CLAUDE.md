@@ -355,8 +355,10 @@ Three protocols, all optional and detected at startup:
   the pixels otherwise. `RefreshAllImages` can draw stored images again, always
   truncated via `truncateSixelBands()` (raster attributes can be wrong), but only
   iTerm2 images are stored.
-- **iTerm2 (OSC 1337)** — same fire-and-forget model as sixel. Multipart support
-  for `File=`, `MultipartFile=`, `FilePart=`, `FileEnd`.
+- **iTerm2 (OSC 1337)** — images are stored and drawn again with each refresh.
+  A file in parts (`MultipartFile=`, `FilePart=`, `FileEnd`, the default of imgcat) is
+  put together and sent as one `File=`, which WezTerm knows, too. Files without
+  `inline=1` are downloads: they are sent once and take no space on the screen.
 
 Image positions count from `Terminal.LinesScrolled()`, which never stops growing;
 `ScrollbackLen()` stops at the size of the history. `Model.imageAreas()` knows where
@@ -378,6 +380,10 @@ sixel pixels injected via `tea.Raw()`.
 Graphics diagnostics use the configured central debug log; there are no
 unconditional `/tmp` logs. Kitty file/shared-memory transports are rejected;
 clients should negotiate direct transmission. Images and partial APCs are bounded.
+All scanners of the output find the end of a string with `stringEnd()` and hold back an
+unfinished one with `holdString()`. The rest of one that is too long is dropped, or the
+emulator would print it, and like in other terminals the next sequence ends a string, or
+Ctrl+C within an image would leave the window blank.
 
 ## Workspaces
 

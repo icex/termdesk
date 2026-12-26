@@ -126,7 +126,14 @@ func TestInterceptedSequencesAtEveryReadBoundary(t *testing.T) {
 		{"\x900;1q#0~~-~~\x9c", `image "\x900;1q#0~~-~~\x9c", ab|cd`},
 		{"\x1b]1337;File=inline=1:aGVsbG8=\x07", `image "\x1b]1337;File=inline=1:aGVsbG8=\a", ab|cd`},
 		{"\x1b]1337;File=inline=1:aGVsbG8=\x1b\\", `image "\x1b]1337;File=inline=1:aGVsbG8=\x1b\\", ab|cd`},
-		{"\x1b]1337;FilePart=aGVs\x07\x1b]1337;FileEnd\x07", `image "\x1b]1337;FilePart=aGVs\a", image "\x1b]1337;FileEnd\a", abcd`},
+		// imgcat sends images in parts. Not all terminals know that, so they get them whole.
+		{"\x1b]1337;MultipartFile=inline=1;size=5\x07\x1b]1337;FilePart=aGVs\x07\x1b]1337;FilePart=bG8=\x1b\\\x1b]1337;FileEnd\x07",
+			`image "\x1b]1337;File=inline=1;size=5:aGVsbG8=\a", ab|cd`},
+		{"\x1b]1337;FilePart=aGVs\x07\x1b]1337;FileEnd\x07", "abcd"},
+		// A file that is not shown takes no space.
+		{"\x1b]1337;File=name=eA==;size=5:aGVsbG8=\x07", `image "\x1b]1337;File=name=eA==;size=5:aGVsbG8=\a", abcd`},
+		{"\x1b]1337;File=inline=0:aGVsbG8=\x07", `image "\x1b]1337;File=inline=0:aGVsbG8=\a", abcd`},
+		{"\x1b]1337;SetMark\x07", "abcd"},
 		{"\x1b]667;state-response;e30=\x07", "state e30=, abcd"},
 		{"\x1b]52;c;aGVsbG8=\x07", "copy hello, abcd"},
 		{"\x1b]1337;CursorShape=1\x07", "abcd"},

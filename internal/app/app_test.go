@@ -2,13 +2,16 @@ package app
 
 import (
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/icex/termdesk/internal/contextmenu"
+	"github.com/icex/termdesk/internal/terminal"
 	"github.com/icex/termdesk/internal/textwidth"
 	"github.com/icex/termdesk/internal/widget"
+	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/pkg/geometry"
 )
 
@@ -1585,16 +1588,34 @@ func TestCloseAllTerminalsEmpty(t *testing.T) {
 	}
 }
 
-func TestCloseAllTerminalsWithWindows(t *testing.T) {
+// A program that ignores the hangup is killed after a while. That must not add up when
+// the user quits.
+func TestCloseAllTerminalsAtOnce(t *testing.T) {
 	m := setupReadyModel()
-	m.openDemoWindow()
-	m.openDemoWindow()
-	if len(m.terminals) < 2 {
-		t.Skip("demo windows don't create real terminals")
+	var pids []int
+	for i := range maxWindows {
+		m.openTerminalWindowWith("/bin/sh", []string{"-c", `trap "" HUP; echo ready; while :; do sleep 0.05; done`}, "", "")
+		term := m.terminals[m.wm.FocusedWindow().ID]
+		run(t, term)
+		waitForText(t, term, "ready")
+		pids = append(pids, term.Pid())
+		if i == maxWindows/2 {
+			m.backgroundWorkspaces = map[string]*backgroundWorkspace{"other": m.activeWorkspace()}
+			m.wm, m.terminals = window.NewManager(120, 40), map[string]*terminal.Terminal{}
+		}
 	}
+	start := time.Now()
 	m.closeAllTerminals()
-	if len(m.terminals) != 0 {
-		t.Error("expected empty terminals after close all")
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("it took %v", took)
+	}
+	for _, pid := range pids {
+		if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
+			t.Errorf("a program still exists: %v", err)
+		}
+	}
+	if len(m.terminals)+len(m.backgroundWorkspaces) != 0 {
+		t.Error("terminals are left")
 	}
 }
 

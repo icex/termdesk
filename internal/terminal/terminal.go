@@ -74,7 +74,8 @@ type Terminal struct {
 	skipString     bool      // the output goes on with a string that is too long
 	pty            Pty
 	emu            Emulator
-	closed         bool
+	closing        bool // Close waits for the program to end
+	closed         bool // nothing works any more
 	cursorHidden   bool // tracks whether the child app hid the cursor (DECTCEM)
 	mu             sync.Mutex
 	closeOnce      sync.Once
@@ -516,6 +517,11 @@ func (t *Terminal) ReadOnce(buf []byte) (int, error) {
 	if err != nil {
 		t.endOnce.Do(func() { close(t.emuCh) })
 		<-t.emuWriteDone
+		t.mu.Lock()
+		if t.closing {
+			err = io.EOF // as expected
+		}
+		t.mu.Unlock()
 	}
 	return n, err
 }
@@ -1609,19 +1615,15 @@ func (t *Terminal) Resize(cols, rows int) {
 	}
 }
 
-// Close terminates the terminal session.
+// Close ends the program and the terminal.
 func (t *Terminal) Close() error {
-	var pty Pty
-	var emu Emulator
-
 	t.mu.Lock()
-	if t.closed {
+	if t.closing {
 		t.mu.Unlock()
 		return nil
 	}
-	t.closed = true
-	pty = t.pty
-	emu = t.emu
+	t.closing = true
+	pty, emu := t.pty, t.emu
 	// Nil out app-facing callbacks before the drain. emuWriteLoop may still
 	// be mid-iteration and would otherwise re-enter onOutput/onBell/onImage/
 	// onKittyGraphics/onScreenClear AFTER the Model has been torn down
@@ -1639,6 +1641,17 @@ func (t *Terminal) Close() error {
 		t.syncFireTimer.Stop()
 		t.syncFireTimer = nil
 	}
+	t.mu.Unlock()
+
+	// Until the program has ended its output is read and its questions are answered.
+	// Neovim asks one at its end, and a shell cannot write while the output of its jobs
+	// fills the PTY. The user would wait until the time for that is up.
+	if pty != nil {
+		_ = pty.Close()
+	}
+
+	t.mu.Lock()
+	t.closed = true
 	// Release scrollback memory now, not whenever the Terminal struct itself
 	// becomes unreachable.
 	t.clearHistory()
@@ -1648,10 +1661,6 @@ func (t *Terminal) Close() error {
 		close(t.writeCh)
 	})
 	t.mu.Unlock()
-
-	if pty != nil {
-		_ = pty.Close()
-	}
 
 	// Close the emulator's input pipe writer to unblock inputForwardLoop's
 	// emu.Read() with an error — without touching the emulator's internal

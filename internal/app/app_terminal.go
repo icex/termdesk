@@ -1436,21 +1436,24 @@ func (m *Model) hasActiveOverlay() bool {
 		(m.contextMenu != nil && m.contextMenu.Visible)
 }
 
-// closeAllTerminals closes all active terminals.
+// closeAllTerminals closes the terminals of all workspaces. It waits only as long as the
+// slowest program takes to end.
 func (m *Model) closeAllTerminals() {
-	for id, term := range m.terminals {
-		term.Close()
-		delete(m.terminals, id)
+	var closing sync.WaitGroup
+	closeThem := func(terminals map[string]*terminal.Terminal) {
+		for _, term := range terminals {
+			closing.Go(func() { term.Close() })
+		}
+		clear(terminals)
 	}
+	closeThem(m.terminals)
+	for _, bg := range m.backgroundWorkspaces {
+		closeThem(bg.terminals)
+	}
+	clear(m.backgroundWorkspaces)
 	m.quakeTerminal = nil
 	m.quakeVisible = false
-	// Also close terminals in background workspaces
-	for path, bg := range m.backgroundWorkspaces {
-		for _, term := range bg.terminals {
-			term.Close()
-		}
-		delete(m.backgroundWorkspaces, path)
-	}
+	closing.Wait()
 }
 
 // resizeTerminalForWindow resizes the terminal to match its window's content area.

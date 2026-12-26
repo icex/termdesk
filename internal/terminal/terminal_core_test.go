@@ -223,6 +223,47 @@ func TestTerminalLastsUntilHangupIsHandled(t *testing.T) {
 	}
 }
 
+// endingPty is a program that asks the terminal something at its end, and waits for the
+// answer. Neovim does that.
+type endingPty struct {
+	scriptedPty
+	question chan string
+	answered bool
+}
+
+func (p *endingPty) Read(buf []byte) (int, error) {
+	select {
+	case s := <-p.question:
+		return copy(buf, s), nil
+	case <-p.stop:
+		return 0, io.EOF
+	}
+}
+
+func (p *endingPty) Close() error {
+	p.question <- "\x1b[c"
+	for end := time.Now().Add(5 * time.Second); !p.answered && time.Now().Before(end); time.Sleep(time.Millisecond) {
+		p.answered = strings.HasSuffix(p.input(), "c")
+	}
+	return p.scriptedPty.Close()
+}
+
+// The user waits until the program has ended.
+func TestCloseAnswersTheProgram(t *testing.T) {
+	p := &endingPty{scriptedPty: scriptedPty{stop: make(chan struct{})}, question: make(chan string)}
+	tr := NewWithDeps(p, cvt.NewSafeEmulator(80, 24), 80, 24)
+	ended := make(chan error, 1)
+	go func() { ended <- readUntilEnd(tr) }()
+	tr.SetOnOutput(func() { t.Error("the app hears of output of a closed terminal") })
+	tr.Close()
+	if !p.answered {
+		t.Error("the program has asked in vain")
+	}
+	if err := <-ended; err != io.EOF {
+		t.Errorf("reading a closed terminal reported %v, want EOF", err)
+	}
+}
+
 func TestCloseEndsProgramThatIgnoresHangup(t *testing.T) {
 	tr, err := New("/bin/sh", []string{"-c", `trap "" HUP; echo started; while :; do sleep 0.05; done`}, 80, 24, 0, 0, "")
 	if err != nil {

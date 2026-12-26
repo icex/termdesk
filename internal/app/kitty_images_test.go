@@ -330,6 +330,26 @@ func TestImageIsShownLater(t *testing.T) {
 	h.expect("an image", "red 4x2 at 11,8")
 }
 
+// A program can delete its image while a refresh is on its way. The next image needs
+// another one.
+func TestImageAfterADeletedOne(t *testing.T) {
+	t.Setenv("TERMDESK_GRAPHICS", "kitty")
+	m := setupReadyModel()
+	image := &terminal.KittyCommand{Action: terminal.KittyActionTransmitPlace, Format: 24, Width: 1, Height: 1, Data: []byte("red")}
+	show := func() {
+		m.kittyPass.ForwardCommand(image, nil, "a window", 40, 10, 0, 0, 0, false, nil)
+		_, cmd := m.Update(KittyFlushMsg{})
+		commands, _ := cmd().(tea.BatchMsg)
+		if !slices.ContainsFunc(commands, func(cmd tea.Cmd) bool { return cmd() == ImageRefreshMsg{} }) {
+			t.Error("no refresh after an image")
+		}
+	}
+	show()
+	m.kittyPass.ClearWindow("a window")
+	m.Update(ImageRefreshMsg{})
+	show()
+}
+
 // imgcat sends images in many small parts.
 func TestITerm2ImageInParts(t *testing.T) {
 	h := newImageHost(t, "iterm2")

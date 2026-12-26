@@ -115,7 +115,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch msg := msg.(type) {
 			case ImageRefreshMsg:
 				// Deferred refresh arrived. Refresh both protocols.
-				ret.imageState.refreshPending = false
 				if hasKitty {
 					ret.refreshKittyPlacements()
 				}
@@ -426,6 +425,9 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ImageRefreshMsg:
 		// Deferred image refresh catch-up. Don't dirty the cache —
 		// no frame redraw needed, just re-send images at current positions.
+		// It counts even if there are no images left, or it would seem to be
+		// on its way for ever.
+		m.imageState.refreshPending = false
 		dirty = false
 		return m, nil
 

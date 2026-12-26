@@ -351,15 +351,8 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 	}
 
 	// Clicking on toast notifications opens notification center
-	if toasts := m.notifications.VisibleToasts(); len(toasts) > 0 {
-		toastW := 44
-		if toastW > m.width-4 {
-			toastW = m.width - 4
-		}
-		toastX := m.width - toastW - 1
-		toastY := 2
-		toastEndY := toastY + len(toasts)*5 // each toast ~4 rows + 1 gap
-		if mouse.X >= toastX && mouse.Y >= toastY && mouse.Y < toastEndY {
+	for _, toast := range toastBoxes(m.width, m.notifications, m.theme) {
+		if toast.Contains(p) {
 			m.notifications.ShowCenter()
 			return m, nil
 		}

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -1179,28 +1180,33 @@ func TestMouseClickSettingsPanel(t *testing.T) {
 	// No panic = success
 }
 
+// A click on a toast opens the notification center. One beside it is for what is there.
 func TestMouseClickOnToastOpensNotificationCenter(t *testing.T) {
-	m := setupReadyModel()
-	m.notifications.Push("Test", "body", notification.Info)
-
-	toasts := m.notifications.VisibleToasts()
-	if len(toasts) == 0 {
-		t.Skip("no visible toasts (may have expired)")
-	}
-
-	toastW := 44
-	if toastW > m.width-4 {
-		toastW = m.width - 4
-	}
-	toastX := m.width - toastW - 1
-	toastY := 2
-
-	click := tea.MouseClickMsg(tea.Mouse{X: toastX + 5, Y: toastY + 1, Button: tea.MouseLeft})
-	updated, _ := m.Update(click)
-	model := updated.(Model)
-
-	if !model.notifications.CenterVisible() {
-		t.Error("clicking on toast should open notification center")
+	for _, width := range []int{120, 40} {
+		m := setupReadyModel()
+		m = update(m, tea.WindowSizeMsg{Width: width, Height: 40})
+		m.notifications.Push("Test", "body", notification.Info)
+		m.notifications.Push("Test", strings.Repeat("a message of several lines ", 5), notification.Warning)
+		drawn := NewBuffer(width, 40, "")
+		drawn.FillRectC(geometry.Rect{Width: width, Height: 40}, '·', nil, nil)
+		RenderToasts(drawn, m.notifications, m.theme)
+		onToast := 0
+		for y := 1; y < 38; y++ {
+			for x := range width {
+				want := drawn.Cells[y][x].Char != '·'
+				if want {
+					onToast++
+				}
+				m.notifications.HideCenter()
+				after := update(m, tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+				if got := after.notifications.CenterVisible(); got != want {
+					t.Fatalf("width %d, click at %d,%d: opens the notification center: %v, there is a toast: %v", width, x, y, got, want)
+				}
+			}
+		}
+		if onToast < 2*4*30 {
+			t.Errorf("width %d: only %d cells belong to toasts", width, onToast)
+		}
 	}
 }
 

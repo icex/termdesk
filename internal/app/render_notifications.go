@@ -8,19 +8,25 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/internal/notification"
+	"github.com/icex/termdesk/pkg/geometry"
 )
 
 // RenderToasts draws toast notifications in the top-right corner of the buffer.
 func RenderToasts(buf *Buffer, notifs *notification.Manager, theme config.Theme) {
-	toasts := notifs.VisibleToasts()
-	if len(toasts) == 0 {
-		return
+	for _, toast := range toastBoxes(buf.Width, notifs, theme) {
+		stampANSI(buf, toast.X, toast.Y, toast.text, toast.Width, toast.Height)
 	}
+}
 
-	toastW := 50 // Increased from 42 to fit longer messages
-	if toastW > buf.Width-4 {
-		toastW = buf.Width - 4
-	}
+// toastBox is a toast notification as it is drawn.
+type toastBox struct {
+	geometry.Rect
+	text string
+}
+
+// toastBoxes returns the visible toasts on a screen of this width.
+func toastBoxes(width int, notifs *notification.Manager, theme config.Theme) (boxes []toastBox) {
+	toastW := min(50, width-4)
 
 	fgColor := lipgloss.Color(theme.MenuBarFg)
 	bgColor := lipgloss.Color(theme.ActiveBorderBg)
@@ -28,7 +34,7 @@ func RenderToasts(buf *Buffer, notifs *notification.Manager, theme config.Theme)
 	subtleFg := lipgloss.Color(theme.SubtleFg)
 
 	y := 2 // start below menu bar
-	for _, toast := range toasts {
+	for _, toast := range notifs.VisibleToasts() {
 		// Severity icon + color
 		var icon string
 		var iconColor color.Color
@@ -84,13 +90,10 @@ func RenderToasts(buf *Buffer, notifs *notification.Manager, theme config.Theme)
 
 		w := lipgloss.Width(rendered)
 		h := lipgloss.Height(rendered)
-		startX := buf.Width - w - 1
-		if startX < 0 {
-			startX = 0
-		}
-		stampANSI(buf, startX, y, rendered, w, h)
+		boxes = append(boxes, toastBox{geometry.Rect{X: max(0, width-w-1), Y: y, Width: w, Height: h}, rendered})
 		y += h + 1
 	}
+	return boxes
 }
 
 // RenderNotificationCenter draws the notification center as a right-side panel.

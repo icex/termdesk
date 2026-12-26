@@ -880,8 +880,14 @@ func TestRestartWaitsForClient(t *testing.T) {
 
 func TestModesSurviveServerRestart(t *testing.T) {
 	s := startSession(t)
-	if _, modes := s.connect(); modes != focusTerminalModes {
-		t.Fatalf("got %q\nwant %q", modes, focusTerminalModes)
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(time.Millisecond) {
+		_, modes := s.connect()
+		if modes == focusTerminalModes {
+			break
+		}
+		if time.Now().After(end) { // until then the app may not have drawn yet
+			t.Fatalf("got %q\nwant %q", modes, focusTerminalModes)
+		}
 	}
 	s.restart("second")
 	if _, modes := s.connect(); modes != focusTerminalModes {

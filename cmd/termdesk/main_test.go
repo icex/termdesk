@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/creack/pty"
 )
 
@@ -98,5 +99,55 @@ command = "touch '`+started+`'; sleep 3; touch '`+survived+`'"
 				t.Fatal("widget command outlived the app")
 			}
 		})
+	}
+}
+
+// resizedModel notes the sizes that it gets. The terminal gets its size at the last moment
+// before Bubble Tea listens for changes, but after it has looked at the size.
+type resizedModel struct {
+	tty   *os.File
+	sizes chan tea.WindowSizeMsg
+}
+
+func (m resizedModel) Init() tea.Cmd {
+	pty.Setsize(m.tty, &pty.Winsize{Rows: 33, Cols: 110})
+	syscall.Kill(os.Getpid(), syscall.SIGWINCH)
+	time.Sleep(20 * time.Millisecond)
+	return nil
+}
+
+func (m resizedModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if size, ok := msg.(tea.WindowSizeMsg); ok {
+		m.sizes <- size
+	}
+	return m, nil
+}
+
+func (m resizedModel) View() tea.View { return tea.NewView("") }
+
+// A client attaches while the app starts, on a busy machine at any moment of that.
+func TestSizeAtTheStartArrives(t *testing.T) {
+	ptmx, tty, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ptmx.Close()
+	defer tty.Close()
+	pty.Setsize(tty, &pty.Winsize{Rows: 24, Cols: 80})
+	go io.Copy(io.Discard, ptmx)
+	sizes := make(chan tea.WindowSizeMsg, 10)
+	p := tea.NewProgram(resizedModel{tty, sizes}, tea.WithInput(nil), tea.WithOutput(tty), tea.WithoutSignalHandler())
+	repeatFirstResize(p)
+	go p.Run()
+	defer p.Kill()
+	for timeout := time.After(5 * time.Second); ; {
+		select {
+		case size := <-sizes:
+			if size.Width == 110 && size.Height == 33 {
+				return
+			}
+		case <-timeout:
+			t.Fatal("the app does not get the size of the terminal")
+		}
 	}
 }

@@ -246,12 +246,26 @@ func runApp(resume string) {
 		}()
 	}
 	go session.AwaitRestart(restarts.request)
+	repeatFirstResize(p)
 	_, err := p.Run()
 	widget.StopCommands()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "termdesk: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// repeatFirstResize makes the app look at its terminal again when that changes for the first
+// time. Bubble Tea begins to listen for changes only after it has looked at the size, and the
+// client can attach in between: the desktop would keep the size of the server, or stay blank.
+func repeatFirstResize(p *tea.Program) {
+	resized := make(chan os.Signal, 1)
+	signal.Notify(resized, syscall.SIGWINCH)
+	go func() {
+		<-resized
+		signal.Stop(resized)
+		p.Send(tea.RequestWindowSize())
+	}()
 }
 
 // runServer runs the server process for a named session. It goes on with the state

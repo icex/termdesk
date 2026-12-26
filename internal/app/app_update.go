@@ -803,6 +803,7 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case QuitFinalizeMsg:
+		m.removeUnsavedTexts()
 		m.closeAllTerminals()
 		return m, tea.Quit
 

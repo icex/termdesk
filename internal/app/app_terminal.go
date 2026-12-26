@@ -1504,6 +1504,9 @@ const viewedText = "termdesk-clip-*.txt"
 
 // openClipboardViewer opens a new terminal window with `less` displaying the text.
 func (m *Model) openClipboardViewer(text string) tea.Cmd {
+	if len(m.wm.Windows()) >= maxWindows {
+		return nil // no window would delete the file
+	}
 	// Write text to a temp file for `less` to display
 	f, err := os.CreateTemp("", viewedText)
 	if err != nil {
@@ -1523,5 +1526,22 @@ func removeViewedText(w *window.Window) {
 	}
 	if ok, _ := filepath.Match(viewedText, filepath.Base(w.Args[0])); ok {
 		os.Remove(w.Args[0])
+	}
+}
+
+// removeUnsavedTexts does so for the windows that end with termdesk: a workspace is saved
+// without its exited windows. Not in closeAllTerminals, which the check of another build
+// calls while this one still runs.
+func (m *Model) removeUnsavedTexts() {
+	managers := []*window.Manager{m.wm}
+	for _, bg := range m.backgroundWorkspaces {
+		managers = append(managers, bg.wm)
+	}
+	for _, wm := range managers {
+		for _, w := range wm.Windows() {
+			if w.Exited {
+				removeViewedText(w)
+			}
+		}
 	}
 }

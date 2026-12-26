@@ -1,7 +1,7 @@
 package app
 
 import (
-	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -812,24 +812,50 @@ func TestClipboardKeyEnterClosesAndPastes(t *testing.T) {
 	}
 }
 
-// The text can be a password: its file goes with the viewer.
+// The text can be a password: its file goes with the viewer. It stays only if the viewer
+// runs when termdesk ends, for the workspace restores it.
 func TestClipboardKeyVOpensViewer(t *testing.T) {
-	for name, end := range map[string]func(m *Model, w *window.Window){
-		"window is closed": func(m *Model, w *window.Window) { m.closeWindow(w) },
-		"pane is closed": func(m *Model, w *window.Window) {
+	exit := func(m *Model, w *window.Window) {
+		*m = update(*m, PtyClosedMsg{WindowID: w.ID, term: m.terminals[w.ID]})
+	}
+	for name, tt := range map[string]struct {
+		before func(t *testing.T, m *Model) // keeps the viewer from opening
+		end    func(m *Model, w *window.Window)
+		stays  bool
+	}{
+		"window is closed": {end: func(m *Model, w *window.Window) { m.closeWindow(w) }},
+		"pane is closed": {end: func(m *Model, w *window.Window) {
 			m.splitPane(window.SplitHorizontal)
 			m.closePane(w, w.ID)
 			t.Cleanup(func() { m.closeWindow(w) })
-		},
-		"no less": nil,
+		}},
+		"exited, and termdesk ends": {end: func(m *Model, w *window.Window) {
+			exit(m, w)
+			*m = update(*m, QuitFinalizeMsg{})
+		}},
+		"exited in the background, and termdesk ends": {end: func(m *Model, w *window.Window) {
+			exit(m, w)
+			m.activeWorkspacePath = filepath.Join(t.TempDir(), "workspace.toml")
+			m.backgroundWorkspaces = map[string]*backgroundWorkspace{m.activeWorkspacePath: m.activeWorkspace()}
+			m.wm, m.terminals = window.NewManager(120, 40), map[string]*terminal.Terminal{}
+			*m = update(*m, QuitFinalizeMsg{})
+		}},
+		"termdesk ends": {end: func(m *Model, w *window.Window) { *m = update(*m, QuitFinalizeMsg{}) }, stays: true},
+		"no less":       {before: func(t *testing.T, m *Model) { t.Setenv("PATH", t.TempDir()) }},
+		"no room": {before: func(t *testing.T, m *Model) {
+			for range maxWindows {
+				m.openTerminalWindowWith("/bin/cat", nil, "", "")
+			}
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv("TMPDIR", dir)
-			if end == nil {
-				t.Setenv("PATH", dir)
-			}
 			m := setupDesktop(t)
+			t.Cleanup(func() { m.closeAllTerminals() })
+			if tt.before != nil {
+				tt.before(t, &m)
+			}
 			m.clipboard.Copy("view-me")
 			m.clipboard.ShowHistory()
 
@@ -839,13 +865,13 @@ func TestClipboardKeyVOpensViewer(t *testing.T) {
 			if m.clipboard.Visible {
 				t.Error("v should close clipboard history")
 			}
-			if end != nil {
+			if tt.end != nil {
 				w := m.wm.FocusedWindow()
 				run(t, m.terminals[w.ID])
 				waitForText(t, m.terminals[w.ID], "view-me")
-				end(&m, w)
+				tt.end(&m, w)
 			}
-			if files, _ := os.ReadDir(dir); len(files) != 0 {
+			if files, _ := filepath.Glob(filepath.Join(dir, viewedText)); (len(files) != 0) != tt.stays {
 				t.Errorf("left behind: %v", files)
 			}
 		})

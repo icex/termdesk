@@ -516,6 +516,10 @@ func TestBrokenAnswerIsGivenUp(t *testing.T) {
 	if got := describe(appEvents(t, "a"+broken, pause, "ls\r", "ls\r")); got != "a l s enter l s enter" {
 		t.Errorf("the app gets %s", got)
 	}
+	// Nothing of it gets into the next paste.
+	if got := describe(appEvents(t, broken, pause, "\x1b[200~text\x1b[201~", "k")); got != `paste"text" k` {
+		t.Errorf("the app gets %s", got)
+	}
 	// The server cancels it if the client goes away at that moment.
 	if got := describe(appEvents(t, "a"+broken, pause, answerCancel, "k")); got != "a k" {
 		t.Errorf("the app gets %s", got)

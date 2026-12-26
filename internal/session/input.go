@@ -108,7 +108,7 @@ func (f *pasteFilter) filter(input []byte) []byte {
 		f.matched = 0
 	}
 	if f.answer && !f.answering() && !bytes.HasPrefix(input, []byte(answerCancel)) {
-		f.answer = false
+		f.answer, f.text = false, nil
 	}
 	f.last = time.Now()
 	if f.texts == nil { // only what may be a report or the end of the text matters

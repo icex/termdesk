@@ -106,8 +106,17 @@ func (f *pasteFilter) filter(input []byte) []byte {
 	// The decoder has taken the start of a mark for keys if the rest comes late. The user
 	// can type a mark, but not the whole rest at once: that is a paste. It is late if the
 	// app was busy, or if the connection is slow.
-	if !f.pasting && time.Since(f.last) > keyTimeout && !bytes.HasPrefix(input, []byte(ansi.BracketedPasteStart[f.matched:])) {
-		f.matched = 0
+	if pause := time.Since(f.last); !f.pasting && pause > uv.DefaultEscTimeout {
+		text, complete := bytes.CutPrefix(input, []byte(ansi.BracketedPasteStart[f.matched:]))
+		if complete && f.matched > len("\x1b[") {
+			// The decoder drops a start like this one, and replaced() sends a whole mark. So
+			// the rest would only be typed. But the program has got a shorter start as Escape
+			// or Alt+[, and the typed rest completes the mark there. A shell would run the
+			// lines of the paste without it.
+			input, f.matched, f.pasting = text, 0, true
+		} else if !complete && pause > keyTimeout {
+			f.matched = 0
+		}
 	}
 	if f.answer && !f.answering() && !bytes.HasPrefix(input, []byte(answerCancel)) {
 		f.answer, f.text = false, nil

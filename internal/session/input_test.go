@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -109,8 +110,9 @@ func TestInputStreamSurvivesGarbage(t *testing.T) {
 	}
 }
 
-// pause is a piece of input that never comes: the app stops waiting for it.
-const pause = "a pause"
+// pause is a piece of input that never comes: the app stops waiting for it. After a short
+// one the server still waits.
+const pause, shortPause = "a pause", "a short pause"
 
 // pieces is the input of the app when each read gets only one piece of it.
 type pieces struct {
@@ -121,8 +123,8 @@ type pieces struct {
 }
 
 func (p *pieces) Read(buf []byte) (int, error) {
-	if len(p.next) > 0 && p.next[0] == pause {
-		time.Sleep(keyTimeout + 10*time.Millisecond)
+	if len(p.next) > 0 && (p.next[0] == pause || p.next[0] == shortPause) {
+		time.Sleep(map[string]time.Duration{pause: keyTimeout, shortPause: uv.DefaultEscTimeout}[p.next[0]] + 10*time.Millisecond)
 		p.next = p.next[1:]
 	}
 	if len(p.next) == 0 {
@@ -155,7 +157,11 @@ func decode(t *testing.T, plain bool, input []string) (events []uv.Event) {
 		in, start := NewInput(r), time.Now()
 		events = readEvents(t, in, &pieces{in, keyboard, input, plain})
 		r.Close()
-		if slices.Contains(input, pause) || time.Since(start) < uv.DefaultEscTimeout {
+		limit := uv.DefaultEscTimeout
+		if slices.Contains(input, shortPause) {
+			limit = keyTimeout
+		}
+		if slices.Contains(input, pause) || time.Since(start) < limit {
 			return events
 		}
 	}
@@ -402,14 +408,46 @@ func TestTypedMarkBeginsNoPaste(t *testing.T) {
 	}
 }
 
+// busyEvents returns what an app gets that is busy: it reads on, but its decoder gets to
+// all of that only at the end.
+func busyEvents(t *testing.T, input ...string) []uv.Event {
+	t.Helper()
+	r, keyboard, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	in := NewInput(r)
+	got, err := io.ReadAll(&pieces{in, keyboard, input, false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return readEvents(t, in, bytes.NewReader(got))
+}
+
 // The app reads the rest of a start mark late if it was busy with the keys before it, or
-// if the connection is slow. The text is a paste all the same, not typed input.
+// if the connection is slow. The text is a paste all the same, not typed input. The rest of
+// the mark is typed only behind Escape and Alt+[, which the program has got by then: it
+// completes the mark there, or a shell would run the lines.
 func TestPasteAfterTornMark(t *testing.T) {
-	const mark, rest = ansi.BracketedPasteStart, "\x1b]0;one\rtwo" + ansi.BracketedPasteEnd
+	const mark, end = ansi.BracketedPasteStart, ansi.BracketedPasteEnd
+	late := map[int]string{1: "esc [ 2 0 0 ~ ", 2: "alt+[ 2 0 0 ~ "}
 	for i := 1; i < len(mark); i++ {
-		got := describe(appEvents(t, "k"+mark[:i], pause, mark[i:]+rest+"k"))
-		if !strings.HasSuffix(got, ` paste"\x1b]0;one\rtwo" k`) {
-			t.Errorf("the mark is cut at %d: got %s", i, got)
+		dropped := "" // the app ignores this
+		if i > 2 {
+			dropped = fmt.Sprintf("%q ", mark[:i])
+			late[i] = dropped
+		}
+		text := end[i:] + "\x1b]0;one\rtwo" // must not be taken for the end
+		paste := fmt.Sprintf("paste%q k", text)
+		for _, pause := range []string{pause, shortPause} {
+			input := []string{"k" + mark[:i], pause, mark[i:] + text + end + "k"}
+			if got, want := describe(appEvents(t, input...)), "k "+late[i]+paste; got != want {
+				t.Errorf("the mark is cut at %d by %s:\n got %s\nwant %s", i, pause, got, want)
+			}
+			if got, want := describe(busyEvents(t, input...)), "k "+dropped+paste; got != want {
+				t.Errorf("the mark is cut at %d by %s, and the app is busy:\n got %s\nwant %s", i, pause, got, want)
+			}
 		}
 		var in inputStream
 		in.track([]byte(mark[:i]))
@@ -418,6 +456,11 @@ func TestPasteAfterTornMark(t *testing.T) {
 		if !in.inPaste() {
 			t.Errorf("the mark is cut at %d: the server does not notice the paste", i)
 		}
+	}
+	// It may even come in parts if the app has hardly given it up.
+	got := describe(appEvents(t, mark[:3], shortPause, mark[3:4], mark[4:]+"text"+end, "k"))
+	if want := `"\x1b[2" 0 0 ~ paste"text" k`; got != want {
+		t.Errorf("the rest comes in parts:\n got %s\nwant %s", got, want)
 	}
 }
 

@@ -4,6 +4,7 @@ package handover
 
 import (
 	"image/color"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -30,10 +31,11 @@ type Terminal struct {
 	// each level of the kitty protocol, on both screens, and modifyOtherKeys.
 	KittyOwners    [2][]int
 	OtherKeysOwner int
-	AppState       string // what a bundled app wants to be restored
-	Unfinished     []byte // the end of the output, a sequence that goes on
-	SkipImage      bool   // the output goes on with an image, or another string, that is too long
-	Input          []byte // for the program, which has not taken it yet
+	AppState       string    // what a bundled app wants to be restored
+	Unfinished     []byte    // the end of the output, a sequence that goes on
+	SkipImage      bool      // the output goes on with an image, or another string, that is too long
+	Input          []byte    // for the program, which has not taken it yet
+	PromptUntil    time.Time // when it is not Starting any more
 }
 
 // Emulator is the state of a terminal emulator.

@@ -39,6 +39,7 @@ func (t *Terminal) CaptureState() (handover.Terminal, error) {
 	s.AppState = t.appState
 	s.Scrolled = t.scrolled
 	s.Input = slices.Clone(t.unsent)
+	s.PromptUntil = t.promptUntil
 	s.History = make([]handover.Line, t.scrollLen)
 	for i := range s.History {
 		s.History[i] = t.scrollRing[(t.scrollHead-t.scrollLen+i+t.scrollCap)%t.scrollCap].export()
@@ -76,6 +77,7 @@ func newFromState(p Pty, s handover.Terminal) (t *Terminal, err error) {
 	}
 	t.scrolled = s.Scrolled
 	t.unsent = s.Input
+	t.promptUntil = s.PromptUntil
 	t.start()
 	t.WriteInput(nil) // writes what is unsent
 	return t, nil

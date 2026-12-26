@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"charm.land/cvt"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -323,6 +324,21 @@ func TestStateKeepsOwners(t *testing.T) {
 	})
 	if string(p.typed) != "\x03" {
 		t.Errorf("Ctrl+C sends %q", p.typed)
+	}
+}
+
+// The lines of a paste still wait for the first prompt after a restart.
+func TestStateKeepsStarting(t *testing.T) {
+	first, _ := quietTerminal(20, 5)
+	defer first.Close()
+	first.promptUntil = time.Now().Add(time.Minute)
+	for _, want := range []bool{true, false} {
+		second, _ := moved(t, first)
+		if got := second.Starting(); got != want {
+			t.Errorf("starting: %v, want %v", got, want)
+		}
+		second.Close()
+		first.print("\x1b[?2004h")
 	}
 }
 

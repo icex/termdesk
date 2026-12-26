@@ -101,6 +101,9 @@ func (p *PtySession) Resize(rows, cols uint16) error {
 // within milliseconds. The file is closed after that: a shell that sees the end of its input
 // first exits as usual, and a second hangup, from the kernel, ends bash while it passes on
 // the first one. The jobs would go on in both cases.
+//
+// The shell gets the hangup before what runs in it. If "sleep 3600; shutdown" lost the sleep
+// first, the shell would go on with the shutdown.
 func (p *PtySession) Close() error {
 	if p.proc != nil {
 		_ = p.proc.Signal(syscall.SIGHUP)

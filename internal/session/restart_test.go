@@ -724,6 +724,53 @@ func TestClientGoesOnAfterConnectionIsClosed(t *testing.T) {
 	}
 }
 
+// Otherwise the app would take what is typed next for the rest of the clipboard.
+func TestClientThatGoesOnLeavesNoClipboardOpen(t *testing.T) {
+	s := startSession(t)
+	conn, _ := s.connect()
+	const part = answerStart + "c;c2Vj"
+	WriteMsg(conn, MsgInput, []byte(part))
+	WriteMsg(conn, MsgRestart, nil)
+	s.waitInput(part + answerCancel)
+}
+
+// The server cancels a clipboard that has come only in part when the client leaves, so the
+// rest of it is no input any more.
+func TestRestDoesNotFollowCancelledClipboard(t *testing.T) {
+	for name, closed := range map[string]bool{"the server does not wait": true, "the client does not wait": false} {
+		t.Run(name, func(t *testing.T) {
+			ln := listenAs(t, "work")
+			t.Setenv(logVar, filepath.Join(SocketDir(), "log"))
+			c := startAttach(t, "work", syncAnswer)
+			conn := acceptTyping(t, ln, c)
+			c.ptmx.WriteString(answerStart + "c;c2Vj")
+			readInput(t, conn, "c2Vj")
+			WriteMsg(conn, MsgRestart, []byte(os.Args[0]))
+			if !closed {
+				for typ := byte(0); typ != MsgRestart; {
+					var err error
+					if typ, _, err = ReadMsg(conn); err != nil {
+						t.Fatalf("the client does not go on: %v", err)
+					}
+				}
+			}
+			conn.Close()
+			time.Sleep(50 * time.Millisecond)
+			c.ptmx.WriteString("cmV0\ak")
+			ln.SetDeadline(time.Now().Add(20 * time.Second))
+			conn, err := ln.Accept()
+			if err != nil {
+				t.Fatalf("no other build goes on: %v, output %q", err, c.output())
+			}
+			defer conn.Close()
+			conn.SetDeadline(time.Now().Add(20 * time.Second))
+			if got := readInput(t, conn, "k"); got != "k" {
+				t.Errorf("the next client sends %q", got)
+			}
+		})
+	}
+}
+
 // In the meantime the terminal must neither change what is typed nor act on it,
 // and a paste needs the marks around it, or its lines are typed as commands.
 func TestTerminalStaysReadyDuringRestart(t *testing.T) {

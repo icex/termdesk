@@ -189,7 +189,9 @@ func attach(name string, old *handover.Client, start func() error) error {
 	<-typed // if it was stuck, it cannot send any more
 
 	if next != "" {
-		state.Pasting = sent.inPaste()
+		if state.Pasting = sent.inPaste(); !state.Pasting {
+			dropRest(os.Stdin, os.Stdout, &sent) // the server cancels a clipboard that has come in part
+		}
 		err = goOn(name, string(next), state)
 	} else if err != nil {
 		logging.Info("connection to session %q: %v", name, err)

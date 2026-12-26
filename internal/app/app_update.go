@@ -276,6 +276,7 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.WindowSizeMsg:
 		dbg("WindowSizeMsg: %dx%d", msg.Width, msg.Height)
+		m.detachOnRelease = false // another client may have attached, which must stay
 		msg.Width = max(msg.Width, minScreenWidth)
 		msg.Height = max(msg.Height, minScreenHeight)
 		m.setScreenSize(msg.Width, msg.Height)

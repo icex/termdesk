@@ -38,6 +38,17 @@ func TestDetachInMenuWaitsForRelease(t *testing.T) {
 			t.Errorf("got %q", sent)
 		}
 	})
+	t.Run("another client attaches", func(t *testing.T) {
+		m, at := clicked(t)
+		sent := captureStdout(t, func() {
+			m = send(m, tea.WindowSizeMsg{Width: m.width, Height: m.height}) // comes with each client
+			m = send(m, detachMsg{})
+			m = send(m, tea.MouseReleaseMsg(at))
+		})
+		if sent != "" {
+			t.Errorf("the other client gets %q", sent)
+		}
+	})
 	t.Run("no report", func(t *testing.T) {
 		m, at := clicked(t)
 		sent := captureStdout(t, func() {

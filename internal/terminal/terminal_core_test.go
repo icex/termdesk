@@ -202,6 +202,24 @@ func TestCloseHangsUpBackgroundJobs(t *testing.T) {
 	waitFor(t, "the background job to be hung up", func() bool { return fileExists(hangup) })
 }
 
+// Whoever closes a window to cancel "sleep 3600; shutdown" does not want the shutdown now.
+func TestCloseDoesNotRunTheNextCommand(t *testing.T) {
+	ran := filepath.Join(t.TempDir(), "ran")
+	tr, err := New("/bin/sh", []string{"-i"}, 80, 24, 0, 0, "", "RAN="+ran)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go readUntilEnd(tr)
+	tr.WriteInput([]byte("echo job $((6*7)) runs; sleep 1000; : > \"$RAN\"\r"))
+	waitFor(t, "the first command", func() bool { return strings.Contains(tr.CaptureBufferText(), "job 42 runs") })
+	time.Sleep(50 * time.Millisecond) // until sleep runs
+	tr.Close()
+	time.Sleep(100 * time.Millisecond)
+	if fileExists(ran) {
+		t.Error("closing the terminal has started the next command")
+	}
+}
+
 // A shell that sees the end of its input before the hangup exits as usual, and leaves its
 // background jobs running. So the terminal has to last until the program is done with the
 // hangup.

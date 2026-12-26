@@ -178,6 +178,8 @@ func TestBrokenCharacters(t *testing.T) {
 		{"surrogate pair, last byte 9B", "\xed\xa0\xbd\xed\xb8\x9b31mx", "��31mx"},
 		{"surrogate pair, last byte 9D", "\xed\xa0\xbd\xed\xb8\x9dx", "��x"},
 		{"longer than necessary", "\xe0\x80\x80x", "�x"},
+		{"longer than necessary, never valid", "\xc0\x80x", "��x"},
+		{"five bytes, never valid", "\xf8\x88\x80\x80\x80x", "�����x"},
 		{"last byte 90, the 8-bit DCS", "\xf0\x9f\x90x", "�x"},
 		{"last byte 9B, the 8-bit CSI", "\xe2\x9b31mx", "�31mx"},
 		{"last byte 90 before digits", "\xe2\x9012;x", "�12;x"},

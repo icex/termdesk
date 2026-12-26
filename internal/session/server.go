@@ -402,8 +402,9 @@ func (s *Server) handleClient(conn net.Conn) {
 			return
 
 		case MsgRestart:
-			// A paste goes on when it connects again.
+			// A paste goes on when it connects again. It drops the rest of a clipboard.
 			s.disconnectIfCurrent(conn)
+			s.cancelAnswer()
 			return
 		}
 	}
@@ -416,7 +417,19 @@ func (s *Server) endInput() {
 	defer s.ptyMu.Unlock()
 	if s.input.inPaste() {
 		s.write([]byte(ansi.BracketedPasteEnd))
-	} else if s.input.pastes.answering() {
+	}
+	s.cancelAnswerLocked()
+}
+
+// cancelAnswer ends an answer of the terminal that has come only in part.
+func (s *Server) cancelAnswer() {
+	s.ptyMu.Lock()
+	defer s.ptyMu.Unlock()
+	s.cancelAnswerLocked()
+}
+
+func (s *Server) cancelAnswerLocked() {
+	if s.input.pastes.answering() {
 		s.write([]byte(answerCancel))
 	}
 }

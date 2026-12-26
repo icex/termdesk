@@ -22,8 +22,9 @@ func WholeCharacters(output []byte) []byte {
 	for len(output) > 0 {
 		r, n := utf8.DecodeRune(output)
 		if r == utf8.RuneError && n == 1 && output[0] != 0x9C && !beginsSixel(output) {
-			// The first byte has as many leading ones as the character has bytes.
-			for n < bits.LeadingZeros8(^output[0]) && n < len(output) && !utf8.RuneStart(output[n]) {
+			// The first byte has as many leading ones as the character has bytes. Nothing
+			// belongs to C0, C1 and F5 to FF, which begin no character.
+			for !utf8.FullRune(output[:1]) && n < bits.LeadingZeros8(^output[0]) && n < len(output) && !utf8.RuneStart(output[n]) {
 				n++
 			}
 			whole = utf8.AppendRune(whole, utf8.RuneError)

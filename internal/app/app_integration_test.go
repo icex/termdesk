@@ -308,9 +308,9 @@ func TestIntegration_AnimCloseExitsTerminalModeWhenMinimizedRemains(t *testing.T
 	if w == nil {
 		t.Fatal("window not found")
 	}
-	m.startWindowAnimation(w.ID, AnimClose, w.Rect, w.Rect)
+	m.closeWithAnimation(w)
 
-	// finalizeAnimation should have switched to Normal mode
+	// Closing should have switched to Normal mode
 	if m.inputMode == ModeTerminal {
 		t.Error("expected Normal mode after AnimClose with only minimized window remaining")
 	}

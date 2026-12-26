@@ -182,6 +182,20 @@ func renderWindowChrome(buf *Buffer, w *window.Window, theme config.Theme, hover
 		}
 	}
 
+	// Draw bottom border and side borders (skip when maximized)
+	if !maximized {
+		buf.SetCell(r.X, r.Bottom()-1, bottomLeft, borderFg, borderBg, 0)
+		for x := r.X + 1; x < r.Right()-1; x++ {
+			buf.SetCell(x, r.Bottom()-1, theme.BorderHorizontal, borderFg, borderBg, 0)
+		}
+		buf.SetCell(r.Right()-1, r.Bottom()-1, bottomRight, borderFg, borderBg, 0)
+
+		for y := r.Y + 1; y < r.Bottom()-1; y++ {
+			buf.SetCell(r.X, y, theme.BorderVertical, borderFg, borderBg, 0)
+			buf.SetCell(r.Right()-1, y, theme.BorderVertical, borderFg, borderBg, 0)
+		}
+	}
+
 	// Place title text and buttons on the center row of the title bar
 	titleRow := r.Y + tbh/2
 
@@ -199,6 +213,9 @@ func renderWindowChrome(buf *Buffer, w *window.Window, theme config.Theme, hover
 		borderInset = 0
 	}
 	titleSpace := r.Width - 2*borderInset - buttonsW
+	if titleSpace < 0 {
+		return // on its way from or to the dock
+	}
 	// The title follows an icon in its own color, and a yellow bell if the
 	// window is not focused and has rung it.
 	iconPrefix, iconFg := "", titleFg
@@ -279,20 +296,6 @@ func renderWindowChrome(buf *Buffer, w *window.Window, theme config.Theme, hover
 	}
 	buf.SetText(minX, titleRow, theme.MinButton, minFg, minBg, 0)
 	buf.SetText(closeX, titleRow, theme.CloseButton, closeFg, closeBg, 0)
-
-	// Draw bottom border and side borders (skip when maximized)
-	if !maximized {
-		buf.SetCell(r.X, r.Bottom()-1, bottomLeft, borderFg, borderBg, 0)
-		for x := r.X + 1; x < r.Right()-1; x++ {
-			buf.SetCell(x, r.Bottom()-1, theme.BorderHorizontal, borderFg, borderBg, 0)
-		}
-		buf.SetCell(r.Right()-1, r.Bottom()-1, bottomRight, borderFg, borderBg, 0)
-
-		for y := r.Y + 1; y < r.Bottom()-1; y++ {
-			buf.SetCell(r.X, y, theme.BorderVertical, borderFg, borderBg, 0)
-			buf.SetCell(r.Right()-1, y, theme.BorderVertical, borderFg, borderBg, 0)
-		}
-	}
 }
 
 // renderWindowTerminalContent draws terminal content, cursor, and unfocused fade.
@@ -740,4 +743,39 @@ func renderExitedOverlay(buf *Buffer, w *window.Window, theme config.Theme) {
 	overlayBg := color.RGBA{R: 180, G: 30, B: 30, A: 255}
 	overlayFg := color.RGBA{R: 220, G: 220, B: 220, A: 255}
 	buf.SetText(overlayX, overlayY, msg, overlayFg, overlayBg, 0)
+}
+
+// closedWindow is what is left of a window that has been closed: a picture of it.
+type closedWindow struct {
+	window  window.Window
+	content *Buffer
+}
+
+// pictureOf returns a picture of a window as it is now.
+func (m *Model) pictureOf(w *window.Window) *closedWindow {
+	c := &closedWindow{window: *w}
+	c.window.Rect = geometry.Rect{Width: w.Rect.Width, Height: w.Rect.Height}
+	whole := NewBuffer(w.Rect.Width, w.Rect.Height, "")
+	if w.IsSplit() {
+		renderSplitWindow(whole, &c.window, m.theme, m.terminals, false, 0, SelectionInfo{}, window.HitNone)
+	} else {
+		renderWindowChrome(whole, &c.window, m.theme, window.HitNone)
+		renderWindowTerminalContent(whole, &c.window, m.theme, m.terminals[w.ID], false, 0)
+	}
+	area := c.window.ContentRect()
+	c.content = &Buffer{Width: area.Width, Height: area.Height}
+	for _, row := range whole.Cells[area.Y:area.Bottom()] {
+		c.content.Cells = append(c.content.Cells, row[area.X:area.Right()])
+	}
+	return c
+}
+
+// draw draws the window in another size, with as much of its content as there is room for.
+func (c *closedWindow) draw(buf *Buffer, rect geometry.Rect, theme config.Theme) {
+	w, content := c.window, *c.content
+	w.Rect = rect
+	renderWindowChrome(buf, &w, theme, window.HitNone)
+	area := w.ContentRect()
+	content.Width, content.Height = min(content.Width, area.Width), min(content.Height, area.Height)
+	buf.Blit(area.X, area.Y, &content)
 }

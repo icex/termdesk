@@ -141,7 +141,7 @@ func (m Model) executeAction(action string, msg tea.KeyPressMsg, key string) (te
 		return m, nil
 
 	case "close_window":
-		if fw := m.wm.FocusedWindow(); fw != nil && !m.isAnimatingClose(fw.ID) {
+		if fw := m.wm.FocusedWindow(); fw != nil {
 			if fw.Exited {
 				// No confirmation needed for exited processes
 				return m.closeExitedWindow(fw.ID)
@@ -565,18 +565,7 @@ func (m Model) confirmAccept() (tea.Model, tea.Cmd) {
 	wid := m.confirmClose.WindowID
 	m.confirmClose = nil
 	if w := m.wm.WindowByID(wid); w != nil {
-		centerX := w.Rect.X + w.Rect.Width/2
-		centerY := w.Rect.Y + w.Rect.Height/2
-		m.startWindowAnimation(wid, AnimClose, w.Rect,
-			geometry.Rect{X: centerX, Y: centerY, Width: 1, Height: 1})
-		return m, nil
-	}
-	m.closeTerminal(wid)
-	m.wm.RemoveWindow(wid)
-	m.updateDockReserved()
-	m.syncFocusInputMode()
-	if m.tilingMode {
-		m.applyTilingLayout()
+		m.closeWithAnimation(w)
 	}
 	return m, nil
 }

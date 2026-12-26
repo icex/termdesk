@@ -651,6 +651,98 @@ func TestReopeningLoadsRepairedWorkspace(t *testing.T) {
 	}
 }
 
+// What the user types after closing a window is for the one that gets the focus, although
+// the closed one can still be seen for a moment.
+func TestTypingWhileWindowCloses(t *testing.T) {
+	for _, kind := range []string{"running", "exited", "split", "tiled"} {
+		t.Run(kind, func(t *testing.T) {
+			d := newLiveDesk(t)
+			d.m.tilingMode = kind == "tiled"
+			next, closed := d.openWindow("/bin/sh"), d.openWindow("/bin/sh")
+			parts := []string{"title", "content"} // of the closed window
+			closed.Title, closed.TitleLocked = parts[0], true
+			d.typeLine(closed.ID, "echo cont''ent")
+			d.waitFor("the content", func() bool { return strings.Contains(d.screen(closed.ID), "content") })
+			switch kind {
+			case "exited":
+				d.typeLine(closed.ID, "exit")
+				d.waitFor("the end of the shell", func() bool { return closed.Exited })
+				d.prefix(tea.Key{Code: 'w', Text: "w"})
+			case "split":
+				parts = append(parts, "other pane")
+				pane := d.split()
+				d.typeLine(pane, "echo oth''er pane")
+				d.waitFor("the other content", func() bool { return strings.Contains(d.screen(pane), "other pane") })
+				fallthrough
+			default:
+				d.closeWindow()
+			}
+			drawn := func(part string) bool { return strings.Contains(normalizeViewText(renderViewString(d.m)), part) }
+			for _, part := range parts {
+				if !drawn(part) {
+					t.Errorf("the %s of the closed window is not drawn:\n%s", part, normalizeViewText(renderViewString(d.m)))
+				}
+			}
+			for _, r := range "echo ty''ped" {
+				d.press(letter(r))
+			}
+			d.press(tea.Key{Code: tea.KeyEnter})
+			d.waitFor("the text in the next window", func() bool { return strings.Contains(d.screen(next.ID), "typed") })
+
+			d.m = completeAnimations(d.m)
+			for _, part := range parts {
+				if drawn(part) {
+					t.Errorf("the %s of the closed window is still drawn", part)
+				}
+			}
+		})
+	}
+}
+
+func TestClosedWindowShrinks(t *testing.T) {
+	m := setupReadyModel()
+	w := window.NewWindow("w", "title", geometry.Rect{X: 30, Y: 5, Width: 40, Height: 12}, nil)
+	picture := m.pictureOf(w)
+	for _, row := range picture.content.Cells {
+		for x := range row {
+			row[x].Char = 'c'
+		}
+	}
+	for _, rect := range []geometry.Rect{w.Rect, {X: 40, Y: 8, Width: 20, Height: 6}, {X: 48, Y: 10, Width: 4, Height: 3}, {X: 49, Y: 11, Width: 1, Height: 1}, {X: -5, Y: -2, Width: 20, Height: 6}, {X: 70, Y: 18, Width: 20, Height: 6}} {
+		buf := NewBuffer(80, 20, "#000000")
+		buf.FillRectC(geometry.Rect{Width: 80, Height: 20}, '.', nil, nil)
+		picture.draw(buf, rect, m.theme)
+		inside := rect
+		inside.X, inside.Y, inside.Width, inside.Height = rect.X+1, rect.Y+1, rect.Width-2, rect.Height-2
+		for y, row := range buf.Cells {
+			for x, cell := range row {
+				at := geometry.Point{X: x, Y: y}
+				if want := inside.Contains(at); want != (cell.Char == 'c') {
+					t.Fatalf("%v: %q at %v", rect, cell.Char, at)
+				}
+				if small := rect.Width < 3; (rect.Contains(at) && !small) == (cell.Char == '.') {
+					t.Fatalf("%v: %q at %v", rect, cell.Char, at)
+				}
+			}
+		}
+	}
+}
+
+func TestClosingMinimizedWindowDrawsNothing(t *testing.T) {
+	m := setupReadyModel()
+	m.animationsOn = true
+	m.openDemoWindow()
+	m = completeAnimations(m)
+	w := m.wm.FocusedWindow()
+	m.minimizeWindow(w)
+	m = completeAnimations(m)
+	m.confirmClose = &ConfirmDialog{WindowID: w.ID}
+	ret, _ := m.confirmAccept()
+	if m = ret.(Model); m.hasActiveAnimations() || m.wm.Count() != 0 {
+		t.Errorf("%d animations, %d windows", len(m.animations), m.wm.Count())
+	}
+}
+
 func TestWorkspaceSwitchWhileWindowCloses(t *testing.T) {
 	for _, tiling := range []bool{false, true} {
 		t.Run(fmt.Sprintf("tiling %v", tiling), func(t *testing.T) {
@@ -661,13 +753,16 @@ func TestWorkspaceSwitchWhileWindowCloses(t *testing.T) {
 			w := d.openWindow("/bin/sh")
 			term := d.m.terminals[w.ID]
 			d.closeWindow()
-			if !d.m.isAnimatingClose(w.ID) {
+			if !d.m.hasActiveAnimations() {
 				t.Fatal("closing is not animated")
 			}
 
 			d.switchTo(second)
 			if !term.IsClosed() {
 				t.Error("the program of the closed window still runs in the background")
+			}
+			if d.m.hasActiveAnimations() {
+				t.Error("the closed window is drawn in the other workspace")
 			}
 			d.switchTo(first)
 			if d.m.wm.WindowByID(w.ID) != nil {

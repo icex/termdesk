@@ -900,27 +900,6 @@ func TestNotSettledAnimation(t *testing.T) {
 	}
 }
 
-func TestIsAnimatingClose(t *testing.T) {
-	m := setupReadyModel()
-	m.animationsOn = true
-	m.openDemoWindow()
-	w := m.wm.FocusedWindow()
-	if w == nil {
-		t.Fatal("expected window")
-	}
-
-	if m.isAnimatingClose(w.ID) {
-		t.Error("should not be animating close initially")
-	}
-
-	center := geometry.Rect{X: w.Rect.X + w.Rect.Width/2, Y: w.Rect.Y + w.Rect.Height/2, Width: 1, Height: 1}
-	m.startWindowAnimation(w.ID, AnimClose, w.Rect, center)
-
-	if !m.isAnimatingClose(w.ID) {
-		t.Error("expected isAnimatingClose=true after starting close animation")
-	}
-}
-
 func TestHasExposeAnimations(t *testing.T) {
 	m := setupReadyModel()
 	if m.hasExposeAnimations() {

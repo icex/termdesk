@@ -335,16 +335,24 @@ func TestRestartWaitsForBusyTerminal(t *testing.T) {
 func TestRestartFinishesTransitions(t *testing.T) {
 	m := setupDesktop(t)
 	m.animationsOn = true
-	next, _ := m.closeExitedWindow(openEcho(t, &m, "closed").ID)
-	m = next.(Model)
+	restored := openEcho(t, &m, "restored")
+	m = resizeTo(windowAction(m, "maximize"), 90, 30)
+	m = windowAction(m, "restore") // to a size that the screen had room for
 	copying := openEcho(t, &m, "copying")
 	m.enterCopyModeForFocusedWindow()
-	if m.inputMode != ModeCopy || !m.hasActiveAnimations() || len(m.wm.Windows()) != 2 {
+	fits := func() bool {
+		w := m.wm.WindowByID(restored.ID)
+		return m.wm.WorkArea().Intersect(w.Rect) == w.Rect && m.terminals[w.ID].Width() == w.ContentRect().Width
+	}
+	if m.inputMode != ModeCopy || fits() {
 		t.Fatal("the test does not work")
 	}
 	m = restarted(t, &m, nil)
-	if m.inputMode != ModeTerminal || len(m.wm.Windows()) != 1 || m.wm.FocusedWindow().ID != copying.ID {
-		t.Errorf("%d windows in mode %v", len(m.wm.Windows()), m.inputMode)
+	if m.inputMode != ModeTerminal || m.wm.FocusedWindow().ID != copying.ID {
+		t.Errorf("window %s has the focus, in mode %v", m.wm.FocusedWindow().ID, m.inputMode)
+	}
+	if !fits() {
+		t.Errorf("the restored window at %v does not fit on the screen", m.wm.WindowByID(restored.ID).Rect)
 	}
 }
 

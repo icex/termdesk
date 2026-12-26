@@ -1052,11 +1052,7 @@ func (m *Model) closeQuakeTerminal() {
 // closeExitedWindow closes a window whose process has exited (hold-open mode).
 func (m Model) closeExitedWindow(windowID string) (tea.Model, tea.Cmd) {
 	if w := m.wm.WindowByID(windowID); w != nil {
-		m.closeTerminal(windowID)
-		centerX := w.Rect.X + w.Rect.Width/2
-		centerY := w.Rect.Y + w.Rect.Height/2
-		m.startWindowAnimation(windowID, AnimClose, w.Rect,
-			geometry.Rect{X: centerX, Y: centerY, Width: 1, Height: 1})
+		m.closeWithAnimation(w)
 	}
 	return m, nil
 }

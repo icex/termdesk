@@ -55,7 +55,7 @@ func windowSteps(tiling bool) []windowStep {
 	}
 	steps := []windowStep{
 		{"open", func(m Model) Model {
-			id := fmt.Sprintf("w%d", m.wm.Count())
+			id := fmt.Sprintf("new%d", m.wm.Count())
 			w := window.NewWindow(id, id, geometry.Rect{X: 30, Y: 9, Width: 60, Height: 20}, nil)
 			m.wm.AddWindow(w)
 			m.startWindowAnimation(id, AnimOpen, geometry.Rect{X: 60, Y: 19, Width: 1, Height: 1}, w.Rect)
@@ -156,6 +156,33 @@ func TestWindowsEndUpWhereTheLastActionPutsThem(t *testing.T) {
 					if got := run(8, animations); got != want {
 						t.Errorf("tiling=%v, animations=%v, %s then quickly %s:\n%s\nwant:\n%s",
 							tiling, animations, first.name, second.name, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// On its way from and to the dock, a window has no room for its title and buttons.
+func TestAnimatedWindowIsDrawnInItsFrame(t *testing.T) {
+	for _, split := range []bool{false, true} {
+		m := setupReadyModel()
+		m.openDemoWindow()
+		w := m.wm.FocusedWindow()
+		if split {
+			w.SplitRoot = &window.SplitNode{Dir: window.SplitHorizontal, Ratio: 0.5, Children: [2]*window.SplitNode{{TermID: w.ID}, {TermID: "other"}}}
+		}
+		without := RenderFrame(m.wm, m.theme, nil, map[string]geometry.Rect{w.ID: {X: -100, Width: 1, Height: 1}}, false, 0, SelectionInfo{}, false, "", 0, nil, nil, nil)
+		for width := 1; width <= 60; width++ {
+			rect := geometry.Rect{X: 60, Y: 20, Width: width, Height: 1 + width/4}
+			buf := RenderFrame(m.wm, m.theme, nil, map[string]geometry.Rect{w.ID: rect}, false, 0, SelectionInfo{}, false, "", 0, nil, nil, nil)
+			if corner := buf.Cells[rect.Y][rect.X].Char; width > 8 && corner != m.theme.BorderTopLeft {
+				t.Errorf("split=%v: the corner of the window at %v is %q", split, rect, corner)
+			}
+			for y, row := range buf.Cells {
+				for x, cell := range row {
+					if !rect.Contains(geometry.Point{X: x, Y: y}) && cell.Char != without.Cells[y][x].Char {
+						t.Fatalf("split=%v: the window at %v draws %q at %d,%d", split, rect, cell.Char, x, y)
 					}
 				}
 			}

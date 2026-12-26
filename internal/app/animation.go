@@ -48,6 +48,8 @@ type Animation struct {
 	Duration  time.Duration
 	Progress  float64 // 0.0 to 1.0 (dock pulse only)
 
+	closed *closedWindow // what is left of the window (AnimClose only)
+
 	Done bool
 }
 
@@ -243,13 +245,11 @@ func (m *Model) updateAnimations(now time.Time) {
 
 // finishAnimations puts all animated windows into their final state at once.
 func (m *Model) finishAnimations() {
-	for len(m.animations) > 0 { // closing a tiled window starts new ones
-		running := m.animations
-		m.animations = nil
-		for i := range running {
-			if !running[i].Done {
-				m.finalizeAnimation(&running[i])
-			}
+	running := m.animations
+	m.animations = nil
+	for i := range running {
+		if !running[i].Done {
+			m.finalizeAnimation(&running[i])
 		}
 	}
 }
@@ -266,8 +266,6 @@ func (m *Model) finalizeAnimation(a *Animation) {
 		return
 	}
 	switch a.Type {
-	case AnimClose:
-		m.closeWindow(w)
 	case AnimMinimize:
 		// w.Minimized is set immediately in minimizeWindow() for instant dock update.
 	case AnimExpose:
@@ -294,16 +292,6 @@ func (m *Model) animatedRect(windowID string) (geometry.Rect, bool) {
 	return geometry.Rect{}, false
 }
 
-// isAnimatingClose returns true if the window is in a close animation.
-func (m *Model) isAnimatingClose(windowID string) bool {
-	for _, a := range m.animations {
-		if a.WindowID == windowID && a.Type == AnimClose && !a.Done {
-			return true
-		}
-	}
-	return false
-}
-
 // dockPulseProgress returns the pulse progress for a dock item, or -1 if not pulsing.
 func (m *Model) dockPulseProgress(dockIdx int) float64 {
 	for _, a := range m.animations {
@@ -314,14 +302,22 @@ func (m *Model) dockPulseProgress(dockIdx int) float64 {
 	return -1
 }
 
-// startWindowAnimation creates a new spring-based animation for a window transition.
-// It continues from where a running animation shows the window, except that a
-// closing window keeps closing. If animations are disabled, immediately
-// finalizes the animation.
-func (m *Model) startWindowAnimation(windowID string, typ AnimationType, from, to geometry.Rect) {
-	if m.isAnimatingClose(windowID) {
-		return
+// closeWithAnimation closes a window at once, so that the next keys are for the one that
+// gets the focus. Only its picture is still there and shrinks.
+func (m *Model) closeWithAnimation(w *window.Window) {
+	if m.animationsOn && !w.Minimized {
+		picture := m.pictureOf(w)
+		center := geometry.Rect{X: w.Rect.X + w.Rect.Width/2, Y: w.Rect.Y + w.Rect.Height/2, Width: 1, Height: 1}
+		m.startWindowAnimation(w.ID, AnimClose, w.Rect, center)
+		m.animations[len(m.animations)-1].closed = picture
 	}
+	m.closeWindow(w)
+}
+
+// startWindowAnimation creates a new spring-based animation for a window transition.
+// It continues from where a running animation shows the window. If animations are
+// disabled, immediately finalizes the animation.
+func (m *Model) startWindowAnimation(windowID string, typ AnimationType, from, to geometry.Rect) {
 	if r, ok := m.animatedRect(windowID); ok {
 		from = r
 	}
@@ -346,11 +342,11 @@ func (m *Model) startWindowAnimation(windowID string, typ AnimationType, from, t
 
 // finishWindowAnimation completes a window's running animation at once. Call it
 // before placing a window without an animation, which would otherwise be drawn
-// on its way to the previous place. Closing windows keep closing.
+// on its way to the previous place.
 func (m *Model) finishWindowAnimation(windowID string) {
 	for i := range m.animations {
 		a := &m.animations[i]
-		if a.WindowID == windowID && a.Type != AnimClose && !a.Done {
+		if a.WindowID == windowID && !a.Done {
 			a.Done = true
 			m.finalizeAnimation(a)
 		}

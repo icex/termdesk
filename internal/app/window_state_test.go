@@ -2,8 +2,10 @@ package app
 
 import (
 	"os"
+	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/icex/termdesk/internal/workspace"
 )
 
@@ -54,6 +56,33 @@ func TestWindowTitlesInWorkspace(t *testing.T) {
 	}
 	if w := state.Windows[1]; w.Title != "renamed" || !w.TitleLocked {
 		t.Errorf("renamed window = %+v", w)
+	}
+}
+
+// The dock shows what a key has done at once, not only after the next message.
+func TestDockIsUpToDate(t *testing.T) {
+	m := setupDesktop(t) // without animations, which would send messages
+	openEchos(t, &m, "ant", "bee", "cat", "dog")
+	m = send(m, CursorBlinkMsg{})
+	drawn := func() string {
+		frame := screen(m)
+		return frame[strings.LastIndex(frame, "\n")+1:]
+	}
+	for name, keys := range map[string][]tea.Key{
+		"minimize": {letter('m')},
+		"close":    {letter('w'), letter('y')},
+		"focus":    {letter('1')},
+	} {
+		before := drawn()
+		m = prefixed(m, keys[0])
+		for _, key := range keys[1:] {
+			m = send(m, tea.KeyPressMsg(key))
+		}
+		now := drawn()
+		m = send(m, CursorBlinkMsg{})
+		if later := drawn(); now == before || now != later {
+			t.Errorf("%s: the dock was\n%s\nis\n%s\nand later\n%s", name, normalizeViewText(before), normalizeViewText(now), normalizeViewText(later))
+		}
 	}
 }
 

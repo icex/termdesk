@@ -111,6 +111,11 @@ func (m Model) View() tea.View {
 	if m.perf != nil && m.perf.enabled {
 		m.perf.recordFrame(time.Since(frameStart), frameStats.winCount, frameStats.cacheHits, frameStats.cacheMisses)
 	}
+	for i := range m.animations {
+		if a := &m.animations[i]; a.closed != nil {
+			a.closed.draw(buf, a.currentRect(), m.theme)
+		}
+	}
 	if m.copySnapshot != nil && m.copySearchActive && m.copySnapshot.WindowID != quakeTermID {
 		copyTermID := m.copySnapshot.WindowID
 		if cw := m.wm.WindowByID(copyTermID); cw != nil {

@@ -1339,9 +1339,7 @@ func TestCloseAnimationRespectsRowsTiling(t *testing.T) {
 	if len(wins) < 2 {
 		t.Fatal("expected at least 2 windows")
 	}
-	closeID := wins[0].ID
-
-	m.finalizeAnimation(&Animation{Type: AnimClose, WindowID: closeID})
+	m.closeWithAnimation(wins[0])
 
 	wa := m.wm.WorkArea()
 	for _, w := range m.wm.Windows() {
@@ -1370,23 +1368,19 @@ func TestCloseAnimationSchedulesRetileTicks(t *testing.T) {
 		t.Fatal("expected at least 3 windows")
 	}
 	closeID := wins[0].ID
-	closeRect := wins[0].Rect
-
-	// Force close animation to settle on first tick so finalizeAnimation runs
-	// during updateAnimations and spawns retile animations.
-	m.startWindowAnimation(closeID, AnimClose, closeRect, closeRect)
+	m.closeWithAnimation(wins[0])
 
 	updated, cmd := m.Update(AnimationTickMsg{Time: time.Now()})
 	m = updated.(Model)
 
 	if cmd == nil {
-		t.Fatal("expected non-nil tick cmd after close finalized and retile started")
+		t.Fatal("expected non-nil tick cmd after close started and retile started")
 	}
 	if m.wm.WindowByID(closeID) != nil {
 		t.Fatal("expected closed window to be removed")
 	}
-	if len(m.animations) == 0 {
-		t.Fatal("expected active retile animations after close")
+	if len(m.animations) != 3 {
+		t.Fatalf("%d animations, want those of the closed window and of the two others", len(m.animations))
 	}
 }
 

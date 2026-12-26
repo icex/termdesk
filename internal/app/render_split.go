@@ -179,6 +179,9 @@ func renderPaneBadge(buf *Buffer, w *window.Window, theme config.Theme) {
 	paneCount := w.SplitRoot.PaneCount()
 	paneBadge := fmt.Sprintf(" [%d] %s", paneCount, string(theme.BorderVertical))
 	badgeX := leftmostBtnX - textwidth.String(paneBadge)
+	if badgeX <= r.X {
+		return // no room
+	}
 
 	buf.SetText(badgeX, titleRow, paneBadge, c.SubtleFg, titleBg, 0)
 }

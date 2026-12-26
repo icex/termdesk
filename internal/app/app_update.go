@@ -64,6 +64,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if ret.tilingMode && ret.wm.FocusedWindow() != focused {
 		ret.wm.Uncover() // that window can hide other tiles
 	}
+	// Update dock running indicators in Update(), not View().
+	// Calling this in View() mutated shared state (dock is a pointer) on every
+	// render frame, causing dock slice corruption during rapid animations.
+	ret.updateDockRunning()
 	// Arm expiry only when a tooltip is shown or changed. Motion within the
 	// same dock item must not enqueue a timer for every pointer event.
 	if ret.tooltipText != "" && (ret.tooltipText != m.tooltipText ||
@@ -235,10 +239,6 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}()
 
-	// Update dock running indicators in Update(), not View().
-	// Calling this in View() mutated shared state (dock is a pointer) on every
-	// render frame, causing dock slice corruption during rapid animations.
-	m.updateDockRunning()
 	// Touch terminals may send clicks without a preceding motion/leave event.
 	// Clear transient hover state before handlers that can return early; dock
 	// keyboard navigation can then show the newly selected item's tooltip.
@@ -990,7 +990,7 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.notifications.Push(title, msg.Err.Error(), notification.Warning)
 		}
-		if w := m.wm.WindowByID(msg.WindowID); w != nil && !m.isAnimatingClose(msg.WindowID) {
+		if w := m.wm.WindowByID(msg.WindowID); w != nil {
 			// Mark window as exited — keep it open with buffer visible.
 			// The terminal/emulator stays alive so the user can read the output.
 			if !w.Exited {
@@ -1009,13 +1009,7 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		// Window already animating close or gone — clean up
-		w := m.wm.WindowByID(msg.WindowID)
-		if w == nil {
-			m.closeTerminal(msg.WindowID)
-			return m, nil
-		}
-		m.closeWindow(w)
+		m.closeTerminal(msg.WindowID) // its window is gone
 		return m, nil
 	}
 

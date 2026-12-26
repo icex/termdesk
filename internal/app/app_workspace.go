@@ -573,7 +573,7 @@ func (m *Model) stashCurrentWorkspace() {
 	if m.inputMode == ModeCopy || m.copySnapshot != nil {
 		m.exitCopyMode()
 	}
-	m.finishAnimations() // a window being closed would stay open in the background
+	m.finishAnimations() // terminals get the size of their windows at the end of them
 	currentProjectDir := m.workspaceProjectDir()
 
 	// Save workspace state to disk

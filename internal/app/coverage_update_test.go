@@ -184,27 +184,14 @@ func TestCUUpdatePtyClosedMsgTilingMode(t *testing.T) {
 	m.tilingMode = true
 	m.tilingLayout = "columns"
 
-	// Get the first window ID, close it via animation
-	w1 := m.wm.Windows()[0]
-	w1ID := w1.ID
-
-	// Start a close animation so isAnimatingClose returns true
-	if m.animationsOn {
-		center := geometry.Rect{
-			X:     w1.Rect.X + w1.Rect.Width/2,
-			Y:     w1.Rect.Y + w1.Rect.Height/2,
-			Width: 1, Height: 1,
-		}
-		m.startWindowAnimation(w1ID, AnimClose, w1.Rect, center)
+	// The end of the program is reported after its window has been closed.
+	w1, w2 := m.wm.Windows()[0], m.wm.Windows()[1]
+	m.closeWithAnimation(w1)
+	ret, _ := m.Update(PtyClosedMsg{WindowID: w1.ID, Err: nil})
+	m = ret.(Model)
+	if m.wm.Count() != 1 || w2.Rect != m.wm.WorkArea() {
+		t.Errorf("%d windows, the other one is at %v, want it on the whole %v", m.wm.Count(), w2.Rect, m.wm.WorkArea())
 	}
-
-	// Send PtyClosedMsg - in tiling mode, after removal should retile
-	ret, cmd := m.Update(PtyClosedMsg{WindowID: w1ID, Err: nil})
-	model := ret.(Model)
-	if model.tilingMode && cmd == nil && m.animationsOn {
-		// In tiling mode with animations, should get a tick cmd
-	}
-	_ = model
 }
 
 // ══════════════════════════════════════════════════════════════

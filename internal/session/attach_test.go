@@ -18,6 +18,8 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
+
+	"github.com/icex/termdesk/internal/ttyprobe"
 )
 
 // attachClient is a client process on a terminal of its own.
@@ -412,11 +414,29 @@ func TestShellDoesNotGetTheRestOfPaste(t *testing.T) {
 }
 
 // stopReading makes the terminal take no more output until c.mu is unlocked, and waits
-// until the client is stuck with some.
-func (c *attachClient) stopReading(conn net.Conn) {
+// until the client is stuck with some. It returns how much that is.
+func (c *attachClient) stopReading(conn net.Conn) (bytes int) {
 	c.mu.Lock()
 	conn.SetWriteDeadline(time.Now().Add(300 * time.Millisecond))
 	for WriteMsg(conn, MsgOutput, make([]byte, 1<<15)) == nil {
+		bytes += 1 << 15
+	}
+	return bytes
+}
+
+// After a detach nobody sees the last output. A slow terminal would need seconds for it, and
+// until then it sends the shell a report whenever the mouse moves.
+func TestDetachDropsOutput(t *testing.T) {
+	ln := listenAs(t, "work")
+	c := startAttach(t, "work", syncAnswer)
+	conn := acceptTyping(t, ln, c)
+	before, sent := strings.Count(c.output(), "\x00"), c.stopReading(conn)
+	conn.Close()
+	time.Sleep(50 * time.Millisecond)
+	c.mu.Unlock()
+	c.waitExit(t, `[detached from session "work", which is still running]`)
+	if got := strings.Count(c.output(), "\x00") - before; got > sent/2 {
+		t.Errorf("the terminal still gets %d of %d bytes", got, sent)
 	}
 }
 
@@ -486,6 +506,23 @@ func TestShellDoesNotGetPasteAfterFailedRestart(t *testing.T) {
 	}
 }
 
+// What is typed while a session starts gets lost if that fails. The shell must not get the
+// rest of a paste.
+func TestShellDoesNotGetPasteAfterFailedStart(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", shortTempDir(t))
+	EnsureSocketDir()
+	end := letStart(t)
+	c := startAttach(t, "work")
+	c.ptmx.WriteString("\x1b[200~one\r")
+	c.waitFor(t, "started")
+	end("no")
+	time.Sleep(50 * time.Millisecond)
+	c.ptmx.WriteString("two\r\x1b[201~ls")
+	if got := c.unread(t); got != "ls" {
+		t.Errorf("the shell gets %q", got)
+	}
+}
+
 // The end of a paste may never come.
 func TestDetachWithinPasteDoesNotWaitForever(t *testing.T) {
 	ln := listenAs(t, "work")
@@ -517,23 +554,28 @@ func TestSignalledClientDetaches(t *testing.T) {
 
 // A terminal that takes no more output blocks the client while it cleans up.
 func TestRepeatedSignalEndsStuckClient(t *testing.T) {
-	ln := listenAs(t, "work")
-	c := startAttach(t, "work")
-	conn := acceptTyping(t, ln, c)
-	c.mu.Lock() // stops reading from the terminal
-	defer c.mu.Unlock()
-	conn.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
-	for WriteMsg(conn, MsgOutput, make([]byte, 1<<16)) == nil {
+	for name, detached := range map[string]bool{"attached": false, "detached": true} {
+		t.Run(name, func(t *testing.T) {
+			ln := listenAs(t, "work")
+			c := startAttach(t, "work")
+			conn := acceptTyping(t, ln, c)
+			c.stopReading(conn)
+			defer c.mu.Unlock()
+			if detached {
+				conn.Close()
+				time.Sleep(50 * time.Millisecond)
+			}
+			for end := time.Now().Add(20 * time.Second); time.Now().Before(end); {
+				c.cmd.Process.Signal(syscall.SIGTERM)
+				select {
+				case <-c.exited:
+					return
+				case <-time.After(100 * time.Millisecond):
+				}
+			}
+			t.Fatal("client cannot be ended")
+		})
 	}
-	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); {
-		c.cmd.Process.Signal(syscall.SIGTERM)
-		select {
-		case <-c.exited:
-			return
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-	t.Fatal("client cannot be ended")
 }
 
 // Connecting replaces the client that is attached, so do not do it for a
@@ -580,7 +622,8 @@ func startForTest() func() error {
 		return nil
 	}
 	return func() error {
-		fmt.Print("starting")
+		ttyprobe.Ask(os.Stdin, os.Stdout, "starting", "no answer", 100*time.Millisecond)
+		fmt.Print("started")
 		for {
 			switch started, _ := os.ReadFile(file); string(started) {
 			case "yes":

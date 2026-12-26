@@ -15,6 +15,7 @@ const (
 	MsgRedraw byte = 'S' // server → client: full screen state on connect
 
 	MsgRestart byte = 'U' // to server, app and client: go on as another build (path); from a client: it does
+	MsgPasting byte = 'P' // client → server, first: goes on with the paste of the one before
 	MsgHello   byte = 'H' // app → server: waits for MsgRestart (process ID)
 	MsgReady   byte = 'Y' // app → server: waits for the end of the input to restart
 	MsgResult  byte = 'E' // answer to MsgRestart and MsgHello: why it failed, empty if it did not

@@ -356,8 +356,11 @@ func (s *Server) acceptLoop() {
 
 // handleClient reads messages from a connected client.
 func (s *Server) handleClient(conn net.Conn) {
-	for {
+	for first := true; ; first = false {
 		typ, payload, err := ReadMsg(conn)
+		if first && typ != MsgPasting {
+			s.endInput() // of a client that could not go on in a restart
+		}
 		if err != nil {
 			s.disconnectIfCurrent(conn)
 			s.endInput()
@@ -367,9 +370,11 @@ func (s *Server) handleClient(conn net.Conn) {
 		switch typ {
 		case MsgInput:
 			s.ptyMu.Lock()
-			s.ptmx.Write(payload)
-			s.input.track(payload)
+			s.write(payload)
 			s.ptyMu.Unlock()
+
+		case MsgPasting:
+			s.goOnPasting()
 
 		case MsgResize:
 			if len(payload) == 4 {
@@ -406,14 +411,27 @@ func (s *Server) handleClient(conn net.Conn) {
 func (s *Server) endInput() {
 	s.ptyMu.Lock()
 	defer s.ptyMu.Unlock()
-	end := ""
 	if s.input.inPaste() {
-		end = ansi.BracketedPasteEnd
+		s.write([]byte(ansi.BracketedPasteEnd))
 	} else if s.input.pastes.answering() {
-		end = answerCancel
+		s.write([]byte(answerCancel))
 	}
-	s.ptmx.WriteString(end)
-	s.input.track([]byte(end))
+}
+
+// goOnPasting makes the next input a part of a paste. If the last one has been ended, because
+// a restart did not wait for its client, that takes another one.
+func (s *Server) goOnPasting() {
+	s.ptyMu.Lock()
+	defer s.ptyMu.Unlock()
+	if !s.input.inPaste() {
+		s.write([]byte(ansi.BracketedPasteStart))
+	}
+}
+
+// write sends input to the app. The caller holds ptyMu.
+func (s *Server) write(input []byte) {
+	s.ptmx.Write(input)
+	s.input.track(input)
 }
 
 // disconnectClient closes the currently-connected client and clears s.client.

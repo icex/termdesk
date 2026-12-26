@@ -589,15 +589,21 @@ func TestPasteEndsWithItsClient(t *testing.T) {
 
 // The app is replaced before the server, and gets the input that comes meanwhile.
 func TestPasteGoesOnInNextServer(t *testing.T) {
-	for name, tt := range map[string]struct{ rest, want string }{
-		"client is gone": {"two", "two\x1b[201~"},
-		"paste ends":     {"two\x1b]0;x\x1b[201~k", "two\x1b]0;x\x1b[201~k"},
+	for name, tt := range map[string]struct {
+		stuck      bool // the client does not leave in time
+		first      byte // what the next one sends first
+		rest, want string
+	}{
+		"client is gone":       {false, MsgPasting, "two", "two\x1b[201~"},
+		"paste ends":           {false, MsgPasting, "two\x1b]0;x\x1b[201~k", "two\x1b]0;x\x1b[201~k"},
+		"server does not wait": {true, MsgPasting, "two\r\x1b[201~k", "\x1b[201~\x1b[200~two\r\x1b[201~k"},
+		"another client":       {false, MsgResize, "k", "\x1b[201~k"},
 	} {
-		t.Run(name, func(t *testing.T) { testPasteInNextServer(t, tt.rest, tt.want) })
+		t.Run(name, func(t *testing.T) { testPasteInNextServer(t, tt.stuck, tt.first, tt.rest, tt.want) })
 	}
 }
 
-func testPasteInNextServer(t *testing.T, rest, want string) {
+func testPasteInNextServer(t *testing.T, stuck bool, first byte, rest, want string) {
 	s := startSession(t)
 	conn, _ := s.connect()
 	restarted := make(chan error, 1)
@@ -609,11 +615,14 @@ func testPasteInNextServer(t *testing.T, rest, want string) {
 		}
 	}
 	WriteMsg(conn, MsgInput, []byte("\x1b]0;t\x1b[200~one"))
-	WriteMsg(conn, MsgRestart, nil)
+	if !stuck {
+		WriteMsg(conn, MsgRestart, nil)
+	}
 	if err := <-restarted; err != nil {
 		t.Fatal(err)
 	}
 	conn, _ = s.connect()
+	WriteMsg(conn, first, nil)
 	WriteMsg(conn, MsgInput, []byte(rest))
 	conn.Close()
 	s.waitInput("\x1b]0;t\x1b[200~one" + want)
@@ -645,6 +654,9 @@ func TestPasteGoesOnInNextClient(t *testing.T) {
 		}
 		t.Cleanup(func() { conn.Close() })
 		conn.SetDeadline(time.Now().Add(20 * time.Second))
+		if typ, _, err := ReadMsg(conn); typ != MsgPasting {
+			t.Errorf("the next client begins with %q, %v, and the server ends the paste", typ, err)
+		}
 		return took
 	}
 	replace()
@@ -677,6 +689,38 @@ func TestPasteGoesOnInNextClient(t *testing.T) {
 	c.ptmx.WriteString("\xa2\x1b[201~ls")
 	if got := c.unread(t); got != "ls" {
 		t.Errorf("the shell gets %q", got)
+	}
+}
+
+// On a slow terminal the client comes to the message only after the last output. The server
+// does not wait that long.
+func TestClientGoesOnAfterConnectionIsClosed(t *testing.T) {
+	ln := listenAs(t, "work")
+	t.Setenv(logVar, filepath.Join(SocketDir(), "log"))
+	c := startAttach(t, "work", syncAnswer)
+	conn := acceptTyping(t, ln, c)
+	c.ptmx.WriteString("\x1b[200~one\r")
+	readInput(t, conn, "one\r")
+	c.mu.Lock() // the terminal takes no more output
+	WriteMsg(conn, MsgOutput, append(make([]byte, 1<<18), syncEnd...))
+	WriteMsg(conn, MsgRestart, []byte(os.Args[0]))
+	time.Sleep(50 * time.Millisecond)
+	conn.Close()
+	time.Sleep(50 * time.Millisecond)
+	c.mu.Unlock()
+	ln.SetDeadline(time.Now().Add(20 * time.Second))
+	conn, err := ln.Accept()
+	if err != nil {
+		t.Fatalf("no other build goes on: %v, output %.200q", err, strings.ReplaceAll(c.output(), "\x00", ""))
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(20 * time.Second))
+	if typ, _, err := ReadMsg(conn); typ != MsgPasting {
+		t.Errorf("it begins with %q, %v", typ, err)
+	}
+	c.ptmx.WriteString("two\r\x1b[201~k")
+	if got := readInput(t, conn, "k"); got != "two\r\x1b[201~k" {
+		t.Errorf("it sends %q", got)
 	}
 }
 

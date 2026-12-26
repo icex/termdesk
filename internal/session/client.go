@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -62,8 +63,10 @@ func attach(name string, old *handover.Client, start func() error) error {
 	if err != nil {
 		return fmt.Errorf("raw mode: %w", err)
 	}
+	var sent inputStream // what the user types for the session
 	if old != nil {
 		oldState.Termios = old.Terminal
+		sent.pastes.pasting = old.Pasting
 	} else {
 		os.Stdout.WriteString("\x1b[?2004h")
 	}
@@ -85,6 +88,8 @@ func attach(name string, old *handover.Client, start func() error) error {
 		}
 	}
 	if err != nil {
+		sent.track(ttyprobe.Typed(nil))
+		dropRest(os.Stdin, os.Stdout, &sent)
 		if old != nil {
 			resetTerminal(os.Stdout)
 		} else {
@@ -105,6 +110,10 @@ func attach(name string, old *handover.Client, start func() error) error {
 	sigWinch := make(chan os.Signal, 1)
 	signal.Notify(sigWinch, syscall.SIGWINCH)
 
+	if sent.inPaste() {
+		WriteMsg(conn, MsgPasting, nil) // before anything else, or the paste is ended
+	}
+
 	// Send initial terminal size
 	sendCurrentSize(conn)
 
@@ -121,10 +130,11 @@ func attach(name string, old *handover.Client, start func() error) error {
 	}
 
 	// Read from server, write to stdout
+	out := &sessionOutput{terminal: os.Stdout}
 	shown := make(chan error, 1)
 	go func() {
 		defer close(shown)
-		shown <- clientReadLoop(conn, os.Stdout, state.Sync)
+		shown <- clientReadLoop(conn, out, state.Sync)
 	}()
 
 	// Handle SIGWINCH in its own goroutine so resize is forwarded
@@ -137,8 +147,6 @@ func attach(name string, old *handover.Client, start func() error) error {
 	}()
 
 	// Read from stdin, write to server
-	var sent inputStream
-	sent.pastes.pasting = old != nil && old.Pasting
 	typed := make(chan error, 1)
 	go func() {
 		defer close(typed)
@@ -150,6 +158,16 @@ func attach(name string, old *handover.Client, start func() error) error {
 	case err = <-typed:
 	case <-sigStop:
 		signal.Stop(sigStop) // a second signal ends a client that is stuck
+	}
+	if err == errClosed {
+		// The read loop comes to its end now. The server may have told it before that another
+		// build shall go on.
+		out.over.Store(true)
+		select {
+		case err = <-shown:
+		case <-sigStop:
+			signal.Stop(sigStop)
+		}
 	}
 
 	// What has been read here must arrive. The next client reads the rest, or the shell.
@@ -290,8 +308,30 @@ func probeSync2026(in *os.File, out *os.File) bool {
 	return resp != nil && !bytes.Contains(resp, []byte(";0$y"))
 }
 
+// sessionOutput takes the output of the session for the terminal until that is over. The rest
+// is of no use, because the screen is cleared then. A slow terminal would need seconds for it,
+// and send the shell a report whenever the mouse moves meanwhile.
+type sessionOutput struct {
+	terminal *os.File
+	over     atomic.Bool
+}
+
+func (o *sessionOutput) Write(output []byte) (written int, err error) {
+	for part := range slices.Chunk(output, 4096) {
+		if o.over.Load() {
+			return len(output), nil
+		}
+		n, err := o.terminal.Write(part)
+		written += n
+		if err != nil {
+			return written, err
+		}
+	}
+	return written, nil
+}
+
 // clientReadLoop dispatches to sync or basic read loop based on terminal capability.
-func clientReadLoop(conn net.Conn, out *os.File, termHasSync bool) error {
+func clientReadLoop(conn net.Conn, out io.Writer, termHasSync bool) error {
 	if termHasSync {
 		return clientReadLoopSync(conn, out)
 	}
@@ -302,7 +342,7 @@ func clientReadLoop(conn net.Conn, out *os.File, termHasSync bool) error {
 // Passes BT's output through as-is (including native sync markers) with
 // frame-aligned flushing. The terminal handles sync markers natively.
 // An 8ms ticker acts as safety valve for non-frame data.
-func clientReadLoopSync(conn net.Conn, out *os.File) error {
+func clientReadLoopSync(conn net.Conn, out io.Writer) error {
 	var buf bytes.Buffer
 	var mu sync.Mutex
 
@@ -360,7 +400,7 @@ func clientReadLoopSync(conn net.Conn, out *os.File) error {
 // Rate-limited vsync: uses BT's sync markers as frame boundary hints and
 // enforces a minimum interval between flushes. Rapid frames get coalesced
 // into one write, reducing flicker over slow transports like SSH.
-func clientReadLoopBasic(conn net.Conn, out *os.File) error {
+func clientReadLoopBasic(conn net.Conn, out io.Writer) error {
 	var buf bytes.Buffer
 	var mu sync.Mutex
 	var lastFlush time.Time
@@ -421,7 +461,7 @@ func clientReadLoopBasic(conn net.Conn, out *os.File) error {
 }
 
 // basicFlush strips sync markers and writes accumulated data in one call.
-func basicFlush(buf *bytes.Buffer, out *os.File, lastFlush *time.Time) {
+func basicFlush(buf *bytes.Buffer, out io.Writer, lastFlush *time.Time) {
 	if buf.Len() == 0 {
 		return
 	}
@@ -435,17 +475,21 @@ func basicFlush(buf *bytes.Buffer, out *os.File, lastFlush *time.Time) {
 	*lastFlush = time.Now()
 }
 
+// errClosed is how the write loop ends when the server has closed the connection.
+var errClosed = errors.New("connection closed")
+
 // clientWriteLoop reads from stdin and sends to the server. Once the other end of
 // stop is closed, it returns where another client can go on: the app does not wait
-// for the rest of a key until that is there.
+// for the rest of a key until that is there. When the connection is closed, it returns
+// at once, because the input is for the shell then.
 func clientWriteLoop(in *os.File, conn net.Conn, stop *os.File, sent *inputStream) error {
 	defer stop.Close() // not earlier, by the garbage collector
 	buf := make([]byte, 4096)
 	send := func(input []byte) error {
 		for part := range slices.Chunk(ttyprobe.Typed(input), len(buf)) {
 			sent.track(part) // even if it gets lost, the shell must not get the rest of a paste
-			if err := WriteMsg(conn, MsgInput, part); err != nil {
-				return err
+			if WriteMsg(conn, MsgInput, part) != nil {
+				return errClosed
 			}
 		}
 		return nil
@@ -463,8 +507,8 @@ func clientWriteLoop(in *os.File, conn net.Conn, stop *os.File, sent *inputStrea
 			raw.Control(func(fd uintptr) { fds[2].Fd = int32(fd) })
 		}
 	}
-	stopping, gone := false, false
-	for !stopping || !gone && sent.torn() {
+	stopping := false
+	for !stopping || sent.torn() {
 		wait := -1
 		if stopping {
 			wait = 10
@@ -474,9 +518,7 @@ func clientWriteLoop(in *os.File, conn net.Conn, stop *os.File, sent *inputStrea
 		}
 		switch {
 		case fds[2].Revents != 0:
-			// The server has closed the connection, so the input is for the shell. The read
-			// loop may still be busy with the last output, and comes to its end by itself.
-			gone, fds[0].Fd, fds[2].Fd = true, -1, -1
+			return errClosed
 		case fds[1].Revents != 0:
 			stopping, fds[1].Fd = true, -1
 		case fds[0].Revents != 0:

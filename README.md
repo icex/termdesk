@@ -254,6 +254,7 @@ started again once.
 | `w` / `Ctrl+W` | Close focused window |
 | `m` | Minimize |
 | `r` | Rename (or restart an exited window) |
+| `q` / `Enter` / `Space` | Close an exited window |
 | `c` | Enter Copy mode |
 | `Space` / `Ctrl+Space` | Launcher |
 | `Tab` / `Shift+Tab` | Cycle windows → dock → menu bar |
@@ -350,7 +351,7 @@ clipboard images over SSH requires a separate file/image transport.
 - Drag borders/corners to resize
 - Click title-bar buttons (close / maximize / minimize)
 - Click a dock shortcut to launch (or focus an existing window)
-- Click an empty-handed area of the dock to pick up the window list
+- Click a window in the dock to focus or restore it, or to minimize it if it has the focus
 - Click `CPU` / `MEM` widgets to open `htop`, click the clock for a date popup
 - Click-drag inside a terminal to start a selection (enters copy mode)
 - Scroll wheel enters copy mode on scrollback; scrolling back to the bottom exits

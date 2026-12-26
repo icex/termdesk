@@ -150,8 +150,8 @@ func (m Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 		bx, by, bw, bh := m.workspacePickerBounds()
 		if mouse.X >= bx && mouse.X < bx+bw && mouse.Y >= by && mouse.Y < by+bh {
 			itemY := mouse.Y - by - 2 // title(1) + border(1) = items start at relY=2
-			if itemY >= 0 && itemY < len(m.workspaceList) {
-				m.workspacePickerSelected = itemY
+			if first, count := m.workspacePickerPage(); itemY >= 0 && itemY < count {
+				m.workspacePickerSelected = first + itemY
 				m.workspacePickerVisible = false
 				return m, m.loadSelectedWorkspace()
 			}
@@ -562,8 +562,8 @@ func (m Model) handleMouseMotion(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 		bx, by, bw, bh := m.workspacePickerBounds()
 		if mouse.X >= bx && mouse.X < bx+bw && mouse.Y >= by && mouse.Y < by+bh {
 			itemY := mouse.Y - by - 2
-			if itemY >= 0 && itemY < len(m.workspaceList) {
-				m.workspacePickerSelected = itemY
+			if first, count := m.workspacePickerPage(); itemY >= 0 && itemY < count {
+				m.workspacePickerSelected = first + itemY
 			}
 		}
 		return m, nil

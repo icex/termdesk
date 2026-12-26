@@ -227,3 +227,23 @@ func TestOverlaysTakeInputBeforeQuake(t *testing.T) {
 		t.Error("the click did not reach the settings panel")
 	}
 }
+
+func TestClipboardNamesAreShown(t *testing.T) {
+	m := setupReadyModel()
+	m.clipboard.Copy("the text")
+	m.clipboard.ShowHistory()
+	shown := func() string {
+		m.cache.updateGen++
+		_, line, _ := strings.Cut(normalizeViewText(renderViewString(m)), "▸ ")
+		line, _, _ = strings.Cut(line, "│")
+		return strings.TrimSpace(line)
+	}
+	m = typeKeys(m, "nžluťoučký\r")
+	if got := shown(); got != "[žluťoučký] the text" {
+		t.Errorf("the entry with a name is shown as %q", got)
+	}
+	m = typeKeys(m, "N")
+	if got := shown(); got != "the text" {
+		t.Errorf("the entry without a name is shown as %q", got)
+	}
+}

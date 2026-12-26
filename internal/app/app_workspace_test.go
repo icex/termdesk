@@ -1,6 +1,8 @@
 package app
 
 import (
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/icex/termdesk/internal/config"
 	"github.com/icex/termdesk/internal/terminal"
 	"github.com/icex/termdesk/internal/trust"
@@ -2205,5 +2208,104 @@ func TestRestoreWorkspaceInputMode(t *testing.T) {
 				t.Errorf("inputMode = %s, want %s", m.inputMode, tt.want)
 			}
 		})
+	}
+}
+
+// pickerRow returns what the workspace picker shows in a row, without its frame.
+func pickerRow(m Model, y int) string {
+	x, _, w, _ := m.workspacePickerBounds()
+	m.cache.updateGen++
+	row := strings.Split(normalizeViewText(renderViewString(m)), "\n")[y]
+	return strings.TrimSpace(ansi.Cut(row, x, x+w))
+}
+
+// Whichever of many workspaces is selected can be seen, and a click selects what it hits.
+func TestWorkspacePickerWithManyWorkspaces(t *testing.T) {
+	m := resizeTo(setupReadyModel(), 80, 16)
+	m.workspaceSaveBlocked = true // or the click at the end would save this one
+	m.workspacePickerVisible = true
+	for i := range 20 {
+		m.workspaceList = append(m.workspaceList, fmt.Sprintf("/tmp/Žluťoučký/日本語%d/.termdesk-workspace.toml", i))
+	}
+	m.workspaceWindowCounts = make([]int, len(m.workspaceList))
+	_, top, _, height := m.workspacePickerBounds()
+	x := 20
+	for i := range m.workspaceList {
+		if m.workspacePickerSelected != i {
+			t.Fatalf("workspace %d is selected, want %d", m.workspacePickerSelected, i)
+		}
+		selected := 0
+		for y := top + 2; y < top+height; y++ {
+			row := pickerRow(m, y)
+			if row == fmt.Sprintf("> Žluťoučký/日本語%d (0 wins)", i) {
+				selected++
+			}
+			before := m
+			m = update(m, tea.MouseMotionMsg{X: x, Y: y})
+			if hit := pickerRow(m, y); strings.HasPrefix(strings.TrimPrefix(row, "> "), "Ž") != strings.HasPrefix(hit, "> ") {
+				t.Fatalf("pointing at %q selects %d and shows %q", row, m.workspacePickerSelected, hit)
+			}
+			m = before
+		}
+		if selected != 1 {
+			t.Errorf("the selected workspace %d is shown %d times", i, selected)
+		}
+		m = update(m, tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	if hint := pickerRow(m, top+height-1); hint != "↑↓: Navigate  Enter: Load  Esc: Cancel" {
+		t.Errorf("the hint is %q", hint)
+	}
+	if m = update(m, tea.MouseClickMsg{X: x, Y: top + height - 1, Button: tea.MouseLeft}); !m.workspacePickerVisible {
+		t.Error("a click on the hint loads a workspace")
+	}
+
+	m.workspacePickerSelected = len(m.workspaceList) - 1
+	m.workspaceList[len(m.workspaceList)-1] = "/tmp/" + strings.Repeat("ž", 200) + "/.termdesk-workspace.toml"
+	first, count := m.workspacePickerPage()
+	if row := pickerRow(m, top+1+count); !strings.HasSuffix(row, "ž...") {
+		t.Errorf("a long name is shown as %q", row)
+	}
+	m = update(m, tea.MouseClickMsg{X: x, Y: top + 2, Button: tea.MouseLeft})
+	if m.workspacePickerVisible || m.workspacePickerSelected != first || first == 0 {
+		t.Errorf("a click on workspace %d loads %d", first, m.workspacePickerSelected)
+	}
+}
+
+// The picker offers the workspaces used last, wherever they are, and tells their windows.
+func TestWorkspacePickerListsRecentWorkspaces(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("TERMDESK_HOME", home)
+	t.Setenv("TERMDESK_CONFIG_PATH", filepath.Join(home, ".config", "termdesk", "config.toml"))
+	dirs := []string{"", filepath.Join(home, "Projects", "known"), filepath.Join(home, "elsewhere"), filepath.Join(home, "removed")}
+	want := map[string]int{}
+	for i, dir := range dirs {
+		state := workspace.WorkspaceState{Version: 1}
+		for n := range i + 2 {
+			state.Windows = append(state.Windows, workspace.WindowState{ID: fmt.Sprint(n), Title: "window", Width: 40, Height: 10})
+		}
+		if dir != "" {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := workspace.SaveWorkspace(state, dir); err != nil {
+			t.Fatal(err)
+		}
+		recordWorkspaceAccess(workspace.GetWorkspacePath(dir))
+		want[workspace.GetWorkspacePath(dir)] = i + 2
+	}
+	if err := os.RemoveAll(dirs[3]); err != nil {
+		t.Fatal(err)
+	}
+	delete(want, workspace.GetWorkspacePath(dirs[3]))
+
+	m := setupReadyModel()
+	found := m.toggleWorkspacePicker()().(WorkspaceDiscoveryMsg)
+	got := map[string]int{}
+	for i, path := range found.Workspaces {
+		got[path] = found.WindowCounts[i]
+	}
+	if !maps.Equal(got, want) || len(found.Workspaces) != len(want) {
+		t.Errorf("the picker offers\n%v\nwant\n%v", found, want)
 	}
 }

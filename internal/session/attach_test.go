@@ -594,17 +594,26 @@ func TestAttachWithoutTerminalDoesNotConnect(t *testing.T) {
 }
 
 func TestAttachRestoresTerminalWhenConnectingFails(t *testing.T) {
-	for reason, started := range map[string]string{"cannot connect": "yes", "the server does not start": "no"} {
-		t.Run(reason, func(t *testing.T) {
+	for name, tt := range map[string]struct{ started, reason string }{
+		"started":     {"yes", "cannot connect"},
+		"not started": {"no", "the server does not start"},
+		"no session":  {"", `session "gone" not found`},
+		"first run":   {"", `session "gone" not found`},
+	} {
+		t.Run(name, func(t *testing.T) {
 			t.Setenv("XDG_RUNTIME_DIR", shortTempDir(t))
-			EnsureSocketDir()
-			letStart(t)(started)
+			if name != "first run" {
+				EnsureSocketDir()
+			}
+			if tt.started != "" {
+				letStart(t)(tt.started)
+			}
 			c := startAttach(t, "gone")
 			<-c.exited
 			if after, err := term.GetState(c.tty.Fd()); err != nil || !reflect.DeepEqual(after, c.before) {
 				t.Errorf("terminal settings not restored: %+v, %v, want %+v", after, err, c.before)
 			}
-			c.waitFor(t, reason)
+			c.waitFor(t, tt.reason)
 			if _, rest, _ := strings.Cut(c.output(), marksPastes); !strings.Contains(rest, "\x1b[?2004l") {
 				t.Errorf("the terminal still marks pastes: %q", c.output())
 			}

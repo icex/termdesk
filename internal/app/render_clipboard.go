@@ -14,7 +14,7 @@ func RenderClipboardHistory(buf *Buffer, clip *clipboard.Clipboard, theme config
 		return
 	}
 
-	items := clip.HistoryItems()
+	items := clip.HistoryEntries()
 
 	// Dimensions
 	hPad := 3
@@ -62,7 +62,11 @@ func RenderClipboardHistory(buf *Buffer, clip *clipboard.Clipboard, theme config
 		itemLines = append(itemLines, emptyStyle.Render("No clipboard entries"))
 	} else {
 		for i, item := range items {
-			preview := oneLine(item, textW-4)
+			text := item.Text
+			if item.Name != "" {
+				text = "[" + item.Name + "] " + text
+			}
+			preview := oneLine(text, textW-4)
 
 			var lineStyle lipgloss.Style
 			if i == clip.SelectedIdx {

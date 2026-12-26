@@ -87,6 +87,9 @@ func attach(name string, old *handover.Client, start func() error) error {
 			err = fmt.Errorf("cannot connect to session %q: %w", name, err)
 		}
 	}
+	if start == nil && old == nil && errors.Is(err, os.ErrNotExist) {
+		err = fmt.Errorf("session %q not found", name)
+	}
 	if err != nil {
 		sent.track(ttyprobe.Typed(nil))
 		dropRest(os.Stdin, os.Stdout, &sent)

@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"fmt"
+	"image/color"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/icex/termdesk/internal/logging"
 	"github.com/icex/termdesk/internal/notification"
 	"github.com/icex/termdesk/internal/terminal"
+	"github.com/icex/termdesk/internal/textwidth"
 	"github.com/icex/termdesk/internal/window"
 	"github.com/icex/termdesk/internal/workspace"
 	"github.com/icex/termdesk/pkg/geometry"
@@ -548,8 +550,7 @@ func (m *Model) toggleWorkspacePicker() tea.Cmd {
 			paths := discoverWorkspaces()
 			counts := make([]int, len(paths))
 			for i, wsPath := range paths {
-				dir := filepath.Dir(wsPath)
-				if ws, err := workspace.LoadWorkspace(dir); err == nil && ws != nil {
+				if ws, err := workspace.LoadWorkspace(workspace.ProjectDirFromPath(wsPath)); err == nil && ws != nil {
 					counts[i] = len(ws.Windows)
 				}
 			}
@@ -850,19 +851,14 @@ func (m *Model) createNewWorkspace(name, path string) {
 	m.notifications.Push("Workspace Created", fmt.Sprintf("Created new workspace: %s", name), notification.Info)
 }
 
-// discoverWorkspaces finds all .termdesk-workspace.toml files starting from home directory.
+// discoverWorkspaces finds the global workspace, those below the usual directories
+// for projects, and those that have been used last.
 func discoverWorkspaces() []string {
 	var workspaces []string
 
 	home := appHomeDir()
 	if home == "" {
 		return workspaces
-	}
-
-	// Add global workspace
-	globalPath := filepath.Join(home, ".config", "termdesk", "workspace.toml")
-	if _, err := os.Stat(globalPath); err == nil {
-		workspaces = append(workspaces, globalPath)
 	}
 
 	// Search for project workspaces in common directories.
@@ -893,6 +889,18 @@ func discoverWorkspaces() []string {
 			return fmt.Sprintf("%d:%d", st.Dev, st.Ino)
 		}
 		return ""
+	}
+	add := func(path string, fi os.FileInfo) {
+		key := fileKey(fi)
+		if key == "" || !seenResults[key] {
+			seenResults[key] = true
+			workspaces = append(workspaces, path)
+		}
+	}
+
+	globalPath := filepath.Join(home, ".config", "termdesk", "workspace.toml")
+	if fi, err := os.Stat(globalPath); err == nil {
+		add(globalPath, fi)
 	}
 
 	// Heavy directories that can never contain workspace files
@@ -934,13 +942,7 @@ func discoverWorkspaces() []string {
 				return filepath.SkipDir
 			}
 			if !info.IsDir() && info.Name() == ".termdesk-workspace.toml" {
-				rk := fileKey(info)
-				if rk == "" || !seenResults[rk] {
-					if rk != "" {
-						seenResults[rk] = true
-					}
-					workspaces = append(workspaces, path)
-				}
+				add(path, info)
 				// Project root found — skip remaining entries in this
 				// directory (subdirectories). Projects don't nest, so
 				// there's nothing useful deeper inside.
@@ -952,29 +954,29 @@ func discoverWorkspaces() []string {
 		})
 	}
 
+	for _, recent := range config.LoadUserConfig().RecentWorkspaces {
+		if fi, err := os.Stat(recent.Path); err == nil {
+			add(recent.Path, fi)
+		}
+	}
 	return workspaces
+}
+
+// workspacePickerPage tells which workspaces the picker shows: the page of the list
+// with the selected one.
+func (m *Model) workspacePickerPage() (first, count int) {
+	_, _, _, height := m.workspacePickerBounds()
+	rows := max(1, height-4)
+	first = m.workspacePickerSelected / rows * rows
+	return first, min(rows, len(m.workspaceList)-first)
 }
 
 // renderWorkspacePicker draws the workspace picker overlay.
 func (m *Model) renderWorkspacePicker(buf *Buffer) {
-	workspaces := m.workspaceList
-
-	if len(workspaces) == 0 {
+	if len(m.workspaceList) == 0 {
 		return
 	}
-
-	// Calculate dimensions (centered overlay)
-	maxWidth := 70
-	if m.width < maxWidth {
-		maxWidth = m.width - 4
-	}
-	maxHeight := len(workspaces) + 4
-	if maxHeight > m.height-4 {
-		maxHeight = m.height - 4
-	}
-
-	x := (m.width - maxWidth) / 2
-	y := (m.height - maxHeight) / 2
+	x, y, width, height := m.workspacePickerBounds()
 
 	// Parse theme colors
 	bgColor := hexToColor(m.theme.ActiveBorderBg)
@@ -982,91 +984,44 @@ func (m *Model) renderWorkspacePicker(buf *Buffer) {
 	borderColor := hexToColor(m.theme.ActiveBorderFg)
 	subtleColor := hexToColor(m.theme.SubtleFg)
 
-	// Draw semi-transparent backdrop
-	for dy := 0; dy < maxHeight; dy++ {
-		for dx := 0; dx < maxWidth; dx++ {
-			buf.SetCell(x+dx, y+dy, ' ', fgColor, bgColor, 0)
-		}
+	buf.FillRectC(geometry.Rect{X: x, Y: y, Width: width, Height: height}, ' ', fgColor, bgColor)
+	centered := func(y int, text string, fg color.Color) {
+		buf.SetText(x+(width-textwidth.String(text))/2, y, text, fg, bgColor, 0)
 	}
+	centered(y, " Load Workspace ", fgColor)
+	buf.FillRectC(geometry.Rect{X: x, Y: y + 1, Width: width, Height: 1}, '─', borderColor, bgColor)
 
-	// Title
-	title := " Load Workspace "
-	titleX := x + (maxWidth-len(title))/2
-	for i, ch := range title {
-		buf.SetCell(titleX+i, y, ch, fgColor, bgColor, 0)
-	}
-
-	// Draw border
-	for dx := 0; dx < maxWidth; dx++ {
-		buf.SetCell(x+dx, y+1, '\u2500', borderColor, bgColor, 0)
-	}
-
-	// Workspace list
-	displayCount := maxHeight - 4
-	if displayCount > len(workspaces) {
-		displayCount = len(workspaces)
-	}
-
-	for i := 0; i < displayCount; i++ {
-		wsPath := workspaces[i]
+	first, count := m.workspacePickerPage()
+	for row := range count {
+		i := first + row
 		// Extract meaningful name from path
-		var displayName string
-		if strings.Contains(wsPath, ".config/termdesk") {
-			displayName = "Global Workspace"
-		} else {
-			dir := filepath.Dir(wsPath)
-			displayName = filepath.Base(dir)
+		name := "Global Workspace"
+		if dir := workspace.ProjectDirFromPath(m.workspaceList[i]); dir != "" {
+			name = filepath.Base(dir)
 			// Show parent directory for context
-			parent := filepath.Base(filepath.Dir(dir))
-			if parent != "." && parent != "/" {
-				displayName = parent + "/" + displayName
+			if parent := filepath.Base(filepath.Dir(dir)); parent != "." && parent != "/" {
+				name = parent + "/" + name
 			}
 		}
 
 		// Append window count if available
 		if i < len(m.workspaceWindowCounts) {
-			n := m.workspaceWindowCounts[i]
-			if n == 1 {
-				displayName += " (1 win)"
+			if n := m.workspaceWindowCounts[i]; n == 1 {
+				name += " (1 win)"
 			} else {
-				displayName += fmt.Sprintf(" (%d wins)", n)
+				name += fmt.Sprintf(" (%d wins)", n)
 			}
 		}
 
-		lineY := y + 2 + i
-		lineText := "  " + displayName
-
-		// Truncate if needed
-		maxTextLen := maxWidth - 2
-		if len(lineText) > maxTextLen {
-			lineText = lineText[:maxTextLen-3] + "..."
-		}
-
-		fg := fgColor
-		bg := bgColor
+		line, fg, bg := "  "+name, fgColor, bgColor
 		if i == m.workspacePickerSelected {
-			// Highlight selected
-			fg = bgColor
-			bg = fgColor
-			lineText = ">" + lineText[1:]
+			line, fg, bg = "> "+name, bgColor, fgColor
 		}
-
-		for j, ch := range lineText {
-			buf.SetCell(x+j, lineY, ch, fg, bg, 0)
-		}
-		// Fill rest of line with background
-		for j := len(lineText); j < maxWidth; j++ {
-			buf.SetCell(x+j, lineY, ' ', fg, bg, 0)
-		}
+		buf.FillRectC(geometry.Rect{X: x, Y: y + 2 + row, Width: width, Height: 1}, ' ', fg, bg)
+		buf.SetText(x, y+2+row, textwidth.Truncate(line, width-2, "..."), fg, bg, 0)
 	}
 
-	// Footer hint
-	hint := "\u2191\u2193: Navigate  Enter: Load  Esc: Cancel"
-	hintY := y + maxHeight - 1
-	hintX := x + (maxWidth-len(hint))/2
-	for i, ch := range hint {
-		buf.SetCell(hintX+i, hintY, ch, subtleColor, bgColor, 0)
-	}
+	centered(y+height-1, "↑↓: Navigate  Enter: Load  Esc: Cancel", subtleColor)
 }
 
 func (m *Model) workspaceProjectDir() string {

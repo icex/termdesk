@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,7 +41,8 @@ func (h *imageHost) Write(output []byte) (int, error) {
 	h.mu.Lock()
 	h.output = append(h.output, output...)
 	h.mu.Unlock()
-	return h.screen.Write(output)
+	h.screen.Write(bytes.ReplaceAll(output, []byte("\n"), []byte("\r\n"))) // as the tty does
+	return len(output), nil
 }
 
 // files returns the iTerm2 sequences that the user's terminal has got.
@@ -328,6 +330,63 @@ func TestImageIsShownLater(t *testing.T) {
 	s := h.open(10, 5, 42, 12)
 	s.run(strings.Replace(show("red", "i=7"), "a=T", "a=t", 1) + `sleep 0.3; printf '\033[3;1H\033_Ga=p,i=7,c=4,r=2,C=1\033\\'`)
 	h.expect("an image", "red 4x2 at 11,8")
+}
+
+// click presses and releases a button of the mouse.
+func (h *imageHost) click(x, y int, button tea.MouseButton) {
+	h.p.Send(tea.MouseClickMsg{X: x, Y: y, Button: button})
+	h.p.Send(tea.MouseReleaseMsg{X: x, Y: y, Button: button})
+}
+
+// Images are drawn above the text, so they have to make way for what covers their window,
+// also if the mouse opens and closes it.
+func TestMenusCoverImages(t *testing.T) {
+	desktop := func(h *imageHost) { h.click(100, 36, tea.MouseLeft) }
+	quake := func(h *imageHost) { h.p.Send(tea.KeyPressMsg(tea.Key{Code: '`', Mod: tea.ModCtrl})) }
+	const upper, lower = "green 4x2 at 11,7", "red 4x2 at 11,25"
+	for name, c := range map[string]struct {
+		open, close func(*imageHost)
+		text        string
+		others      []string
+	}{
+		"menu of the window": {func(h *imageHost) { h.click(12, 5, tea.MouseRight) }, desktop, "Snap Left", nil},
+		"menu bar":           {func(h *imageHost) { h.click(3, 0, tea.MouseLeft) }, desktop, "New Terminal", nil},
+		"dialog":             {func(h *imageHost) { h.click(50, 5, tea.MouseLeft) }, desktop, "Yes", nil},
+		"quake terminal":     {quake, quake, "", []string{lower}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newImageHost(t, "kitty")
+			h.open(10, 23, 42, 12).run("echo; " + show("red", "c=4,r=2"))
+			h.expect("one window", lower)
+			h.open(10, 5, 42, 12).run("echo; " + show("green", "c=4,r=2"))
+			h.expect("two windows", upper, lower)
+			c.open(h)
+			h.waitFor("the "+name, func() bool { return strings.Contains(h.text(0, 0, 120, 40), c.text) })
+			h.expect("with the "+name, c.others...)
+			c.close(h)
+			h.expect("without it", upper, lower)
+		})
+	}
+}
+
+// A menu is drawn over the pixels of iTerm2 images, which come back only without it.
+func TestITerm2ImageAfterAMenu(t *testing.T) {
+	h := newImageHost(t, "iterm2")
+	h.open(10, 5, 42, 12).run(`printf '\033]1337;File=inline=1;width=4;height=2:QUJD\007'`)
+	h.waitFor("the image", func() bool { return len(h.files()) > 0 })
+	menu := func() bool { return strings.Contains(h.text(0, 0, 120, 40), "Snap Left") }
+	h.click(12, 5, tea.MouseRight)
+	h.waitFor("the menu", menu)
+	time.Sleep(4 * imageDelay)
+	h.mu.Lock()
+	over := bytes.LastIndex(h.output, []byte("]1337;File=")) > bytes.LastIndex(h.output, []byte("Snap Left"))
+	h.mu.Unlock()
+	if over {
+		t.Error("the image was drawn over the menu")
+	}
+	before := len(h.files())
+	h.click(100, 36, tea.MouseLeft)
+	h.waitFor("the image", func() bool { return !menu() && len(h.files()) > before })
 }
 
 // A program can delete its image while a refresh is on its way. The next image needs

@@ -35,6 +35,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.imageState.drawn || m.kittyPass != nil && m.kittyPass.HasPlacements() {
 		layout = m.windowLayoutKey()
 	}
+	cover := m.imageCover()
 	focused := m.wm.FocusedWindow()
 	retModel, retCmd := m.handleUpdate(msg)
 
@@ -111,7 +112,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		default:
 			// Normal (visible) state — handle per-event refresh.
-			refresh := newLayout && hasKitty
+			refresh := newLayout && hasKitty || ret.imageCover() != cover
 			switch msg := msg.(type) {
 			case ImageRefreshMsg:
 				// Deferred refresh arrived. Refresh both protocols.
@@ -138,8 +139,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				WorkspaceAutoSaveMsg, WorkspaceDiscoveryMsg,
 				ResizeSettleTickMsg:
 				// No-op events unless they have changed the layout, like a
-				// click that raises a window: no image-relevant content
-				// churn. Skipping these prevents flicker. KittyFlushMsg is
+				// click that raises a window or opens a menu: no image-relevant
+				// content churn. Skipping these prevents flicker. KittyFlushMsg is
 				// intentionally NOT here — new placements arrive Hidden=true
 				// and need a refresh cycle to emit the SHOW command.
 			default:

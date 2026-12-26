@@ -15,7 +15,7 @@ const ResizeStepW = 4
 // ResizeStepH is the number of cells to grow/shrink window height per keypress.
 const ResizeStepH = 2
 
-// minTileWidth has room for the buttons and the start of the title.
+// minTileWidth has room for the icon and the buttons.
 const minTileWidth = 20
 
 // SnapLeft positions the window to fill the left half of the work area.

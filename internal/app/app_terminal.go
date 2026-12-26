@@ -1259,7 +1259,7 @@ func (m *Model) pruneStaleKittyOnly() {
 	if m.kittyPass == nil || !m.kittyPass.HasPlacements() {
 		return
 	}
-	if m.hasActiveOverlay() || m.imageState.hidden {
+	if m.imageCover().overlay || m.imageState.hidden {
 		return
 	}
 	m.kittyPass.PruneStalePlacements(m.isPlacementStale)
@@ -1271,8 +1271,21 @@ type imageArea struct {
 	window       *window.Window
 	rect         geometry.Rect
 	visible      bool
-	above        []geometry.Rect // windows that cover a part of it: images are drawn over them
+	above        []geometry.Rect // what covers a part of it: images are drawn over that
 	scrollOffset int
+}
+
+// imageCover is what covers images, besides other windows.
+type imageCover struct {
+	overlay bool // a menu or a dialog, which hides all images even if it is small
+	quake   geometry.Rect
+}
+
+func (m *Model) imageCover() imageCover {
+	return imageCover{
+		overlay: m.hasActiveOverlay() || m.menuBar.IsOpen(),
+		quake:   geometry.Rect{Width: m.width, Height: int(m.quakeAnimH)},
+	}
 }
 
 // imageAreas returns the areas of all terminals in windows. Images are placed
@@ -1280,6 +1293,7 @@ type imageArea struct {
 func (m *Model) imageAreas() map[string]imageArea {
 	areas := make(map[string]imageArea)
 	windows := m.wm.Windows() // back to front
+	quake := m.imageCover().quake
 	for i, w := range windows {
 		ids := []string{w.ID}
 		if w.IsSplit() {
@@ -1296,6 +1310,9 @@ func (m *Model) imageAreas() map[string]imageArea {
 				if above.Visible && !above.Minimized && a.rect.Overlaps(above.Rect) {
 					a.above = append(a.above, above.Rect)
 				}
+			}
+			if a.rect.Overlaps(quake) {
+				a.above = append(a.above, quake)
 			}
 			if w.Focused && m.inputMode == ModeCopy {
 				a.scrollOffset = m.scrollOffset
@@ -1328,7 +1345,7 @@ func (m *Model) refreshKittyPlacements() {
 
 	// Hide all Kitty images when an overlay is active (dialogs, launcher,
 	// settings, menus). They render at z=10 (above text) and would cover it.
-	if m.hasActiveOverlay() {
+	if m.imageCover().overlay {
 		m.kittyPass.HideAllPlacements()
 		return
 	}
@@ -1373,7 +1390,7 @@ func (m *Model) refreshImagePlacements() {
 	}
 
 	// Don't render during overlays — images would cover them.
-	if m.hasActiveOverlay() {
+	if m.imageCover().overlay {
 		return
 	}
 
@@ -1402,8 +1419,6 @@ func (m *Model) refreshImagePlacements() {
 }
 
 // hasActiveOverlay returns true when any overlay/dialog is blocking the view.
-// Images are hidden meanwhile, even for small menus: Kitty draws them above the
-// text, and sixel and iTerm2 images are sent after the frame.
 func (m *Model) hasActiveOverlay() bool {
 	return m.modal != nil ||
 		m.confirmClose != nil ||

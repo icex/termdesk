@@ -27,6 +27,15 @@ const (
 )
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if news, ok := msg.(terminalNewsMsg); ok {
+		var cmds []tea.Cmd
+		for _, msg := range news {
+			next, cmd := m.Update(msg)
+			m, cmds = next.(Model), append(cmds, cmd)
+		}
+		return m, tea.Batch(cmds...)
+	}
+
 	var updateStart time.Time
 	if m.perf != nil && m.perf.enabled {
 		updateStart = time.Now()
@@ -140,7 +149,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				ResizeSettleTickMsg:
 				// No-op events unless they have changed the layout, like a
 				// click that raises a window or opens a menu: no image-relevant
-				// content churn. Skipping these prevents flicker. KittyFlushMsg is
+				// content churn. Skipping these prevents flicker. ImagesChangedMsg is
 				// intentionally NOT here — new placements arrive Hidden=true
 				// and need a refresh cycle to emit the SHOW command.
 			default:

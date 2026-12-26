@@ -54,9 +54,9 @@ type ResizeSettleTickMsg struct {
 	Time time.Time
 }
 
-// KittyFlushMsg tells that a program has sent, shown or deleted an image. The output for
-// the terminal waits in the KittyPassthrough.
-type KittyFlushMsg struct{}
+// ImagesChangedMsg tells that a program has sent, shown or deleted an image. What Kitty
+// images need waits in the KittyPassthrough.
+type ImagesChangedMsg struct{}
 
 // ImageFlushMsg delivers accumulated sixel/iTerm2 image data to write
 // directly to the host terminal via tea.Raw(), bypassing BT's rendering.

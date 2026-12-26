@@ -397,7 +397,7 @@ func TestImageAfterADeletedOne(t *testing.T) {
 	image := &terminal.KittyCommand{Action: terminal.KittyActionTransmitPlace, Format: 24, Width: 1, Height: 1, Data: []byte("red")}
 	show := func() {
 		m.kittyPass.ForwardCommand(image, nil, "a window", 40, 10, 0, 0, 0, false, nil)
-		_, cmd := m.Update(KittyFlushMsg{})
+		_, cmd := m.Update(ImagesChangedMsg{})
 		commands, _ := cmd().(tea.BatchMsg)
 		if !slices.ContainsFunc(commands, func(cmd tea.Cmd) bool { return cmd() == ImageRefreshMsg{} }) {
 			t.Error("no refresh after an image")

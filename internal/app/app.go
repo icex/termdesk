@@ -64,6 +64,7 @@ type Model struct {
 	pasteGeneration    uint64
 	clipboard          *clipboard.Clipboard
 	clipboardForwarder *clipboardForwarder
+	news               *terminalNews
 	nativeSelection    *nativeSelection
 	notifications      *notification.Manager
 	settings           *settings.Panel

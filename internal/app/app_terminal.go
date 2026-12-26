@@ -425,9 +425,8 @@ func (m *Model) dropIdleTerminalMode() {
 //  1. PTY read goroutine: reads from PTY → sends to terminal's emuCh channel
 //  2. Terminal's emuWriteLoop: processes data → writes to emulator → calls onOutput
 //
-// The onOutput callback sends PtyOutputMsg AFTER the emulator has processed
-// the data, ensuring View() always snapshots fresh content. Rate-limited to
-// one message per 16ms (~60fps) to avoid flooding during burst output.
+// The onOutput callback reports PtyOutputMsg AFTER the emulator has processed
+// the data, ensuring View() always snapshots fresh content.
 func (m *Model) spawnPTYReader(windowID string, term *terminal.Terminal) {
 	if m.progRef == nil || m.progRef.p == nil {
 		return
@@ -436,8 +435,6 @@ func (m *Model) spawnPTYReader(windowID string, term *terminal.Terminal) {
 	m.connectTerminal(windowID, term)
 
 	// PTY read loop — reads chunks and feeds to terminal's emuCh.
-	// PtyOutputMsg is NOT sent here; it's sent from the onOutput callback
-	// after the emulator has processed the data.
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -449,10 +446,8 @@ func (m *Model) spawnPTYReader(windowID string, term *terminal.Terminal) {
 		for {
 			_, err := term.ReadOnce(readBuf)
 			if err != nil {
-				// Dispatch notification + close in goroutines so we don't
-				// stall the reader exit on BT's unbuffered message channel
-				// (the same pattern used everywhere else in this file).
-				go safeSend(p, PtyOutputMsg{WindowID: windowID})
+				// In a goroutine, so we don't stall the reader exit on BT's
+				// unbuffered message channel.
 				go safeSend(p, PtyClosedMsg{WindowID: windowID, Err: err, term: term})
 				return
 			}
@@ -468,56 +463,9 @@ func (m *Model) connectTerminal(windowID string, term *terminal.Terminal) {
 	}
 	p := m.progRef.p
 
-	// Set up rate-limited notification from emuWriteLoop (fires AFTER emulator
-	// processes data — no more stale snapshot race condition).
-	//
-	// p.Send() blocks on BT's unbuffered message channel. If BT is busy
-	// rendering (View → emu.Draw), p.Send blocks, which stalls emuWriteLoop,
-	// which prevents emuCh from draining, which hangs heavy-output apps.
-	//
-	// Always dispatch p.Send() in a goroutine so emuWriteLoop never blocks.
-	// The rate limiter coalesces notifications to ~60fps, so the goroutine
-	// count stays bounded.
-	var (
-		mu       sync.Mutex
-		lastSend time.Time
-		pending  *time.Timer
-	)
-	const minInterval = 16 * time.Millisecond
-	term.SetOnOutput(func() {
-		mu.Lock()
-		defer mu.Unlock()
-		now := time.Now()
-		if now.Sub(lastSend) >= minInterval {
-			if pending != nil {
-				pending.Stop()
-				pending = nil
-			}
-			lastSend = now
-			go safeSend(p, PtyOutputMsg{WindowID: windowID})
-		} else if pending == nil {
-			pending = time.AfterFunc(minInterval, func() {
-				mu.Lock()
-				pending = nil
-				lastSend = time.Now()
-				mu.Unlock()
-				// Close() races with a fired-but-not-yet-run AfterFunc:
-				// .Stop() returned false but the callback body is already
-				// scheduled. Skip the send if the terminal is torn down —
-				// p.Send on a quit program panics in BT v2.
-				if term.IsClosed() {
-					return
-				}
-				go safeSend(p, PtyOutputMsg{WindowID: windowID})
-			})
-		}
-	})
-
-	// Wire bell callback — sends BellMsg when child app rings the bell.
-	// Use goroutine to avoid blocking emuWriteLoop on BT's unbuffered channel.
-	term.SetOnBell(func() {
-		go safeSend(p, BellMsg{WindowID: windowID})
-	})
+	news := m.news
+	term.SetOnOutput(func() { news.add(p, PtyOutputMsg{WindowID: windowID}) })
+	term.SetOnBell(func() { news.add(p, BellMsg{WindowID: windowID}) })
 
 	// Wire OSC 52 clipboard passthrough. Skipped for the wallpaper terminal —
 	// it runs unattended behind every window and has no business overwriting
@@ -563,7 +511,7 @@ func (m *Model) connectTerminal(windowID string, term *terminal.Terminal) {
 			)
 
 			if result != nil || kp.HasPending() {
-				go safeSend(p, KittyFlushMsg{})
+				news.add(p, ImagesChangedMsg{})
 			}
 			return result
 		})
@@ -606,10 +554,9 @@ func (m *Model) connectTerminal(windowID string, term *terminal.Terminal) {
 			result := ip.ForwardImage(rawData, format, windowID, cx, cy, linesScrolled, isAlt, estimatedCellRows)
 
 			// Notify the app so ImageRefreshMsg is scheduled to render
-			// the new placement. ImageFlushMsg triggers image refresh
-			// in the Update wrapper's event dispatch.
+			// the new placement.
 			if result > 0 {
-				go safeSend(p, ImageFlushMsg{})
+				news.add(p, ImagesChangedMsg{})
 			}
 
 			return result
@@ -624,13 +571,13 @@ func (m *Model) connectTerminal(windowID string, term *terminal.Terminal) {
 			if kp != nil && kp.IsEnabled() {
 				kp.ClearScreen(windowID, alt)
 				if kp.HasPending() {
-					go safeSend(p, KittyFlushMsg{})
+					news.add(p, ImagesChangedMsg{})
 				}
 			}
 			if ip != nil && ip.ClearScreen(windowID, alt) {
 				// Force full screen repaint: sixel pixels were injected
 				// via tea.Raw() — BT's diff renderer can't overwrite them.
-				go safeSend(p, ImageClearScreenMsg{})
+				news.add(p, ImageClearScreenMsg{})
 			}
 		})
 	}

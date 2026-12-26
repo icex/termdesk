@@ -81,6 +81,10 @@ apps/
   are shared across copies, plain fields are not.
 - Don't mutate model state in `View()` — causes corruption.
 - `bufio.Writer` is not safe for concurrent writes; protect with a mutex.
+- What a terminal reports to the app (output, bell, images, …) goes through
+  `terminalNews.add()`, which sends one message per frame. With a `p.Send` for each report,
+  a key waited for seconds behind the output of a few windows. Such a message must be
+  comparable, and mean the same if it comes only once.
 
 ## Rendering pipeline
 
@@ -124,13 +128,17 @@ Everything that `View()` calls must cope with a screen of one cell
   along. And if an answer pauses for 50 ms, it takes the rest for keys.
 - `Input.Read` reads the terminal once and may keep back nothing but such a text: Bubble Tea
   waits for the descriptor before each read, so the rest would only come with the next key.
-- The rest of a start mark completes it, however late it comes. iTerm2 sends mouse and focus
-  reports within a long paste: `dropReport()` takes them out. An answer ends at a character
-  that it cannot contain, or when nothing comes for 5 s (`answerTimeout`). Until then
-  `ClipboardTimeoutMsg.Arriving` makes the model wait.
+- The rest of a start mark completes it, however late it comes, if it comes in one piece.
+  The program has got `ESC` or `ESC [` as keys then, so the rest is typed behind them: a
+  shell runs the lines of a paste without its mark. Behind more than that it is dropped.
+- iTerm2 sends mouse and focus reports within a long paste: `dropReport()` takes them out.
+  An answer ends at a character that it cannot contain, or when nothing comes for 5 s
+  (`answerTimeout`). Until then `ClipboardTimeoutMsg.Arriving` makes the model wait.
 - A shell without its first prompt runs the lines of a paste. So a paste with line breaks
   waits in `Model.typedEarly` until the program has asked for marks around pastes or is 2 s
-  old (`Terminal.Starting()`), and so do all keys and mouse events after it.
+  old (`Terminal.Starting()`), and so do all keys and mouse events after it. Every paste into
+  a program goes through `Model.pasteText()`, which sees to that. If the program ends
+  meanwhile, what waits takes effect before its `PtyClosedMsg`, or another one would get it.
 - Pasted text can contain anything. `Terminal.Paste` removes every ESC, with bracketed
   paste and without. Whatever shows such a text needs `oneLine()` or the like.
 - `Terminal.Paste` writes to the queue directly and first waits until the keys before it
@@ -141,13 +149,15 @@ Everything that `View()` calls must cope with a screen of one cell
 - While `hasActiveOverlay()` is true nothing below an overlay sees the mouse. The
   wheel moves its selection. A new overlay belongs into that function and into the
   `overlays` map of the tests.
+- Take the places for drawing and for clicking from the same function, like `toastBoxes()`
+  and `workspacePickerPage()`.
 
 ## Sessions
 
 - dtach-style client/server over Unix sockets.
 - TLV framing: `I` input, `O` output, `R` resize, `D` detach, `S` redraw. Restarts:
   `U` go on as another build, `H` hello of the app, `Y` ready for the end of the input,
-  `E` result.
+  `E` result, `P` the client goes on with a paste.
 - Requests to a running session go to its control socket `<session>.ctl`. A connection
   to the main socket takes the place of the attached client.
 - Detach via prefix+d → server writes OSC `\x1b]666;detach\x07`.
@@ -170,7 +180,9 @@ Everything that `View()` calls must cope with a screen of one cell
   dropped for 5 s after the last question: `ESC[1;2R` is a cursor position and Shift+F3.
 - What the user types after starting termdesk is for the session. So `Attach(name, start)`
   makes the terminal raw and switches on the marks of pastes first, then starts the server
-  (`start`), connects, and asks the terminal. An error must undo both.
+  (`start`), connects, and asks the terminal. An error must undo both and drop the rest of a
+  paste. Bubble Tea looks at the size before it listens for changes, and the client may
+  attach in between: `repeatFirstResize()` makes it look again.
 - The server sets the input side of the app's PTY raw before the app starts, or a Ctrl+C
   typed early would end the app. The output side stays cooked, for crash reports.
 - What is typed after a detach, or after the end of the session, belongs to the shell. So
@@ -179,9 +191,17 @@ Everything that `View()` calls must cope with a screen of one cell
   resets the terminal. It only reads and drops the rest of a paste or clipboard answer that
   the session has got in part (`dropRest`, until nothing comes for 2 s): the shell would run
   its lines. For that, `clientWriteLoop` tracks input before it sends it.
+- Output that is left when the server has closed the connection is dropped (`sessionOutput`):
+  on a slow terminal the shell would wait for it. But the read loop goes on to its end,
+  because the server may have sent `MsgRestart` before.
+- A client may take nothing for `clientTimeout` before it is detached. On a slow connection
+  the output that it has got already takes seconds.
 - Detach in the menu waits for the release of the button (`detachOnRelease`), or the shell
   gets its report.
-- `endInput()` ends a paste for the app if the client is gone, or it would never end.
+- `endInput()` ends a paste for the app if the client is gone, or it would never end. One that
+  goes on after a restart in place says so with its first message (`P`): any other first
+  message ends the paste, too. A clipboard answer does not go on: the server cancels it
+  (`cancelAnswer()`), and the client drops the rest.
 - `stillRuns()` is only for the last message of the client. A killed server leaves its files
   behind for a moment, and looks like one that is just executing another build: a zombie, or
   without arguments. So neither is a reason to remove the files.
@@ -290,7 +310,8 @@ inherited.
 ## Split panes
 
 - Tmux-style binary tree inside a window. `SplitRoot` + `FocusedPane` on the window.
-- `SplitHorizontal` = vertical divider (left|right), `SplitVertical` = horizontal divider (top/bottom).
+- `SplitHorizontal` = vertical divider (left|right), `SplitVertical` = horizontal divider
+  (top/bottom).
 - Each pane owns its own PTY.
 - Bindings: `Prefix+%` split H, `Prefix+"` split V, `Prefix+x` close,
   `Prefix+Arrow` navigate, `Prefix+Tab` cycle.
@@ -303,13 +324,15 @@ inherited.
 - Two zones: launcher shortcuts (left) and window list (right, after Expose).
 - Shortcuts always launch via `focusOrLaunchApp()` — Terminal opens new, others focus existing.
 - Window list shows running/minimized windows as title-only entries (no icon).
-- It is in the order in which the windows were opened: `Window.Order`, read with
-  `Manager.InOrder()`. `AddWindow()` and `SetWindows()` number the windows that have none.
-  `Manager.Windows()` is the z-order, which changes with each focus: never count windows
-  for the user with it.
+- It is in the order of `Window.Order`, read with `Manager.InOrder()`: the one in which the
+  windows were opened, until a swap or a new tile in tiling mode changes it. `AddWindow()`
+  and `SetWindows()` number the windows that have none. `Manager.Windows()` is the z-order,
+  which changes with each focus: never count windows for the user with it.
 - Dock, number keys and exposé count the same list, `dockWindows()`. Exposé does not show
   minimized windows but keeps their numbers free; with a filter the numbers count the
   matches (`exposeWindows()`).
+- `updateDockRunning()` runs at the end of `Update()`, when the focus is settled. Earlier,
+  the dock would be one message behind.
 - A minimized window has the focus only while its menu in the dock is open. `Update()`
   then moves it on with `FocusNextVisible()`.
 - `MinimizeToDock` config controls whether minimized windows show up.
@@ -366,6 +389,17 @@ each window or pane is, and which windows cover a part of it (`above`). Kitty im
 their size, so only those that are covered are hidden. Sixel and iTerm2 images don't, so all
 images of such a window are. `Update()` refreshes them after each message that has changed
 the layout (`windowLayoutKey()`). Moving a window over drawn pixels needs `tea.ClearScreen`.
+Kitty images are refreshed at once within `Update()`, `ImageRefreshMsg` is for the others.
+`imageCover()` is what covers images besides windows: a menu or a dialog hides all of them,
+the quake terminal those below it. Something new that covers windows belongs there. And
+`imageAreas()` must list the windows of other workspaces, as not visible: a window that is
+missing there loses its images.
+
+All that Bubble Tea writes goes through `Model.Output()`. `KeepImages` makes `CSI J` of its
+`CSI 2 J`, because terminals forget all kitty images with that, and places them again when a
+frame has scrolled a part of the screen: that moves images, and cannot be switched off.
+Sixel and iTerm2 images beside a window that scrolls are still displaced until the next
+refresh.
 
 Cursor advancement after an image must use newlines (`\n`), not CUD (`\x1b[NB`) —
 CUD stops at the bottom margin without scrolling, and we need text to move up
@@ -398,6 +432,9 @@ Ctrl+C within an image would leave the window blank.
 - Keys and pastes that arrive before the workspace is restored and auto-start has run wait
   in `Model.typedEarly`, too: on the empty desktop, letters are window-management keys. A new
   message type for user input belongs into that switch in `handleUpdate()`.
+- `setTerminals()` exchanges the terminals when the workspace changes: the quake terminal and
+  the wallpaper belong to all of them. `fitWindows()` lays out the windows that come back,
+  because the screen may have another size now.
 - Switching keeps the old workspace running in `backgroundWorkspaces`. A
   `PtyClosedMsg` of one of its terminals is kept there and replayed on resume.
 
@@ -426,7 +463,9 @@ Ctrl+C within an image would leave the window blank.
   `startWindowAnimation()`: the dock entry appears immediately and the end of an
   animation cannot undo what the user did meanwhile. To place a window without an
   animation, call `finishWindowAnimation()` first. `Update()` starts the ticks:
-  each `tickAnimation()` returned by an action would be a second chain of them.
+  each `tickAnimation()` returned by an action would be a second chain of them. A window that
+  is closed is gone at once, so that the next keys reach the next one:
+  `closeWithAnimation()` only animates a picture of it (`closedWindow`).
 - Never override `TERM` for child PTYs. `ssh` forwards `$TERM` verbatim, so a
   host-specific terminfo name (`xterm-kitty`) breaks every ncurses app on
   remotes that lack the entry — `htop` over ssh dies with "Error opening
@@ -489,10 +528,14 @@ Ctrl+C within an image would leave the window blank.
     not across two reads: Escape and a later key are two keys.
 - `PtySession.Close()` hangs up the shell and closes the PTY only when that has ended, or
   after 150 ms. A shell that first sees the end of its input exits without passing the hangup
-  on, and its background jobs run for ever.
+  on, and its background jobs run for ever. Until then the terminal works, because Neovim
+  asks it something at its end. Never hang up what runs in the shell before the shell: that
+  would go on with the next command of `sleep 3600; shutdown`. So jobs of a shell within the
+  shell can survive, though far less often than in a plain terminal.
 - The viewer of the clipboard history reads the text from a temporary file. It can be a
-  password: `removeViewedText()` deletes it with the window. New ways to remove a window must
-  call it.
+  password: `removeViewedText()` deletes it with the window, and `removeUnsavedTexts()` at the
+  end of termdesk. New ways to remove a window must call it. `closeAllTerminals()` must not:
+  the check before a restart in place calls that while the old build still runs.
 - The emulator answers queries (DA1, `CSI ? u`, …) through an unbuffered pipe
   while its lock is held. An emulator that nobody reads from hangs forever on the
   first query, so never feed one untrusted or child output without a reader.
@@ -536,8 +579,11 @@ go test ./internal/workspace/ -v
   that needs saved settings sets `TERMDESK_CONFIG_PATH` to a file of its own.
   Programs that tests start (`less`, `htop`, …) have stand-ins there. Don't click on an entry
   of the launcher: it starts a program of the user, with the home directory of the test.
-- Close-animation tests must call the `completeAnimations()` helper to drain
-  the spring scheduler.
+- Tests of animations call the `completeAnimations()` helper to drain the spring scheduler.
+  `setupDesktop()` switches animations off.
+- Switching the workspace changes the working directory of the process and saves the old one
+  in the background: call `t.Chdir(".")` first and `waitSaved()` after it.
+- A stand-in for a terminal with images has to get its output through `Model.Output()`.
 - Workspace tests use `t.TempDir()` for isolation.
 - A model from `New()` holds keys until `WorkspaceRestoreMsg`: use `setupReadyModel()`, or
   set `workspaceRestorePending = false`.
@@ -552,8 +598,9 @@ go test ./internal/workspace/ -v
   `TMPDIR` is long. And a pipe holds only 8 KB if the user has many of them open, so read
   from it while the test writes.
 - Each emulator holds a 4 MB parser buffer until it is garbage collected. Close
-  terminals in loops and drop the references (`t.Cleanup` keeps them), and run the
-  tests under a memory limit:
+  terminals in loops and drop the references (`t.Cleanup` keeps them). A Bubble Tea program
+  keeps 6 MB for up to a minute after its end, because of its ticks. Run the tests under a
+  memory limit:
   `systemd-run --user --scope -p MemoryMax=6G -p MemorySwapMax=0 go test ./...`
 - The whole suite honours `TERMDESK_CONFIG_PATH` / `TERMDESK_HOME` so it never
   touches a real user config.

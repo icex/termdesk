@@ -12,7 +12,7 @@ type Window struct {
 	Title     string
 	Rect      geometry.Rect
 	ZIndex    int // the higher, the later it had the focus; for the z-order see Manager.Windows
-	Order     int // counts the windows as they are opened, from 1; 0 = none yet
+	Order     int // the place in the dock, from 1; the windows are counted as they are opened; 0 = none yet
 	Focused   bool
 	Visible   bool
 	Minimized bool

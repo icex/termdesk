@@ -10,7 +10,7 @@ import (
 
 // Manager manages all windows with z-ordering, focus, and hit testing.
 type Manager struct {
-	windows    []*Window // ordered by z-index (back to front)
+	windows    []*Window // in z-order, back to front
 	focused    string    // ID of focused window
 	nextZIndex int
 	bounds     geometry.Rect // available screen area
@@ -203,7 +203,8 @@ func (m *Manager) Windows() []*Window {
 	return m.windows
 }
 
-// InOrder returns all windows in the order of the dock, in which they were opened.
+// InOrder returns all windows in the order of the dock: the one in which they were opened,
+// unless tiling mode has changed it.
 func (m *Manager) InOrder() []*Window {
 	windows := slices.Clone(m.windows)
 	slices.SortFunc(windows, byOrder)

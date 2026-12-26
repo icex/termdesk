@@ -436,13 +436,6 @@ func (m *Model) restoreWorkspace(state *workspace.WorkspaceState, projectDir str
 		}
 	}
 
-	// The workspace may have been saved on a different screen size.
-	if m.width > 0 && m.height > 0 {
-		m.wm.ClampAllWindows()
-		m.updateDockReserved()
-		m.resizeAllTerminals()
-	}
-
 	// Restore focused window — prefer a non-minimized window.
 	// Terminal mode must never be active on a minimized window.
 	if state.FocusedID != "" {
@@ -452,6 +445,9 @@ func (m *Model) restoreWorkspace(state *workspace.WorkspaceState, projectDir str
 		m.wm.FocusNextVisible()
 	}
 	m.syncFocusInputMode()
+	if m.width > 0 && m.height > 0 {
+		m.fitWindows()
+	}
 
 	// Restore clipboard
 	if m.clipboard != nil && len(state.Clipboard) > 0 {
@@ -608,6 +604,18 @@ func (m *Model) stashCurrentWorkspace() {
 	}
 }
 
+// setTerminals makes those of another workspace the active ones. The quake terminal and the
+// wallpaper belong to all workspaces, so they come along.
+func (m *Model) setTerminals(terminals map[string]*terminal.Terminal) {
+	for _, id := range []string{quakeTermID, wallpaperTermID} {
+		if term := m.terminals[id]; term != nil {
+			delete(m.terminals, id)
+			terminals[id] = term
+		}
+	}
+	m.terminals = terminals
+}
+
 func (m *Model) activeWorkspace() *backgroundWorkspace {
 	return &backgroundWorkspace{
 		wm:           m.wm,
@@ -666,20 +674,19 @@ func (m *Model) switchToWorkspace(workspacePath string) tea.Cmd {
 		// Restore from background — processes are still alive
 		delete(m.backgroundWorkspaces, workspacePath)
 		m.wm = bg.wm
-		m.terminals = bg.terminals
+		m.setTerminals(bg.terminals)
 		m.paneRedirect = bg.paneRedirect
 		for _, msg := range bg.closed {
 			cmd = appendCmd(cmd, func() tea.Msg { return msg })
 		}
 		m.wm.SetBounds(m.width, m.height)
 		m.updateDockReserved()
-		m.wm.ClampAllWindows()
-		m.resizeAllTerminals()
+		m.fitWindows()
 	} else {
 		m.wm = window.NewManager(m.width, m.height)
 		m.wm.SetBounds(m.width, m.height)
 		m.wm.SetReserved(1, 1)
-		m.terminals = make(map[string]*terminal.Terminal)
+		m.setTerminals(make(map[string]*terminal.Terminal))
 		m.paneRedirect = make(map[string]string)
 	}
 	m.activeWorkspacePath = workspacePath
@@ -820,7 +827,7 @@ func (m *Model) createNewWorkspace(name, path string) {
 	m.wm = window.NewManager(m.width, m.height)
 	m.wm.SetBounds(m.width, m.height)
 	m.wm.SetReserved(1, 1)
-	m.terminals = make(map[string]*terminal.Terminal)
+	m.setTerminals(make(map[string]*terminal.Terminal))
 	m.paneRedirect = make(map[string]string)
 	m.syncFocusInputMode()
 

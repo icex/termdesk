@@ -955,3 +955,33 @@ func TestPasteIntoProgramThatFails(t *testing.T) {
 		})
 	}
 }
+
+// The quake terminal belongs to no workspace, so copy mode works there in each of them.
+func TestQuakeTerminalInOtherWorkspaces(t *testing.T) {
+	d := newLiveDesk(t)
+	home := d.inWorkspace()
+	d.openWindow("")
+	check := func(where string) {
+		t.Helper()
+		d.m.toggleQuakeTerminal()
+		quake := d.m.quakeTerminal
+		quake.WriteInput([]byte("clear; seq 1 200; echo " + where + "\r"))
+		d.waitFor("the output", func() bool { return strings.Contains(quake.CaptureBufferText(), "\n"+where) })
+		d.prefix(letter('c'))
+		if snap := d.m.copySnapshot; d.m.inputMode != ModeCopy || snap == nil || snap.term != quake {
+			t.Errorf("%s: no copy mode in the quake terminal, mode %v", where, d.m.inputMode)
+		}
+		d.press(letter('q'))
+		d.m.toggleQuakeTerminal()
+	}
+	check("home")
+	d.switchTo(t.TempDir())
+	check("elsewhere")
+
+	d.m.toggleQuakeTerminal()
+	d.typeLine(quakeTermID, "exit")
+	d.waitClosed(quakeTermID)
+	check("elsewhere-again")
+	d.switchTo(home)
+	check("home-again")
+}

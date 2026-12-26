@@ -163,6 +163,7 @@ func BenchmarkCaptureWorkspacePopulated(b *testing.B) {
 	b.Setenv("TERMDESK_CONFIG_PATH", filepath.Join(home, "config.toml"))
 	m := setupReadyModel()
 	m.projectConfig = nil
+	m.setScreenSize(200, 62)
 	defer m.closeAllTerminals()
 	for i := 0; i < 9; i++ {
 		m.createTerminalWindow(TerminalWindowOpts{Command: "/bin/cat", FixedSize: true, Width: 200, Height: 60})

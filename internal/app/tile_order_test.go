@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/icex/termdesk/internal/window"
+	"github.com/icex/termdesk/internal/workspace"
 	"github.com/icex/termdesk/pkg/geometry"
 )
 
@@ -88,6 +89,53 @@ func TestSwapWithoutTilingLeavesTheDock(t *testing.T) {
 }
 
 // The user could not give a window of a fixed size its size back.
+// A workspace comes back on a screen of another size: from its file, or from the background.
+func TestTilesFitTheScreenWhenTheyComeBack(t *testing.T) {
+	for _, layout := range []string{"columns", "rows", "all"} {
+		for _, from := range []string{"file", "background"} {
+			t.Run(layout+", from the "+from, func(t *testing.T) {
+				d := newLiveDesk(t)
+				home := d.inWorkspace()
+				d.m = resizeTo(d.m, 200, 50)
+				d.m.tilingMode, d.m.tilingLayout = true, layout
+				for _, title := range []string{"ant", "bee", "cat", "dog", "eel"} {
+					d.m.createTerminalWindow(TerminalWindowOpts{Command: "/bin/cat", DisplayName: title})
+				}
+				d.m = completeAnimations(d.m)
+				before := tiles(d.m)
+				if from == "file" {
+					if err := workspace.SaveWorkspace(d.m.captureWorkspaceState(), home); err != nil {
+						t.Fatal(err)
+					}
+					d.m.closeAllTerminals()
+					program := d.m.progRef
+					d.m = resizeTo(setupReadyModel(), 100, 30)
+					d.m.progRef = program
+					d.m.tilingMode, d.m.tilingLayout = true, layout
+					state, err := workspace.LoadWorkspace(home)
+					if err != nil || !d.m.restoreWorkspace(state, home) {
+						t.Fatalf("the workspace does not come back: %v", err)
+					}
+				} else {
+					d.switchTo(t.TempDir())
+					d.m = resizeTo(d.m, 100, 30)
+					d.switchTo(home)
+				}
+				d.m = completeAnimations(d.m)
+				checkTiles(t, d.m, "back")
+				if got := tiles(d.m); got != before {
+					t.Errorf("the tiles are %s, before %s", got, before)
+				}
+				for _, w := range d.m.wm.Windows() {
+					if term, cr := d.m.terminals[w.ID], w.ContentRect(); term.Width() != cr.Width || term.Height() != cr.Height {
+						t.Errorf("%s has %dx%d cells, its window %dx%d", w.Title, term.Width(), term.Height(), cr.Width, cr.Height)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestSwapLeavesWindowsOfFixedSize(t *testing.T) {
 	m := tiledDesk(t, "columns")
 	cat := m.wm.InOrder()[2].Rect

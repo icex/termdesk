@@ -5,6 +5,7 @@ import (
 
 	"github.com/icex/termdesk/internal/notification"
 	"github.com/icex/termdesk/internal/window"
+	"github.com/icex/termdesk/pkg/geometry"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -125,6 +126,29 @@ func TestFixedSizeOutlastsSmallScreen(t *testing.T) {
 	}
 	if term, cr := m.terminals[w.ID], w.ContentRect(); term.Width() != cr.Width || term.Height() != cr.Height {
 		t.Errorf("the program has %dx%d cells, its window %dx%d", term.Width(), term.Height(), cr.Width, cr.Height)
+	}
+}
+
+func TestFixedSizeOpenedOnSmallScreen(t *testing.T) {
+	for _, tiling := range []bool{false, true} {
+		m := setupDesktop(t)
+		m.tilingMode = tiling
+		m.openFixedTerminalWindow("/bin/cat", nil, 70, 45, "game")
+		w := m.wm.FocusedWindow()
+		fits := func(when string) {
+			t.Helper()
+			want := geometry.Rect{X: 25, Y: 1, Width: 70, Height: 38}
+			if term := m.terminals[w.ID]; w.Rect != want || term.Height() != w.ContentRect().Height {
+				t.Errorf("tiling %v, %s: %v with %d lines, want %v", tiling, when, w.Rect, term.Height(), want)
+			}
+		}
+		fits("opened")
+		m = completeAnimations(m)
+		fits("after the animation")
+		m = resizeTo(m, 120, 60)
+		if w.Rect.Height != 45 {
+			t.Errorf("tiling %v: %v on a large screen", tiling, w.Rect)
+		}
 	}
 }
 

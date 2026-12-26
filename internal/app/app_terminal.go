@@ -200,15 +200,7 @@ func (m *Model) createTerminalWindow(opts TerminalWindowOpts) tea.Cmd {
 		finalRect = wa
 	case opts.FixedSize:
 		w, h := opts.Width, opts.Height
-		x := wa.X + (wa.Width-w)/2
-		y := wa.Y + (wa.Height-h)/2
-		if x < wa.X {
-			x = wa.X
-		}
-		if y < wa.Y {
-			y = wa.Y
-		}
-		finalRect = geometry.Rect{X: x, Y: y, Width: w, Height: h}
+		finalRect = geometry.Rect{X: wa.X + (wa.Width-w)/2, Y: wa.Y + (wa.Height-h)/2, Width: w, Height: h}
 	default: // cascaded — 70% of work area with cascade offset
 		w := wa.Width * 7 / 10
 		h := wa.Height * 7 / 10
@@ -249,6 +241,8 @@ func (m *Model) createTerminalWindow(opts TerminalWindowOpts) tea.Cmd {
 	}
 	if opts.FixedSize {
 		win.Resizable = false
+		window.Fit(win, wa) // the screen can be too small for it
+		finalRect = win.Rect
 	}
 	m.wm.AddWindow(win)
 

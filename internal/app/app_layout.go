@@ -89,6 +89,18 @@ func (m *Model) animateTileRows()      { m.animateLayout(AnimTile, window.TileRo
 func (m *Model) animateCascade()       { m.animateLayout(AnimTile, window.Cascade) }
 func (m *Model) animateTileMaximized() { m.animateLayout(AnimMaximize, window.MaximizeAll) }
 
+// fitWindows lays out the windows of a workspace that comes back. The screen had perhaps
+// another size when they were on it. If tiles overlap now, the focused one is on top.
+func (m *Model) fitWindows() {
+	m.wm.ClampAllWindows()
+	m.updateDockReserved()
+	if m.tilingMode && m.wm.VisibleCount() > 0 {
+		m.applyTilingLayout()
+	} else {
+		m.resizeAllTerminals()
+	}
+}
+
 func (m *Model) applyTilingLayout() {
 	m.tilingLayout = normalizeTilingLayout(m.tilingLayout)
 	if m.wm.Compact() {

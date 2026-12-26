@@ -298,12 +298,9 @@ func (m Model) handleCopyModeKey(msg tea.KeyPressMsg, key string) (tea.Model, te
 		m.copyCount = 0
 		m.copyLastKey = ""
 		clipCmd = m.copySelection()
-		pasteText := m.clipboard.Paste()
 		m.exitCopyMode()
 		m.inputMode = ModeTerminal
-		if pasteText != "" {
-			snap.term.Paste(pasteText)
-		}
+		clipCmd = tea.Batch(clipCmd, m.pasteText(m.clipboard.Paste()))
 	case "up", "k":
 		step := 1
 		if m.copyCount > 0 {
@@ -832,13 +829,9 @@ func (m Model) handleClipboardKey(key string) (tea.Model, tea.Cmd) {
 		m.clipboard.SetSelectedName(m.clipboard.SelectedIdx, "")
 	case "enter", "space":
 		text := m.clipboard.PasteSelected()
-		if text != "" {
-			if term := m.pasteTarget(); term != nil {
-				term.Paste(text)
-			}
-		}
 		m.clipboard.HideHistory()
 		m.inputMode = ModeTerminal
+		return m, m.pasteText(text)
 	}
 	return m, nil
 }

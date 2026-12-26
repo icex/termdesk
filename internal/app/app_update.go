@@ -931,6 +931,12 @@ func (m Model) handleUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case PtyClosedMsg:
+		// What the user has typed before the program ended takes effect before that, or
+		// another program would get it, or it would close the window.
+		if m.pasteWaitsFor(msg.term) {
+			m.typedEarly = append(m.typedEarly[1:], msg)
+			return m.handleTypedEarly(nil)
+		}
 		// Wallpaper terminal — auto-restart if still in program mode.
 		if msg.WindowID == wallpaperTermID {
 			if msg.term != nil && m.wallpaperTerminal != nil && msg.term != m.wallpaperTerminal {

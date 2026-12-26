@@ -521,6 +521,7 @@ func (t *Terminal) ReadOnce(buf []byte) (int, error) {
 		if t.closing {
 			err = io.EOF // as expected
 		}
+		t.promptUntil = time.Time{}
 		t.mu.Unlock()
 	}
 	return n, err

@@ -50,11 +50,13 @@ func (in *Input) Read(p []byte) (int, error) {
 	return copy(p, in.pastes.filter(input[:n])), err
 }
 
-// ClipboardArrives tells whether a part of the clipboard has come, but not all of it.
+// ClipboardArrives tells whether something of the clipboard has come that the app has not
+// got yet: a part, or all of it a moment ago.
 func (in *Input) ClipboardArrives() bool {
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	return in.pastes.answering()
+	_, kept := in.texts.Load(in.pastes.char())
+	return in.pastes.answering() || kept && time.Since(in.pastes.last) < answerTimeout
 }
 
 // Text returns a text from what the decoder has made of it. That is more than a
@@ -237,11 +239,15 @@ func (f *pasteFilter) answered() string {
 // keep keeps a text for the app and returns the character that stands for it.
 func (f *pasteFilter) keep(text string) string {
 	f.count = (f.count + 1) % 1000 // the app does not read that many ahead
-	char := '\U00100000' + f.count // from an area for private use
 	if f.texts != nil {
-		f.texts.Store(char, text)
+		f.texts.Store(f.char(), text)
 	}
-	return string(char)
+	return string(f.char())
+}
+
+// char is the character of the last text, from an area for private use.
+func (f *pasteFilter) char() rune {
+	return '\U00100000' + f.count
 }
 
 // inputStream follows the input of the app, to tell where another app can go on with

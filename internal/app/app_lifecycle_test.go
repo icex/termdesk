@@ -103,6 +103,30 @@ func (d *liveDesk) waitFor(what string, cond func() bool) {
 	}
 }
 
+// run is update, but the commands of the model run, too.
+func (d *liveDesk) run(msg tea.Msg) {
+	ret, cmd := d.m.Update(msg)
+	d.m = ret.(Model)
+	d.m.progRef.p.Send(runMsg{cmd})
+}
+
+// runUntil runs what comes until cond holds.
+func (d *liveDesk) runUntil(what string, cond func() bool) {
+	d.t.Helper()
+	for end := time.Now().Add(20 * time.Second); !cond(); {
+		if time.Now().After(end) {
+			d.t.Fatalf("no sign of %s, the screen shows\n%s", what, normalizeViewText(renderViewString(d.m)))
+		}
+		select {
+		case msg := <-d.ch:
+			if _, ok := msg.(tea.WindowSizeMsg); !ok { // that of the stand-in program
+				d.run(msg)
+			}
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
 // waitClosed delivers messages up to and including the one that reports the end
 // of the terminal that was started with the given ID.
 func (d *liveDesk) waitClosed(id string) {
@@ -813,32 +837,13 @@ func TestPasteWaitsForPrompt(t *testing.T) {
 		"one line":              {slow, "one", "onetyped"},
 		"program without marks": {never, "one\rtwo\r", "one\ntwo\ntyped"},
 	} {
-		for _, how := range []string{"host", "clipboard", "clipboard of the host"} {
+		for _, how := range []string{"host", "clipboard", "history", "copy mode", "clipboard of the host"} {
 			if tt.script == never && how != "host" {
 				continue // it takes two seconds
 			}
 			t.Run(name+", "+how, func(t *testing.T) {
 				d := newLiveDesk(t)
-				run := func(msg tea.Msg) {
-					ret, cmd := d.m.Update(msg)
-					d.m = ret.(Model)
-					d.m.progRef.p.Send(runMsg{cmd})
-				}
-				waitFor := func(what string, cond func() bool) {
-					t.Helper()
-					for end := time.Now().Add(20 * time.Second); !cond(); {
-						if time.Now().After(end) {
-							t.Fatalf("no sign of %s, the program shows %q", what, d.screen(d.m.wm.FocusedWindow().ID))
-						}
-						select {
-						case msg := <-d.ch:
-							if _, ok := msg.(tea.WindowSizeMsg); !ok { // that of the stand-in program
-								run(msg)
-							}
-						case <-time.After(10 * time.Millisecond):
-						}
-					}
-				}
+				run := d.run
 				other := d.openWindow("")
 				other.Rect = geometry.Rect{Y: 30, Width: 40, Height: 8}
 				d.m.openTerminalWindowWith("/bin/sh", []string{"-c", "stty -echo; " + tt.script}, "", d.t.TempDir())
@@ -850,10 +855,12 @@ func TestPasteWaitsForPrompt(t *testing.T) {
 				switch how {
 				case "host":
 					run(tea.PasteMsg{Content: tt.paste})
-				case "clipboard":
+				case "clipboard", "history", "copy mode":
 					d.m.clipboard.Copy(tt.paste)
 					run(tea.KeyPressMsg{Code: 'a', Mod: tea.ModCtrl})
-					run(tea.KeyPressMsg{Code: ']', Text: "]"})
+					for _, r := range map[string]string{"clipboard": "]", "history": "y\r", "copy mode": "cp"}[how] {
+						run(tea.KeyPressMsg{Code: r, Text: strings.TrimSpace(string(r))})
+					}
 				default:
 					if cmd := d.m.requestClipboardPaste(); cmd == nil {
 						t.Fatal("the clipboard is not asked for")
@@ -874,15 +881,77 @@ func TestPasteWaitsForPrompt(t *testing.T) {
 				run(tea.MouseClickMsg(click))
 				run(tea.MouseReleaseMsg(click))
 
-				waitFor("what is typed next", func() bool { return strings.Contains(d.screen(w.ID), "typed") })
+				d.runUntil("what is typed next", func() bool { return strings.Contains(d.screen(w.ID), "typed") })
 				if got := d.screen(w.ID); got != tt.want {
 					t.Errorf("the program gets %q, want %q", got, tt.want)
 				}
-				waitFor("the click", func() bool { return d.m.wm.FocusedWindow() == other })
+				d.runUntil("the click", func() bool { return d.m.wm.FocusedWindow() == other })
 				if term.IsClosed() || len(d.m.typedEarly) > 0 {
 					t.Errorf("%d messages still wait", len(d.m.typedEarly))
 				}
 			})
 		}
+	}
+}
+
+// A program ends while a paste waits for its prompt, like ssh for a host that cannot be
+// reached. What the user has typed by then is not for another program, and does not close
+// the window that tells what has happened.
+func TestPasteIntoProgramThatFails(t *testing.T) {
+	for _, where := range []string{"window", "pane", "quake terminal"} {
+		t.Run(where, func(t *testing.T) {
+			d := newLiveDesk(t)
+			other := d.openWindow("")
+			other.Rect = geometry.Rect{Y: 30, Width: 40, Height: 8}
+			shell := filepath.Join(t.TempDir(), "shell")
+			if err := os.WriteFile(shell, []byte("#!/bin/sh\nsleep 0.3\necho unreachable\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("SHELL", shell)
+			switch where {
+			case "window":
+				d.m.openTerminalWindowWith("", nil, "", t.TempDir())
+				d.m.wm.FocusedWindow().Rect = geometry.Rect{Y: 1, Width: 60, Height: 20}
+			case "pane":
+				d.m.splitPane(window.SplitHorizontal)
+			default:
+				d.m.toggleQuakeTerminal()
+			}
+			term := d.m.pasteTarget()
+			w := d.m.wm.FocusedWindow()
+
+			d.run(tea.PasteMsg{Content: "one\ntwo\n"})
+			typeLine := func(text string) {
+				for _, r := range text + "\r" {
+					d.run(tea.KeyPressMsg{Code: r, Text: strings.TrimRight(string(r), "\r")})
+				}
+			}
+			typeLine("run echo secret")
+			if where == "window" {
+				click := tea.Mouse{X: 10, Y: 34, Button: tea.MouseLeft}
+				d.run(tea.MouseClickMsg(click))
+				d.run(tea.MouseReleaseMsg(click))
+			}
+			if len(d.m.typedEarly) == 0 || d.m.pasteTarget() != term {
+				t.Fatal("nothing waits for the program")
+			}
+			d.runUntil("the end of the program", func() bool { return w.Exited || where != "window" && d.m.pasteTarget() != term })
+			typeLine("echo for-the-shell")
+			d.runUntil("what is typed then", func() bool { return strings.Contains(d.screen(other.ID), "\nfor-the-shell") })
+
+			if got := d.screen(other.ID); strings.Contains(got, "secret") {
+				t.Errorf("another shell has got what was typed for the program: %q", got)
+			}
+			if where != "window" {
+				return
+			}
+			if got := d.screen(w.ID); d.m.wm.WindowByID(w.ID) != w || got != "unreachable" {
+				t.Errorf("the window shows %q, want what the program has printed", got)
+			}
+			d.m.wm.FocusWindow(w.ID)
+			if d.run(tea.PasteMsg{Content: "one\ntwo\n"}); len(d.m.typedEarly) > 0 {
+				t.Error("a paste waits for the program that has ended")
+			}
+		})
 	}
 }

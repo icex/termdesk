@@ -458,6 +458,45 @@ func withinAnswerStart(input string, cut int) bool {
 	return false
 }
 
+// While the app is busy, the end of the clipboard can have come, but not have reached it.
+func TestClipboardArrives(t *testing.T) {
+	defer func(d time.Duration) { answerTimeout = d }(answerTimeout)
+	tty, terminal, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tty.Close()
+	defer terminal.Close()
+	in := NewInput(tty)
+	buf := make([]byte, 1000)
+	read := func(input string) string {
+		io.WriteString(terminal, input)
+		n, _ := in.Read(buf)
+		return string(buf[:n])
+	}
+	check := func(when string, want bool) {
+		t.Helper()
+		if got := in.ClipboardArrives(); got != want {
+			t.Errorf("%s: arrives %v", when, got)
+		}
+	}
+	check("at first", false)
+	read(answerStart + "c;QU")
+	check("after a part", true)
+	answer := read("JD\a")
+	check("after the end", true)
+	_, char, _ := strings.Cut(strings.TrimSuffix(answer, "\a"), ";c;")
+	content, err := base64.StdEncoding.DecodeString(char)
+	if text := in.Text(string(content)); text != "ABC" || err != nil {
+		t.Fatalf("the app gets %q, %v", text, err)
+	}
+	check("when the app has got it", false)
+
+	read(answerStart + "c;QUJD\a") // the app never gets this one
+	answerTimeout = 0
+	check("after a long time", false)
+}
+
 // The terminal answers with its clipboard. The answer can be long, and on a slow
 // connection it comes in pieces, which must not pass for typed keys.
 func TestClipboardArrivesWhole(t *testing.T) {

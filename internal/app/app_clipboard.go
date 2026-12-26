@@ -173,6 +173,14 @@ type heldPaste struct {
 
 type retryPasteMsg struct{}
 
+func (m *Model) pasteWaitsFor(term *terminal.Terminal) bool {
+	if len(m.typedEarly) == 0 {
+		return false
+	}
+	paste, ok := m.typedEarly[0].(heldPaste)
+	return ok && paste.target == term
+}
+
 func (m *Model) pasteText(text string) tea.Cmd {
 	// Pasted data is never interpreted as application shortcuts. In particular,
 	// pasting over a modal must not accidentally type into the shell behind it.

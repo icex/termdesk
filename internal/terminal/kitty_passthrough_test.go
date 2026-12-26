@@ -93,42 +93,48 @@ func TestPlacementIsHiddenAndMovedByID(t *testing.T) {
 	w.expect("window closed", w.output(), "a=d,d=I,i=1,q=2")
 }
 
-// The host terminal moves images along with the rows that a frame scrolls.
-func TestFrameThatScrollsPutsImagesBack(t *testing.T) {
-	const place = "\x1b7\x1b[4;3H\x1b_Ga=p,i=1,p=2,c=1,r=1,z=10,C=1,q=2\x1b\\\x1b8"
-	tests := []struct{ frame, want string }{
-		{"\x1b[2;39r\x1b[39;1H\x1b[3S\x1b[1;40rtext\x1b[m", "\x1b[2;39r\x1b[39;1H\x1b[3S\x1b[1;40r" + place + "text\x1b[m"},
-		{"\x1b[2;9r\n\x1b[1;40r\x1b[12;20r\n\x1b[1;40rtext", "\x1b[2;9r\n\x1b[1;40r\x1b[12;20r\n\x1b[1;40r" + place + "text"},
-		{"\x1b[5;1H\x1b[2Mtext", "\x1b[5;1H\x1b[2M" + place + "text"},
-		{"\x1b[5;1H\x1b[Ltext", "\x1b[5;1H\x1b[L" + place + "text"},
-		{"\x1b[38;2;1;2;3mrST\x1b[4;7HLM\x1b[?25l\x1b]0;r\a\x1b_Ga=t;rSTLM\x1b\\\x1b[", ""},
-		{"text\x1b", ""},
-		{"", ""},
+// The host terminal moves images along with the rows that a frame scrolls, and forgets them
+// when the whole screen is cleared.
+func TestFramesKeepImages(t *testing.T) {
+	const image = "\x1b7\x1b[4;3H\x1b_Ga=p,i=1,p=2,c=1,r=1,z=10,C=1,q=2\x1b\\\x1b8"
+	tests := []struct{ frame, shown, hidden string }{
+		{"\x1b[2;39r\x1b[39;1H\x1b[3S\x1b[1;40rtext", "\x1b[2;39r\x1b[39;1H\x1b[3S\x1b[1;40rtext" + image, "same"},
+		{"\x1b[?2026h\x1b[5H\x1b[2Mtext\x1b[?25h\x1b[?2026l", "\x1b[?2026h\x1b[5H\x1b[2Mtext\x1b[?25h" + image + "\x1b[?2026l", "same"},
+		{"\x1b[5H\x1b[Ltext", "\x1b[5H\x1b[Ltext" + image, "same"},
+		{"\x1b[H\x1b[2Jtext", "\x1b[H\x1b[Jtext" + image, "\x1b[H\x1b[Jtext"},
+		{"\x1b[?2026h\x1b[38;2;1;2;3mrST\x1b[4;7HLM\x1b]0;r\a\x1b_Ga=t;rSTLMJ\x1b\\\x1b[?2026l", "same", "same"},
+		{"text\x1b", "same", "same"},
+		{"text\x1b[", "same", "same"},
+		{"", "same", "same"},
 	}
 	w := newKittyWindow(t)
 	w.x, w.y = 2, 3
-	w.send("a=T,f=24,s=1,v=1;/wAA")
-	check := func(images bool) {
+	check := func(when string, want func(i int) string) {
 		t.Helper()
-		for _, test := range tests {
-			want := test.want
-			if !images || want == "" {
+		for i, test := range tests {
+			want := want(i)
+			if want == "same" {
 				want = test.frame
 			}
-			if got := string(w.kp.AfterScroll([]byte(test.frame))); got != want {
-				t.Errorf("%q becomes %q, want %q", test.frame, got, want)
+			if got := string(w.kp.KeepImages([]byte(test.frame))); got != want {
+				t.Errorf("%s: %q becomes\n  %q, want\n  %q", when, test.frame, got, want)
 			}
 		}
 		if w.kp.HasPending() {
-			t.Error("there is more to send")
+			t.Errorf("%s: there is more to send", when)
 		}
 	}
-	check(false) // it is not shown yet
+	check("without an image", func(int) string { return "same" })
+	w.send("a=T,f=24,s=1,v=1;/wAA")
+	check("before it is shown", func(i int) string { return tests[i].hidden })
 	w.refresh()
-	check(true)
+	check("with an image", func(i int) string { return tests[i].shown })
 	w.kp.HideAllPlacements()
-	w.kp.FlushPending()
-	check(false)
+	w.output()
+	check("with a hidden one", func(i int) string { return tests[i].hidden })
+	w.kp.ClearWindow("win")
+	w.output()
+	check("after it is deleted", func(int) string { return "same" })
 }
 
 func TestOneImageCanHaveSeveralPlacements(t *testing.T) {

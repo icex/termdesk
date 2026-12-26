@@ -1233,14 +1233,20 @@ func (m *Model) imageCover() imageCover {
 // and clipped by them.
 func (m *Model) imageAreas() map[string]imageArea {
 	areas := make(map[string]imageArea)
+	// Nobody sees the windows of other workspaces, but they keep their images.
+	for _, bg := range m.backgroundWorkspaces {
+		for _, w := range bg.wm.Windows() {
+			for _, id := range terminalIDs(w) {
+				if term := bg.terminals[id]; term != nil {
+					areas[id] = imageArea{term: term, window: w, rect: m.paneRectForTerm(w, id)}
+				}
+			}
+		}
+	}
 	windows := m.wm.Windows() // back to front
 	quake := m.imageCover().quake
 	for i, w := range windows {
-		ids := []string{w.ID}
-		if w.IsSplit() {
-			ids = w.SplitRoot.AllTermIDs()
-		}
-		for _, id := range ids {
+		for _, id := range terminalIDs(w) {
 			term := m.terminals[id]
 			if term == nil {
 				continue

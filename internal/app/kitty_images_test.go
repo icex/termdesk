@@ -20,6 +20,7 @@ import (
 
 	"github.com/icex/termdesk/internal/terminal"
 	"github.com/icex/termdesk/internal/window"
+	"github.com/icex/termdesk/internal/workspace"
 	"github.com/icex/termdesk/pkg/geometry"
 )
 
@@ -541,8 +542,7 @@ func TestImageMovesWithItsText(t *testing.T) {
 		h.waitFor("the output", func() bool { return strings.Contains(s.term.Render(), "done") })
 		next, cmd := m.Update(PtyOutputMsg{WindowID: s.id})
 		*m = next.(Model)
-		scroll := "\x1b[1;40r"
-		if got := string(m.kittyPass.AfterScroll([]byte(scroll))); !strings.HasPrefix(got, scroll+"\x1b7\x1b[33;2H\x1b_Ga=p,") {
+		if got := string(m.kittyPass.KeepImages([]byte("\x1b[1;40r"))); !strings.Contains(got, "\x1b[33;2H\x1b_Ga=p,") {
 			t.Errorf("the next frame has the image at %q", got)
 		}
 		return cmd
@@ -570,4 +570,59 @@ func TestImagesComeBack(t *testing.T) {
 	h.expect("in copy mode")
 	h.p.Send(tea.KeyPressMsg{Code: tea.KeyEscape})
 	h.expect("after copy mode", "green 4x2 at 19,11")
+}
+
+// Bubble Tea clears the screen when its size changes, and the images go with the text.
+func TestImagesAfterResize(t *testing.T) {
+	h := newImageHost(t, "kitty")
+	h.open(10, 5, 42, 12).imageBelow("green")
+	h.expect("at first", "green 4x2 at 11,7")
+	for _, size := range []tea.WindowSizeMsg{{Width: 130, Height: 45}, {Width: 120, Height: 40}} {
+		h.screen.Resize(size.Width, size.Height)
+		h.p.Send(size)
+		h.waitFor("the dock", func() bool { return strings.TrimSpace(h.text(0, size.Height-1, size.Width, 1)) != "" })
+		h.expect(fmt.Sprintf("with %dx%d", size.Width, size.Height), "green 4x2 at 11,7")
+	}
+}
+
+// Windows of other workspaces keep their images, like their text.
+func TestImagesInAnotherWorkspace(t *testing.T) {
+	// start opens a window and returns what goes to the other workspace, or back.
+	start := func(t *testing.T, graphics string) (h *imageHost, s *hostedShell, change func()) {
+		t.Chdir(".") // switching workspaces changes it
+		from, to := t.TempDir(), t.TempDir()
+		h = newImageHost(t, graphics)
+		h.do(func(m *Model) tea.Cmd { m.activeWorkspacePath = workspace.GetWorkspacePath(from); return nil })
+		change = func() {
+			t.Helper()
+			start := time.Now()
+			h.do(func(m *Model) tea.Cmd { return m.switchToWorkspace(workspace.GetWorkspacePath(to)) })
+			waitSaved(t, from, start)
+			from, to = to, from
+		}
+		return h, h.open(10, 5, 42, 12), change
+	}
+	t.Run("kitty", func(t *testing.T) {
+		h, s, change := start(t, "kitty")
+		s.imageBelow("green")
+		h.expect("at first", "green 4x2 at 11,7")
+		change()
+		h.expect("in the other workspace")
+		s.run(show("red", "c=4,r=2") + "echo; echo more")
+		h.waitFor("the output", func() bool { return strings.Contains(s.term.Render(), "more") })
+		h.expect("in the other workspace")
+		change()
+		h.expect("back", "green 4x2 at 11,7", "red 4x2 at 11,11")
+	})
+	t.Run("iterm2", func(t *testing.T) {
+		h, s, change := start(t, "iterm2")
+		s.run(`printf '\033]1337;File=inline=1;width=4;height=2:iVBORw0KGgo=\007'`)
+		h.waitFor("the image", func() bool { return len(h.files()) > 0 })
+		change()
+		h.waitFor("the other workspace", func() bool { return !strings.Contains(h.text(0, 0, 120, 40), "sh ──") })
+		time.Sleep(4 * imageDelay)
+		before := len(h.files())
+		change()
+		h.waitFor("the image", func() bool { return len(h.files()) > before })
+	})
 }

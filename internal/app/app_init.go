@@ -204,7 +204,7 @@ type imageOutput struct {
 
 // Write gets a whole frame, or what Bubble Tea writes between two frames.
 func (o imageOutput) Write(frame []byte) (int, error) {
-	if _, err := o.File.Write(o.images.AfterScroll(frame)); err != nil {
+	if _, err := o.File.Write(o.images.KeepImages(frame)); err != nil {
 		return 0, err
 	}
 	return len(frame), nil
